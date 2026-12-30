@@ -30,6 +30,7 @@ the error codes are listed in [AGENTS.md](../AGENTS.md).
 | `# text` | | a comment, ignored | `# fast path` |
 | `#: text` | "meaning" | the meaning of the next memory | `#: area of a box` |
 | `true false nil` | | yes, no, nothing | `done := false` |
+| `both none` | | contradiction, unknown (kot) | `join(yes, no) == both` |
 
 ## Values and names
 
@@ -174,7 +175,7 @@ then in `XAMPL_HOME`, then in the current folder. A missing file is **X0006**.
 | `->` | the type a memory gives back |
 | `[ ]` | a tensor `[1, 2]`, or an index `t[0]` (counting from 0) |
 
-Types after `:` are `num`, `str`, `bool`, `tensor` and `u256`.
+Types after `:` are `num`, `str`, `bool`, `kot`, `tensor` and `u256`.
 
 From low to high priority: `||`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* / %`, then `-x` and `!x`.
 
@@ -216,11 +217,41 @@ ok powmod(u256(7), p - 1, p) == 1    # Fermat's test on the secp256k1 prime
 | `ones(a)`, `tz(a)`, `blen(a)` | num | count of 1 bits, trailing zero bits, bits needed |
 | `pnext(a)` | u256 | next larger number with the same count of 1 bits; from `shl(u256(1), k) - 1` it visits every way to choose k bits, in order (0 when none is left) |
 | `hex(a)`, `str(a)` | str | `0x...` text, decimal text |
-| `mulmod(a, b, m)`, `powmod(a, e, m)` | u256 | `a * b % m` and `a^e % m`, exact for any 256-bit modulus |
+| `mulmod(a, b, m)`, `powmod(a, e, m)` | u256 | `a * b % m` and `a^e % m`, exact for any 256-bit modulus; a modulus just below 2^256 (like secp256k1) is folded the Nikhilam way, about 40x faster |
+| `gcd(a, b)`, `inv(a, m)`, `kut(a, b, m)` | u256 | greatest common divisor; inverse mod m; smallest x with `a * x == b` mod m, or `nil` (Āryabhaṭa's kuṭṭaka) |
+| `ncr(n, k)`, `pat(n, k, i)`, `idx(x)` | u256 | ways to choose k of n; the i-th k-of-n bit pattern; a pattern's place (Piṅgala's meru, naṣṭa, uddiṣṭa) |
 
 *Why:* "u256" says exactly what it is: unsigned, 256 bits. The bit words are short (`band`,
 `shl`, `ones`, `tz`) because they are used in tight loops. `pnext` means "next permutation" of the
 bits.
+
+## kot: four-valued truth
+
+A `kot` is true, false, `both` (evidence says yes and no: a contradiction) or `none` (no evidence:
+unknown). The idea comes from the catuṣkoṭi, the four corners of Indian logic (see
+[VAIDIK.md](VAIDIK.md)).
+
+```xampl
+a := kot("true")                     # from text, a bool, or any value's truth
+b: kot := false                      # a bool fits a kot
+say(join(a, b))                      # both: two sources disagree
+say(meet(a, b))                      # none: they agree on nothing
+say(a && none, a || none)            # none true
+on join(a, b) == both { say("check the sources") }
+```
+
+| Word | Meaning |
+|---|---|
+| `both`, `none` | the two new truth values (built-in names, like `PI`) |
+| `&& \|\| !` | work on all four values; `!both == both`, `!none == none` |
+| `join(a, b)` | evidence put together: `join(true, false) == both` |
+| `meet(a, b)` | only what both say: `meet(true, false) == none` |
+| `kot(x)` | a value as kot: `"true" "false" "both" "none"`, a bool, or a value's truth |
+
+`on` runs only on a plain `true`. `ok` fails on `both` with "contradiction" and on `none` with
+"unknown", so a proof never passes on doubtful evidence.
+
+*Why "kot":* from koṭi, a corner: four corners of truth.
 
 ## A whole file
 

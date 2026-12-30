@@ -194,6 +194,7 @@ xampl/
 ├── AGENTS.md            the whole language on one page, for AI coding agents
 ├── docs/
 │   ├── WORDS.md         the word library: every word, its meaning and why
+│   ├── VAIDIK.md        ideas from Vedic logic and mathematics, and their sources
 │   ├── SPEC.md          the language specification (v0 draft)
 │   └── STATUS.md        what works, measured numbers, what needs to be done
 ├── examples/            small programs that show the language
@@ -206,7 +207,8 @@ xampl/
 │   └── quality.xampl    snr_db, effective_bits, wasted_bits
 ├── tests/
 │   ├── lang.xampl       proofs for every language feature
-│   └── u256.xampl       proofs for u256 (checked against Python)
+│   ├── u256.xampl       proofs for u256 (checked against Python)
+│   └── vaidik.xampl     proofs for kot, Nikhilam, Kuṭṭaka, Piṅgala
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
 │   ├── test.sh          runs every test in the repo
@@ -228,7 +230,8 @@ xampl/
 │   ├── guide.blood      AGENTS.md embedded for `xampl guide` (generated)
 │   ├── native.blood     native compiler: tree -> x86-64, types, functions that remember
 │   ├── x64.blood        own assembler and Windows .exe writer
-│   ├── u256.blood       exact 256-bit numbers: math, bit tools, pnext, mulmod/powmod
+│   ├── u256.blood       exact 256-bit numbers: math, bit tools, pnext, Nikhilam, Kuṭṭaka, Piṅgala
+│   ├── kot.blood        four-valued truth: true, false, both, none
 │   └── quant.blood      quantization formats
 └── bin/                 build output (not in git)
 ```
@@ -253,6 +256,7 @@ Every file starts with a header saying what it is and how it fits.
 | Reading + checking at 13.5 million lines/s (all cores) | ✅ |
 | Re-checking only what changed (edit cache): 25 ms for an edit in 1M lines | ✅ |
 | `u256` exact 256-bit numbers, `pnext` permutation stepping, `mulmod`/`powmod` | ✅ interpreter, native 🔜 |
+| Ideas from Vedic logic and math ([VAIDIK.md](docs/VAIDIK.md)): `kot` true/false/both/none, Nikhilam powmod 41x faster, Kuṭṭaka, Piṅgala | ✅ |
 | `--json` output (check, run, test) for tools and AI agents | ✅ |
 | Imports: `rem "std/nn"` | ✅ |
 | Lists of any value, maps, text functions | 🔜 |
@@ -264,7 +268,7 @@ Every file starts with a header saying what it is and how it fits.
 
 ## Roadmap
 
-1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 30 proofs pass.
+1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 35 proofs pass.
 2. **Standard library in Xampl.** Started: `std/nn`, `std/quality`, brought in with `rem`.
 3. **Recall Store.** An append-only memory log with an intent index and strength counters: its own storage instead
    of SQLite, linked to git so every memory has a history.
