@@ -19,7 +19,7 @@ namespace xampl
 // errors.
 
 pub const CACHE_MAGIC: u64 = 5793998087402981464
-pub const CACHE_VERSION: u64 = 3
+pub const CACHE_VERSION: u64 = 4
 pub const MAX_CHANGED: u64 = 256
 
 pub fn cache_base(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
@@ -125,7 +125,8 @@ pub fn decl_hashes(fronts: Vec<Front>, u: Units) -> Vec<u64> {
                 mix(3, text_hash(f.src, t, f.te[id].to_u64()))
             } else {
                 let o = f.noff[id]
-                mix(kind.to_u64() * 1000 + f.nb[k].to_u64(), text_hash(f.arena, o, o + f.nlen[id]))
+                let shape = if kind == N_MEM { mix(mem_np(f, k), mem_case_hash(f, k)) } else { 0 }
+                mix(kind.to_u64() * 1000 + shape, text_hash(f.arena, o, o + f.nlen[id]))
             }
             dh[un] = mix(dh[un], v)
         }
@@ -166,7 +167,7 @@ pub fn read_names(base: str) -> Option<Sym> needs { std.sys.Fs } {
     }
     let ma = get_vec(mut r)
     if r.bad { return .None }
-    .Some(Sym { shards, mem_arity: ma, keep_at: [] })
+    .Some(Sym { shards, mem_arity: ma, keep_at: [], cases: Map.new(), first_case: [] })
 }
 
 // NAME.units: fixed layout, so an edit can patch it in place:

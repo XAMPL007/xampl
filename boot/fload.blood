@@ -132,7 +132,13 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     else if k == N_KEEP { nd.kind = "let"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
     else if k == N_SET { nd.kind = "assign"; nd.text = name_of(f, f.nc[n].to_u64()) }
     else if k == N_MEM { nd.kind = "fn"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
-    else if k == N_PARAM { nd.kind = "param"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
+    else if k == N_PARAM {
+        nd.kind = "param"
+        if f.nb[n].to_u64() == 0 { nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
+    }
+    else if k == N_GUARD { nd.kind = "guard" }
+    else if k == N_ROLE { nd.kind = "role"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_RANGE { nd.kind = "range" }
     else if k == N_GIVE { nd.kind = "ret" }
     else if k == N_ON { nd.kind = "if" }
     else if k == N_WHILE { nd.kind = "while" }

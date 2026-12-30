@@ -60,6 +60,8 @@ pub struct Sym {
     shards: Vec<Front>,
     mem_arity: Vec<u64>,
     keep_at: Vec<u64>,
+    cases: Map<u64, u64>,
+    first_case: Vec<u64>,
 }
 
 pub struct Built {
@@ -122,7 +124,7 @@ pub fn build_sym(fronts: Vec<Front>) -> Built needs { std.tasks.Tasks } {
         }
         shards.push(o.table.clone())
     }
-    let s = Sym { shards, mem_arity: Vec.filled(size, 0u64), keep_at: Vec.filled(size, NO) }
+    let s = Sym { shards, mem_arity: Vec.filled(size, 0u64), keep_at: Vec.filled(size, NO), cases: Map.new(), first_case: Vec.filled(size, NO) }
     Built { s, maps }
 }
 
@@ -134,10 +136,29 @@ pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, keys: Vec<u64>, mut errs: 
         let k = f.top[i]
         if f.nk[k] == N_MEM {
             let g = r[f.nc[k].to_u64()]
-            if s.mem_arity[g] != 0 {
-                errs.push(err((f.nl[k].to_u64() | (f.file << 32)), "memory '${sym_name(s, g)}' is defined twice"))
+            let ar = mem_np(f, k) + 1
+            let ch = mem_case_hash(f, k)
+            let nm_err = s.mem_arity[g] != 0
+            if nm_err && s.mem_arity[g] != ar {
+                let nm = sym_name(s, g)
+                let x = err((f.nl[k].to_u64() | (f.file << 32)), "cases of '$nm' take different numbers of values")
+                x.code = "X0207"
+                errs.push(x)
+            } else if nm_err {
+                // a second case: most names have one, so the map is only used from here on
+                let first = s.first_case[g]
+                let key = mix(g, ch)
+                if ch == first || s.cases.contains(key) {
+                    let nm = sym_name(s, g)
+                    let msg = if mem_plain(f, k) { "memory '$nm' is defined twice" }
+                        else { "two cases of '$nm' have the same condition: join them into one with on / or" }
+                    errs.push(err((f.nl[k].to_u64() | (f.file << 32)), msg))
+                }
+                s.cases.insert(key, 1)
+            } else {
+                s.first_case[g] = ch
             }
-            s.mem_arity[g] = f.nb[k].to_u64()
+            s.mem_arity[g] = ar
         } else if f.nk[k] == N_KEEP {
             let g = r[f.nc[k].to_u64()]
             if s.keep_at[g] == NO || s.keep_at[g] > keys[i] { s.keep_at[g] = keys[i] }
@@ -200,14 +221,21 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         let saved = c.locals.clone()
         c.locals.clear()
         c.in_mem = true
-        let np = f.nb[n].to_u64() - 1
-        for i in 0..np {
+        for i in 0..f.nb[n].to_u64() - 1 {
             let p = kid(f, n, i)
-            c.locals.push(r[f.nc[p].to_u64()])
-            ck_type(f, r, s, mut c, f.nx[p].to_u64(), (f.nl[p].to_u64() | (f.file << 32)))
+            if f.nk[p] == N_PARAM {
+                if f.nb[p].to_u64() > 0 {
+                    ck_expr(f, r, s, mut c, kid(f, p, 0))
+                } else {
+                    c.locals.push(r[f.nc[p].to_u64()])
+                    ck_type(f, r, s, mut c, f.nx[p].to_u64(), (f.nl[p].to_u64() | (f.file << 32)))
+                }
+            }
         }
+        let g = mem_guard(f, n)
+        if g != NO { ck_expr(f, r, s, mut c, g) }
         ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
-        ck_stmt(f, r, s, mut c, kid(f, n, np))
+        ck_stmt(f, r, s, mut c, mem_body(f, n))
         c.in_mem = false
         c.locals = saved
     } else if k == N_EACH {
@@ -265,6 +293,7 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     } else if k == N_CALL {
         let callee = kid(f, n, 0)
         let nargs = f.nb[n].to_u64() - 1
+        ck_roles(f, r, s, mut c, n)
         if f.nk[callee] == N_VAR {
             let g = r[f.nc[callee].to_u64()]
             if s.mem_arity[g] != 0 {
@@ -286,8 +315,57 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             ck_expr(f, r, s, mut c, callee)
         }
         for i in 1..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
-    } else if k == N_UN || k == N_BIN || k == N_INDEX || k == N_ARR {
+    } else if k == N_UN || k == N_BIN || k == N_INDEX || k == N_ARR || k == N_RANGE || k == N_ROLE {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+    }
+}
+
+// values given by role: no role twice, no plain value after a role, and (when the memory is in
+// this piece) only roles that are its parameter names
+pub fn ck_roles(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
+    let seen: Vec<u64> = []
+    let any = false
+    for i in 1..f.nb[n].to_u64() {
+        let a = kid(f, n, i)
+        let line = (f.nl[a].to_u64() | (f.file << 32))
+        if f.nk[a] != N_ROLE {
+            if any {
+                let x = err(line, "a plain value cannot come after a value given by role")
+                x.code = "X0206"
+                c.errs.push(x)
+            }
+            continue
+        }
+        any = true
+        let rn = f.nc[a].to_u64()
+        for x in seen {
+            if x == rn {
+                let x2 = err(line, "role '${name_of(f, rn)}' is given twice")
+                x2.code = "X0206"
+                c.errs.push(x2)
+            }
+        }
+        seen.push(rn)
+    }
+    if !any { return }
+    let callee = kid(f, n, 0)
+    if f.nk[callee] != N_VAR { return }
+    let cid = f.nc[callee].to_u64()
+    for t in f.top {
+        if f.nk[t] != N_MEM || f.nc[t].to_u64() != cid { continue }
+        for x in seen {
+            let found = false
+            for i in 0..f.nb[t].to_u64() - 1 {
+                let p = kid(f, t, i)
+                if f.nk[p] == N_PARAM && f.nb[p].to_u64() == 0 && f.nc[p].to_u64() == x { found = true }
+            }
+            if !found {
+                let x2 = err((f.nl[n].to_u64() | (f.file << 32)), "'${name_of(f, cid)}' has no value named '${name_of(f, x)}'")
+                x2.code = "X0206"
+                c.errs.push(x2)
+            }
+        }
+        return
     }
 }
 

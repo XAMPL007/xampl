@@ -36,6 +36,7 @@ pub const K_OK: u8 = 18
 pub const K_TRUE: u8 = 19
 pub const K_FALSE: u8 = 20
 pub const K_NIL: u8 = 21
+pub const K_SUT: u8 = 22
 pub const K_LP: u8 = 30
 pub const K_RP: u8 = 31
 pub const K_LB: u8 = 32
@@ -79,6 +80,7 @@ pub const N_PRO: u8 = 10
 pub const N_OK: u8 = 11
 pub const N_EXPR: u8 = 12
 pub const N_REM: u8 = 13
+pub const N_GUARD: u8 = 14
 pub const N_NUM: u8 = 20
 pub const N_STR: u8 = 21
 pub const N_TRUE: u8 = 22
@@ -90,6 +92,8 @@ pub const N_BIN: u8 = 27
 pub const N_CALL: u8 = 28
 pub const N_INDEX: u8 = 29
 pub const N_ARR: u8 = 30
+pub const N_ROLE: u8 = 31
+pub const N_RANGE: u8 = 32
 
 pub const NO: u64 = 18446744073709551615
 
@@ -132,6 +136,7 @@ pub struct Front {
     top_off: Vec<u64>,
     off0: u64,
     stack: Vec<u64>,
+    sut_guard: u64,
     line0: u64,
     nlines: u64,
 }
@@ -140,7 +145,7 @@ pub fn new_front(move src: Vec<u8>, file: u64) -> Front {
     let f = Front { src, file, tk: [], ts: [], te: [], tline: [], tid: [],
                     arena: [], noff: [], nlen: [], htab: Vec.filled(4096, 0u64),
                     nk: [], na: [], nb: [], nc: [], nx: [], nl: [], note_node: [], note_tok: [], kids: [], nums: [],
-                    pos: 0, errs: [], top: [], top_off: [], off0: 0, stack: [], line0: 0, nlines: 0 }
+                    pos: 0, errs: [], top: [], top_off: [], off0: 0, sut_guard: NO, stack: [], line0: 0, nlines: 0 }
     // built-in names get the first ids, in this order (see builtin_arity in fcheck.blood)
     for nm in builtin_names() {
         let b = std.bytes.of_str(nm)
@@ -233,6 +238,7 @@ pub fn keyword(b: [u8], s: u64, n: u64) -> u8 {
         if c0 == 114 && c1 == 101 && c2 == 112 { return K_REP }
         if c0 == 112 && c1 == 114 && c2 == 111 { return K_PRO }
         if c0 == 110 && c1 == 105 && c2 == 108 { return K_NIL }
+        if c0 == 115 && c1 == 117 && c2 == 116 { return K_SUT }
         return K_NAME
     }
     if n == 4 && c0 == 116 && b[s + 1] == 114 && b[s + 2] == 117 && b[s + 3] == 101 { return K_TRUE }
@@ -436,6 +442,69 @@ pub fn node_list(mut f: Front, k: u8, c: u64, x: u64, mark: u64, line: u64) -> u
     node_head(mut f, k, c, x, n, line)
 }
 
+// a memory's parts: N_PARAM kids (a name, or a case value / range as its one kid), an optional
+// N_GUARD (its condition), and the body, always last
+pub fn mem_np(f: Front, n: u64) -> u64 {
+    let c: u64 = 0
+    for i in 0..f.nb[n].to_u64() { if f.nk[kid(f, n, i)] == N_PARAM { c += 1 } }
+    c
+}
+
+pub fn mem_guard(f: Front, n: u64) -> u64 {
+    for i in 0..f.nb[n].to_u64() {
+        let k = kid(f, n, i)
+        if f.nk[k] == N_GUARD { return kid(f, k, 0) }
+    }
+    NO
+}
+
+pub fn mem_body(f: Front, n: u64) -> u64 { kid(f, n, f.nb[n].to_u64() - 1) }
+
+// is this a plain memory (no case values, no guard)?
+pub fn mem_plain(f: Front, n: u64) -> bool {
+    for i in 0..f.nb[n].to_u64() {
+        let k = kid(f, n, i)
+        if f.nk[k] == N_GUARD || (f.nk[k] == N_PARAM && f.nb[k].to_u64() > 0) { return false }
+    }
+    true
+}
+
+// a hash of a tree's shape and content (names by their text, so it is the same in every piece)
+@overflow(wrap)
+pub fn node_hash(f: Front, n: u64) -> u64 {
+    let k = f.nk[n]
+    let h: u64 = (k.to_u64() + 1) * 11400714819323198485
+    if k == N_VAR || k == N_ROLE {
+        let id = f.nc[n].to_u64()
+        let o = f.noff[id]
+        h = h ^ hash_bytes(f.arena, o, o + f.nlen[id])
+    } else if k == N_NUM {
+        h = h ^ f.nums[f.nc[n].to_u64()].to_bits()
+    } else if k == N_STR {
+        let t = f.nc[n].to_u64()
+        h = h ^ hash_bytes(f.src, f.ts[t].to_u64(), f.te[t].to_u64())
+    } else if k == N_PARAM && f.nb[n].to_u64() == 0 {
+        return h
+    } else {
+        h = h ^ (f.nc[n].to_u64() * 1099511628211)
+    }
+    for i in 0..f.nb[n].to_u64() {
+        h = (h ^ node_hash(f, kid(f, n, i))) * 1099511628211
+        h = h ^ (h >> 29)
+    }
+    h
+}
+
+// what makes this case of a memory different: its case values and its guard
+@overflow(wrap)
+pub fn mem_case_hash(f: Front, n: u64) -> u64 {
+    let h: u64 = 7
+    for i in 0..f.nb[n].to_u64() - 1 {
+        h = (h ^ node_hash(f, kid(f, n, i))) * 1099511628211
+    }
+    h
+}
+
 pub fn kid(f: Front, n: u64, i: u64) -> u64 { f.kids[f.na[n].to_u64() + i].to_u64() }
 pub fn cur(f: Front) -> u8 { f.tk[f.pos] }
 pub fn cline(f: Front) -> u64 { f.tline[f.pos].to_u64() | (f.file << 32) }
@@ -448,7 +517,7 @@ pub fn kind_text(k: u8) -> str {
     match k {
         0 => "end of file", 1 => "number", 2 => "text", 3 => "name", 4 => "#: note",
         10 => "mem", 11 => "rem", 12 => "on", 13 => "or", 14 => "el", 15 => "rep", 16 => "in",
-        17 => "pro", 18 => "ok", 19 => "true", 20 => "false", 21 => "nil",
+        17 => "pro", 18 => "ok", 19 => "true", 20 => "false", 21 => "nil", 22 => "sut",
         30 => "(", 31 => ")", 32 => "{", 33 => "}", 34 => "[", 35 => "]", 36 => ",", 37 => ":",
         38 => ";", 40 => "+", 41 => "-", 42 => "*", 43 => "/", 44 => "%", 45 => "<", 46 => ">",
         47 => "<=", 48 => ">=", 49 => "==", 50 => "!=", 51 => "&&", 52 => "||", 53 => "!",
@@ -492,8 +561,17 @@ pub fn parse_front(mut f: Front, recover: bool) {
             f.pos += 1
             continue
         }
+        // sut c { mem ... }: every memory inside inherits the condition c (anuvrtti)
+        if cur(f) == K_RB && f.sut_guard != NO {
+            f.sut_guard = NO
+            f.pos += 1
+            continue
+        }
         let st = f.pos
-        let r = try stmt_f(mut f)
+        let r = if cur(f) == K_SUT { try sut_open(mut f) } else if f.sut_guard != NO && cur(f) != K_MEM {
+            try sut_only(f)
+        } else { try stmt_f(mut f) }
+        if r is .Ok(NO) { continue }
         match r {
             .Ok(k) => {
                 f.top_off.push(f.ts[st].to_u64())
@@ -517,6 +595,20 @@ pub fn parse_front(mut f: Front, recover: bool) {
     }
 }
 
+pub fn sut_open(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    if f.sut_guard != NO { fail err(line, "a sut block cannot be inside another sut block") }
+    f.pos += 1
+    let c = expr_f(mut f, 0)?
+    expect_k(mut f, K_LB)?
+    f.sut_guard = c
+    NO
+}
+
+pub fn sut_only(f: Front) -> u64 fails { XErr } {
+    fail err(cline(f), "a sut block holds only mem lines, but found '${found(f)}'")
+}
+
 pub fn block_f(mut f: Front) -> u64 fails { XErr } {
     let line = cline(f)
     expect_k(mut f, K_LB)?
@@ -528,6 +620,7 @@ pub fn block_f(mut f: Front) -> u64 fails { XErr } {
             continue
         }
         if cur(f) == K_MEM { fail err(cline(f), "a mem must be defined at the top level, not inside a block") }
+        if cur(f) == K_SUT { fail err(cline(f), "a sut block must be defined at the top level, not inside a block") }
         let st = stmt_f(mut f)?
         f.stack.push(st)
     }
@@ -568,6 +661,17 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
         let mark = f.stack.len()
         while cur(f) != K_RP {
             let pl = cline(f)
+            let ck = cur(f)
+            if ck == K_NUM || ck == K_STR || ck == K_TRUE || ck == K_FALSE || ck == K_MINUS || ck == K_NIL {
+                // a case: this value (or range a..b) must match
+                let pat = range_f(mut f)?
+                let pnode = node1(mut f, N_PARAM, 0, 0, pat, pl)
+                f.stack.push(pnode)
+                if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
+                    fail err(cline(f), "expected ',' or ')' after a case value but found '${found(f)}'")
+                }
+                continue
+            }
             let pn = name_tok(mut f)?
             let ty = type_f(mut f)?
             let pnode = node0(mut f, N_PARAM, pn, ty, pl)
@@ -577,10 +681,28 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
             }
         }
         f.pos += 1
+        // a guard: `on c`, before or after `-> type`; a sut block's condition is added to it
+        let g: u64 = NO
+        let gl = cline(f)
+        if cur(f) == K_ON {
+            f.pos += 1
+            g = expr_f(mut f, 0)?
+        }
         let rt: u64 = 0
         if cur(f) == K_ARROW {
             f.pos += 1
             rt = name_tok(mut f)? + 1
+        }
+        if g == NO && cur(f) == K_ON {
+            f.pos += 1
+            g = expr_f(mut f, 0)?
+        }
+        if f.sut_guard != NO {
+            g = if g == NO { f.sut_guard } else { node2(mut f, N_BIN, K_AND.to_u64(), 0, f.sut_guard, g, gl) }
+        }
+        if g != NO {
+            let gn = node1(mut f, N_GUARD, 0, 0, g, line)
+            f.stack.push(gn)
         }
         let body = block_f(mut f)?
         f.stack.push(body)
@@ -665,7 +787,7 @@ pub fn prec_k(k: u8) -> u64 {
     if k == K_ORR { return 1 }
     if k == K_AND { return 2 }
     if k == K_EQ || k == K_NE { return 3 }
-    if k == K_LT || k == K_LE || k == K_GT || k == K_GE { return 4 }
+    if k == K_LT || k == K_LE || k == K_GT || k == K_GE || k == K_IN { return 4 }
     if k == K_PLUS || k == K_MINUS { return 5 }
     if k == K_STAR || k == K_SLASH || k == K_PCT { return 6 }
     0
@@ -679,9 +801,19 @@ pub fn expr_f(mut f: Front, min: u64) -> u64 fails { XErr } {
         if pr == 0 || pr <= min { break left }
         let line = cline(f)
         f.pos += 1
-        let right = expr_f(mut f, pr)?
+        let right = if k == K_IN { range_f(mut f)? } else { expr_f(mut f, pr)? }
         continue(node2(mut f, N_BIN, k.to_u64(), 0, left, right, line))
     }
+}
+
+// a value, or a range a..b (pratyahara: a whole set named by its two ends)
+pub fn range_f(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    let a = expr_f(mut f, 4)?
+    if cur(f) != K_DOTS { return a }
+    f.pos += 1
+    let b = expr_f(mut f, 4)?
+    node2(mut f, N_RANGE, 0, 0, a, b, line)
 }
 
 pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
@@ -700,8 +832,18 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
             let mark = f.stack.len()
             f.stack.push(base)
             while cur(f) != K_RP {
-                let arg = expr_f(mut f, 0)?
-                f.stack.push(arg)
+                // a value given by role: `w: 2` (vibhakti: the role, not the place, says what it is)
+                if cur(f) == K_NAME && f.pos + 1 < f.tk.len() && f.tk[f.pos + 1] == K_COLON {
+                    let rl = cline(f)
+                    let rn = f.tid[f.pos].to_u64()
+                    f.pos += 2
+                    let v = expr_f(mut f, 0)?
+                    let rnode = node1(mut f, N_ROLE, rn, 0, v, rl)
+                    f.stack.push(rnode)
+                } else {
+                    let arg = expr_f(mut f, 0)?
+                    f.stack.push(arg)
+                }
                 if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
                     fail err(cline(f), "expected ',' or ')' in a call but found '${found(f)}'")
                 }

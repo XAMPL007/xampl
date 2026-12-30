@@ -122,7 +122,7 @@ pub fn run_program(pr: Prog, tests: bool, json: bool) -> u8 needs { std.sys.Stdi
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
     let top = e.nodes[pr.root].kids.clone()
     for k in top {
-        if e.nodes[k].kind == "fn" { e.fns.insert(e.nodes[k].text.clone(), k) }
+        if e.nodes[k].kind == "fn" { add_case(mut e, k) }
     }
     let failure: Option<XErr> = .None
     for k in top {

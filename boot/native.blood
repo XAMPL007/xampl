@@ -117,10 +117,11 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> 
     for k in top {
         if g.nodes[k].kind == "fn" {
             let nd = g.nodes[k].clone()
-            if g.fn_node.contains(nd.text) { fail err(nd.line, "function '${nd.text}' is defined twice") }
+            if g.fn_node.contains(nd.text) { fail err(nd.line, "memories with several cases are not native yet: use xampl run") }
             let pts: Vec<u8> = []
             for i in 0..nd.kids.len() - 1 {
                 let p = g.nodes[nd.kids[i]].clone()
+                if p.kind == "guard" || p.kids.len() > 0 { fail err(nd.line, "memory cases (fixed values, on guards) are not native yet: use xampl run") }
                 pts.push(ann_type(p.ty, nd.line)?)
             }
             g.fn_names.push(nd.text.clone())
@@ -860,6 +861,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
 }
 
 pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
+    if nd.text == "in" { fail err(nd.line, "'in' is not native yet: use xampl run") }
     let op = nd.text.clone()
     let line = nd.line
     if op == "&&" || op == "||" {
@@ -967,6 +969,9 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let line = nd.line
     let callee = g.nodes[nd.kids[0]].clone()
     if callee.kind != "var" { fail err(line, "only named functions can be called in native builds") }
+    for i in 1..nd.kids.len() {
+        if g.nodes[nd.kids[i]].kind == "role" { fail err(line, "values by role are not native yet: use xampl run") }
+    }
     let name = callee.text.clone()
     let nargs = nd.kids.len() - 1
     if g.fn_node.contains(name) {

@@ -46,6 +46,7 @@ pub struct Env {
     failed: u64,
     depth: u64,
     meru: Vec<U256>,
+    cases: Map<str, Vec<u64>>,
 }
 
 pub fn num_text(x: f64) -> str {
@@ -114,7 +115,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("EPS", Val.Num(std.f64.EPSILON))
     g.insert("both", Val.Kot(KOT_BOTH))
     g.insert("none", Val.Kot(KOT_NONE))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [] }
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new() }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio } {
@@ -204,7 +205,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
             Flow.Next
         },
         "fn" => {
-            e.fns.insert(nd.text.clone(), n)
+            add_case(mut e, n)
             Flow.Next
         },
         "ret" => {
@@ -375,11 +376,30 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr }
             let kb = kot_bits(b)
             return Val.Kot(if op == "&&" { kot_and(ka, kb) } else { kot_or(ka, kb) })
         }
-        return Val.Flag(if op == "&&" { truthy(b) } else { truthy(b) })
+        return Val.Flag(truthy(b))
+    }
+    if op == "in" {
+        let v = eval(mut e, nd.kids[0])?
+        let r = e.nodes[nd.kids[1]].clone()
+        if r.kind == "range" { return Val.Flag(fits(mut e, nd.kids[1], v)?) }
+        let set = eval(mut e, nd.kids[1])?
+        return Val.Flag(match set {
+            .Ten(t) => {
+                let x = as_num(v, "left side of in", nd.line)?
+                let hit = false
+                for y in t.data { if y == x { hit = true } }
+                hit
+            },
+            .Text(t) => std.text.contains(t, show(v)),
+            _ => fail err(nd.line, "in needs a range a..b, a tensor or a text on its right, not ${type_name(set)}"),
+        })
     }
     let a = eval(mut e, nd.kids[0])?
     let b = eval(mut e, nd.kids[1])?
-    let line = nd.line
+    binop_vals(op, a, b, nd.line)?
+}
+
+pub fn binop_vals(op: str, a: Val, b: Val, line: u64) -> Val fails { XErr } {
     if op == "==" { return Val.Flag(same(a, b)) }
     if op == "!=" { return Val.Flag(!same(a, b)) }
     if a is .Big(_) || b is .Big(_) {
@@ -474,34 +494,191 @@ pub fn same(a: Val, b: Val) -> bool {
     }
 }
 
+// ---------------------------------------------------------------- memory cases (sutra rules)
+// A memory can have several cases: some values fixed (`mem fib(0) -> num`), a guard (`on n > 0`),
+// or both. Like Panini's rules, the most specific case that fits wins, and among equally specific
+// cases the later one wins. Specificity: a fixed value counts 4, a range 3, each condition of a guard 2 (also
+// the condition of a sut block), a plain parameter 0.
+
+pub fn add_case(mut e: Env, n: u64) {
+    let name = e.nodes[n].text.clone()
+    if !e.fns.contains(name) { e.fns.insert(name.clone(), n) }
+    let l: Vec<u64> = e.cases.lookup(name) ?? []
+    l.push(n)
+    e.cases.insert(name, l)
+}
+
+pub fn case_np(e: Env, f: u64) -> u64 {
+    let c: u64 = 0
+    for k in e.nodes[f].kids { if e.nodes[k].kind == "param" { c += 1 } }
+    c
+}
+
+// a guard with more conditions joined by && is more specific
+pub fn conjuncts(e: Env, n: u64) -> u64 {
+    let nd = e.nodes[n].clone()
+    if nd.kind == "bin" && nd.text == "&&" { return conjuncts(e, nd.kids[0]) + conjuncts(e, nd.kids[1]) }
+    1
+}
+
+pub fn case_score(e: Env, f: u64) -> u64 {
+    let s: u64 = 0
+    for k in e.nodes[f].kids {
+        let nd = e.nodes[k].clone()
+        if nd.kind == "guard" { s += 2 * conjuncts(e, nd.kids[0]) }
+        if nd.kind == "param" && nd.kids.len() > 0 { s += if e.nodes[nd.kids[0]].kind == "range" { 3 } else { 4 } }
+    }
+    s
+}
+
+// does value v fit the fixed value or range at node p?
+pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio } fails { XErr } {
+    let nd = e.nodes[p].clone()
+    if nd.kind == "range" {
+        let a = eval(mut e, nd.kids[0])?
+        let b = eval(mut e, nd.kids[1])?
+        let ge = truthy(binop_vals(">=", v.clone(), a, nd.line)?)
+        return ge && truthy(binop_vals("<", v, b, nd.line)?)
+    }
+    same(v, eval(mut e, p)?)
+}
+
+// put values given by role in their places (vibhakti: the role says what a value is)
+pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Stdio } fails { XErr } {
+    let ps: Vec<u64> = []
+    for k in e.nodes[f].kids { if e.nodes[k].kind == "param" { ps.push(k) } }
+    let out: Vec<Option<Val>> = []
+    for _ in ps { out.push(.None) }
+    let pos: u64 = 0
+    for i in 1..nd.kids.len() {
+        let a = e.nodes[nd.kids[i]].clone()
+        if a.kind == "role" {
+            let v = eval(mut e, a.kids[0])?
+            let found = false
+            for j in 0..ps.len() {
+                if e.nodes[ps[j]].text == a.text && e.nodes[ps[j]].kids.len() == 0 {
+                    if out[j] is .Some(_) { fail err(a.line, "'${a.text}' is given twice") }
+                    out[j] = .Some(v.clone())
+                    found = true
+                }
+            }
+            if !found { fail err(a.line, "'${e.nodes[f].text}' has no value named '${a.text}'") }
+        } else {
+            if pos >= ps.len() { fail err(nd.line, "'${e.nodes[f].text}' takes ${ps.len()} values but got more") }
+            out[pos] = .Some(eval(mut e, nd.kids[i])?)
+            pos += 1
+        }
+    }
+    let r: Vec<Val> = []
+    for j in 0..ps.len() {
+        match out[j].clone() {
+            .Some(v) => r.push(v),
+            .None => {
+                let pn = e.nodes[ps[j]].text.clone()
+                fail err(nd.line, "'${e.nodes[f].text}' is missing value '${if pn == "" { "#${j + 1}" } else { pn }}'")
+            },
+        }
+    }
+    r
+}
+
+// cases from most to least specific; among equals the later one first
+pub fn case_order(e: Env, all: Vec<u64>) -> Vec<u64> {
+    let o: Vec<u64> = []
+    let sc: Vec<u64> = []
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        let s = case_score(e, all[i])
+        o.push(i)
+        sc.push(s)
+        let at = o.len() - 1
+        while at > 0 && sc[at - 1] < sc[at] {
+            let t = sc[at - 1]
+            sc[at - 1] = sc[at]
+            sc[at] = t
+            let u = o[at - 1]
+            o[at - 1] = o[at]
+            o[at] = u
+            at -= 1
+        }
+    }
+    o
+}
+
+pub fn has_roles(e: Env, nd: Node) -> bool {
+    for i in 1..nd.kids.len() { if e.nodes[nd.kids[i]].kind == "role" { return true } }
+    false
+}
+
 pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
     let line = nd.line
-    let args: Vec<Val> = []
-    for i in 1..nd.kids.len() {
-        args.push(eval(mut e, nd.kids[i])?)
-    }
     let callee = e.nodes[nd.kids[0]].clone()
+    let roles = has_roles(e, nd)
     if callee.kind == "var" && !e.fns.contains(callee.text) && !e.scopes[0].contains(callee.text) {
-        return builtin(mut e, callee.text, args, line)?
+        if roles { fail err(line, "built-in '${callee.text}' takes values by place, not by role") }
+        let bargs: Vec<Val> = []
+        for i in 1..nd.kids.len() { bargs.push(eval(mut e, nd.kids[i])?) }
+        return builtin(mut e, callee.text, bargs, line)?
     }
     let fv = eval(mut e, nd.kids[0])?
-    let .Fun(fnode) = fv else { fail err(line, "${type_name(fv)} is not a function") }
-    let f = e.nodes[fnode].clone()
-    let np = f.kids.len() - 1
+    let .Fun(first) = fv else { fail err(line, "${type_name(fv)} is not a function") }
+    let fname = e.nodes[first].text.clone()
+    let all: Vec<u64> = e.cases.lookup(fname) ?? [first]
+    let args: Vec<Val> = if roles { place_args(mut e, all[all.len() - 1], nd)? } else {
+        let a: Vec<Val> = []
+        for i in 1..nd.kids.len() { a.push(eval(mut e, nd.kids[i])?) }
+        a
+    }
+    let np = case_np(e, first)
     if args.len() != np {
-        fail err(line, "'${f.text}' takes $np values but got ${args.len()}")
+        fail err(line, "'$fname' takes $np values but got ${args.len()}")
     }
     e.depth += 1
-    if e.depth > 2000 { fail err(line, "too much recursion in '${f.text}'") }
+    if e.depth > 2000 { fail err(line, "too much recursion in '$fname'") }
+    // choose the case: try the most specific first; among equals the later one
+    let fnode: u64 = NO
     let frame: Map<str, Val> = Map.new()
-    for i in 0..np {
-        let pn = e.nodes[f.kids[i]].clone()
-        check_type(pn.ty, args[i].clone(), "'${pn.text}' in ${f.text}", line)?
-        frame.insert(pn.text.clone(), args[i].clone())
+    let order = case_order(e, all)
+    for pick in order {
+        if fnode != NO { break }
+        let f = e.nodes[all[pick]].clone()
+        let fr: Map<str, Val> = Map.new()
+        let good = true
+        let pi: u64 = 0
+        for k in f.kids {
+            let pn = e.nodes[k].clone()
+            if pn.kind != "param" { continue }
+            if pn.kids.len() > 0 {
+                if !fits(mut e, pn.kids[0], args[pi].clone())? { good = false }
+            } else {
+                check_type(pn.ty, args[pi].clone(), "'${pn.text}' in $fname", line)?
+                fr.insert(pn.text.clone(), args[pi].clone())
+            }
+            pi += 1
+        }
+        if good {
+            for k in f.kids {
+                if e.nodes[k].kind != "guard" { continue }
+                e.scopes.push(fr.clone())
+                e.frames.push(e.scopes.len() - 1)
+                let gv = try eval(mut e, e.nodes[k].kids[0])
+                e.frames.pop() ?? 0
+                e.scopes.pop() ?? Map.new()
+                let g = gv?
+                if !truthy(g) { good = false }
+            }
+        }
+        if good { fnode = all[pick]; frame = fr.clone() }
     }
+    if fnode == NO {
+        e.depth -= 1
+        fail err(line, "no case of '$fname' fits these values")
+    }
+    let f = e.nodes[fnode].clone()
     e.scopes.push(frame)
     e.frames.push(e.scopes.len() - 1)
-    let r = try run_block(mut e, f.kids[np])
+    let r = try run_block(mut e, f.kids[f.kids.len() - 1])
     e.frames.pop() ?? 0
     e.scopes.pop() ?? Map.new()
     e.depth -= 1

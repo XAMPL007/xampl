@@ -50,7 +50,13 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("unknown function") { return "X0202" }
     if msg.contains(" takes ") { return "X0203" }
     if msg.contains("is only allowed inside a mem") { return "X0204" }
-    if msg.contains("defined twice") { return "X0205" }
+    if msg.contains("defined twice") || msg.contains("have the same condition") { return "X0205" }
+    if msg.contains("has no value named") || msg.contains("is given twice") || msg.contains("by role") || msg.contains("is missing value") { return "X0206" }
+    if msg.contains("take different numbers of values") { return "X0207" }
+    if msg.contains("sut block") { return "X0105" }
+    if msg.contains("not native yet") { return "X0500" }
+    if msg.contains("no case of") { return "X0406" }
+    if msg.contains("ok got") { return "X0402" }
     if msg.contains("not available in native") || msg.contains("not in native") || msg.contains("must be defined at the top") || msg.contains("must be at the top") { return "X0500" }
     if msg.contains("should be") || msg.contains("elsewhere but") || msg.contains("gets nothing") { return "X0300" }
     if msg.contains("is not a function") || msg.contains("only named functions") { return "X0301" }
@@ -65,8 +71,8 @@ pub fn code_for(msg: str) -> str {
 }
 
 // The tree the interpreter and the native compiler run (made from the fast tree by fload.blood).
-// Node kinds: block let assign fn param ret if while for test assert expr use
-//             num str bool nil var arr un bin call index
+// Node kinds: block let assign fn param guard ret if while for test assert expr use
+//             num str bool nil var arr un bin call index role range
 pub struct Node {
     kind: str,
     text: str,
