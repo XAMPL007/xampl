@@ -1,0 +1,25 @@
+// examples/hello.xampl: a first tour of Xampl.
+// Shows text, functions with types, recursion, the built-in math, a for loop and test blocks.
+// Run:  bin/xampl run examples/hello.xampl     Test:  bin/xampl test examples/hello.xampl
+let name = "Cking"
+print("hello from " + name)
+
+fn square(n: num) -> num {
+    return n * n
+}
+
+fn fact(n: num) -> num {
+    if n <= 1 { return 1 }
+    return n * fact(n - 1)
+}
+
+print("square(7) =", square(7), " fact(10) =", fact(10))
+print("math beyond Blood: exp(1) =", exp(1), " ln(10) =", ln(10), " sin(PI/6) =", sin(PI / 6))
+
+let total = 0
+for i in 0..5 { total = total + i }
+print("0+1+2+3+4 =", total)
+
+test "square" { assert square(9) == 81 }
+test "fact" { assert fact(5) == 120 }
+test "exp/ln round trip" { assert abs(ln(exp(3.7)) - 3.7) < 1e-12 }
