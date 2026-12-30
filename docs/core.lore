@@ -60,6 +60,9 @@ pro "core 2: truth of values" {
   is its own copy: after `b := a`, changing a part of `b` never changes `a`.
 - A kosh keeps its keys in the order they were first set. `p.x` is `p["x"]`; a missing key gives
   `nil`. Two koshes are equal when they hold the same keys with the same values, in any order.
+- `bach { a } or e { b }` runs a; if an error stops a, b runs with e, a kosh holding the error's
+  `code`, `line` and `msg`, and the program goes on after b. Without `or`, the error is dropped.
+  `bye` is never caught. `dosh(msg)` stops with X0700 and msg; `bach` can catch it.
 - At the top level a name can be used only below the line that keeps it. A memory can use every
   top-level name and every memory, wherever it is written.
 - Inside a block (`{ }`) a kept name lives until the block ends.
@@ -267,4 +270,5 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0405 | unknown format |
 | X0406 | no case fits |
 | X0500 | not native yet |
+| X0700 | `dosh`: a fault the program raised itself |
 | X0600 | `.lore` rule broken |

@@ -305,6 +305,17 @@ on join(a, b) == both { say("check the sources") }
 *Why "kosh":* कोश (kośa), a treasury, a store, and the word for a dictionary. A record is a kosh
 with fixed keys, so one word covers both.
 
+## Faults: bach and dosh
+
+| Word | Meaning |
+|---|---|
+| `bach { a } or e { b }` | run a; if an error stops it, run b with e (a kosh: `e.code e.line e.msg`) and go on |
+| `bach { a }` | run a; drop any error |
+| `dosh(msg)` | stop with your own fault (X0700); a `bach` around it catches it |
+
+*Why:* बच (bach) is "be saved, escape" (Hindi *bachao*, save!), the block that saves the run.
+दोष (dosha) is a fault or flaw.
+
 ## Quantization: quant, fitted scales, rasa
 
 Every format has a Sanskrit name (said as written) and its common name; both work everywhere and

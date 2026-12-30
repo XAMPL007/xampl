@@ -10,7 +10,7 @@ every claim proved next to the code, native `.exe` with no C compiler.
 ![version](https://img.shields.io/badge/version-0.0.3-7c3aed)
 ![stage](https://img.shields.io/badge/stage-pre--alpha-orange)
 ![read](https://img.shields.io/badge/reads-13.5M%20lines%2Fs-16a34a)
-![tests](https://img.shields.io/badge/conformance-31%2F31-16a34a)
+![tests](https://img.shields.io/badge/conformance-34%2F34-16a34a)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-0ea5e9)
 
 [Words](docs/WORDS.md) · [Core rules](docs/core.lore) · [Scripts](docs/rite.lore) · [Status](docs/STATUS.md) · [For AI agents](AGENTS.md) · [Vision](docs/vision.lore)
@@ -114,7 +114,7 @@ docs/          core.lore (rules) · WORDS.md · rite.lore · lore.lore · VAIDIK
 examples/      hello · area · modules · quant
 std/           nn (relu gelu silu cosine rms) · quality (snr_db effective_bits)
 tests/         lang · rules · u256 · vaidik
-conformance/   31 .halo files every implementation must pass
+conformance/   34 .halo files every implementation must pass
 tools/         build · test · conform · fuzz · gate · dist (.rite)
 boot/          the engine in Blood, to be replaced by Xampl itself (see boot/README.md)
 ```
@@ -145,7 +145,8 @@ grows vivid when used, and has the math built in. The plan: [vision.lore](docs/v
 - [x] `.lore` docs, `.rite` scripts, grip, conformance, fuzzing, speed gate
 - [x] Quantization: Sanskrit names, fitted scales, `rasa`
 - [x] `t[i] <- v` in place, `kosh` stores and records
-- [ ] Catchable errors · networking · websites · windows and games · native for every value
+- [x] Faults: `bach { } or e { }` catches errors, `dosh` raises them
+- [ ] Networking · websites · windows and games · native for every value
 - [ ] Query engine · XIR middle form · native for every value · types and `lim`
 - [ ] `xampl mind`: the brain distro, signals both ways, routed by grip
 - [ ] Self-hosting · C output · Recall Store (code as memory)

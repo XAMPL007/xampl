@@ -68,6 +68,8 @@ x <- x + 1                  # change a kept value
 t[0] <- 5                   # change one part in place (lists, tensors, koshes; nests: g[1][0])
 p := {x: 1, "a b": 2}       # kosh: a store of keys and values (records too)
 p.x <- p.x + 1              # p.x is p["x"]; a missing key gives nil
+bach { risky() } or e { say(e.code, e.line, e.msg) }   # catch an error and go on
+dosh("bad input")           # raise your own error (X0700)
 
 #: area of a rectangle      (the meaning of the next memory)
 mem area(w: num, h: num) -> num {   # types on parameters/result are optional
