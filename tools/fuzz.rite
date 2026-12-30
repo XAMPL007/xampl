@@ -14,7 +14,7 @@ n := 100
 on len(a) > 0 { what <- a[0] }
 on len(a) > 1 { n <- val(a[1]) }
 on len(a) > 2 { seed(val(a[2])) } el { seed(1) }
-cmd(["cmd", "/c", "mkdir", "fuzz-out"])
+nest("fuzz-out")
 
 #: a random item of a list
 mem pick(xs) { ^ xs[rand(len(xs))] }

@@ -13,7 +13,7 @@ on !exists(x) { x <- "bin/xampl" }
 w := env("TEMP")
 on w == "" { w <- "/tmp" }
 w <- w + "/xampl-gate"
-cmd(["cmd", "/c", "mkdir", w])
+nest(w)
 big := w + "/big1m_v2.xa"
 
 #: two versions of the 1M-line file that differ in one line, so an edit can be timed

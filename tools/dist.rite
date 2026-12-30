@@ -15,7 +15,7 @@ on ver == "" {
     bye(1)
 }
 name := "xampl-" + ver + "-windows-x64"
-cmd(["cmd", "/c", "mkdir", "dist"])
+nest("dist")
 zip := "dist/" + name + ".zip"
 cmd(["cmd", "/c", "del", "/q", "dist\\" + name + ".zip"])
 r := cmd(["tar", "-a", "-c", "-f", zip, "bin/xampl.exe", "std", "examples", "docs", "README.md", "AGENTS.md"])
