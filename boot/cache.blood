@@ -294,8 +294,8 @@ pub fn unitize(errs: Vec<XErr>, u: Units, mut eunit: Vec<u64>) -> Vec<XErr> {
     let out: Vec<XErr> = []
     for x in errs {
         let y = x.clone()
-        if file_of(x.line) == 0 && u.line.len() > 0 {
-            let k = unit_of_line(u, line_of(x.line))
+        let k = if file_of(x.line) == 0 && u.line.len() > 0 { unit_of_line(u, line_of(x.line)) } else { NO }
+        if k != NO && line_of(x.line) >= u.line[k] {
             y.line = line_of(x.line) - u.line[k]
             eunit.push(k)
         } else {
@@ -380,7 +380,7 @@ pub fn cached_check(path: str, use_cache: bool) -> CacheRun needs { std.sys.Fs, 
     let rb: Option<Vec<u8>> = try read_src(path)
     let b = match rb {
         .Some(x) => x,
-        .None => return full_check(path, base, true, "cannot read file"),
+        .None => return full_check(path, base, false, "cannot read file"),
     }
     let ouf: Option<UnitFile> = read_unit_file(base)
     let uf = match ouf {

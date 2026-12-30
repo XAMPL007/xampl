@@ -51,6 +51,8 @@ pub struct Env {
     rite: bool,
     args: Vec<str>,
     rng: u64,
+    grip: Grip,
+    keep: bool,
 }
 
 pub fn num_text(x: f64) -> str {
@@ -129,11 +131,12 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("EPS", Val.Num(std.f64.EPSILON))
     g.insert("both", Val.Kot(KOT_BOTH))
     g.insert("none", Val.Kot(KOT_NONE))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1 }
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false }
 }
 
-pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
-    if e.json {
+pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } {
+    // json output and runs inside a script keep their lines instead of printing them
+    if e.json || e.keep {
         e.lines.push(s.clone())
         return
     }
@@ -222,7 +225,7 @@ pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
 }
 
 // ------------------------------------------------------------ statements
-pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let kids = e.nodes[n].kids.clone()
     e.scopes.push(Map.new())
     for k in kids {
@@ -241,7 +244,7 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, 
     Flow.Next
 }
 
-pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "block" => run_block(mut e, n)?,
@@ -423,7 +426,7 @@ pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
     }
 }
 
-pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "num" => Val.Num(nd.num),
@@ -482,7 +485,7 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sy
     }
 }
 
-pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let op = nd.text.clone()
     // && and || stop early on a plain false / true: that is also right in four-valued logic
     if op == "&&" || op == "||" {
@@ -664,7 +667,7 @@ pub fn case_score(e: Env, f: u64) -> u64 {
 }
 
 // does value v fit the fixed value or range at node p?
-pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let nd = e.nodes[p].clone()
     if nd.kind == "range" {
         let a = eval(mut e, nd.kids[0])?
@@ -676,7 +679,7 @@ pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.F
 }
 
 // put values given by role in their places (vibhakti: the role says what a value is)
-pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let ps: Vec<u64> = []
     for k in e.nodes[f].kids { if e.nodes[k].kind == "param" { ps.push(k) } }
     let out: Vec<Option<Val>> = []
@@ -743,7 +746,7 @@ pub fn has_roles(e: Env, nd: Node) -> bool {
     false
 }
 
-pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { XErr } {
     let line = nd.line
     let callee = e.nodes[nd.kids[0]].clone()
     let roles = has_roles(e, nd)

@@ -1,0 +1,84 @@
+namespace xampl
+
+// boot/grip.blood: grip, friction at junction barriers (f = μN).
+// A junction barrier is a place where work crosses from one part to another: starting a program,
+// reading a file, listing a folder. Every crossing is timed:
+//   N   how many crossings pressed through the barrier
+//   μs  the cold (static) friction: the first crossing, which pays for starting everything up
+//   μk  the moving (kinetic) friction: the mean of the later crossings, once things are warm
+//   f   the whole cost, in ms: what this barrier took out of the run
+//   bad the share of crossings that failed (a program that could not start, a missing file)
+// μs much bigger than μk says: keep this junction warm. A big f says: cross it fewer times (lower
+// N) or make each crossing smoother (lower μ).
+
+pub struct Grip {
+    names: Vec<str>,
+    n: Vec<u64>,
+    cold: Vec<u64>,
+    sum: Vec<u64>,
+    bad: Vec<u64>,
+}
+
+pub fn grip_new() -> Grip { Grip { names: [], n: [], cold: [], sum: [], bad: [] } }
+
+// one crossing of junction name that took us microseconds
+pub fn grip_add(mut g: Grip, name: str, us: u64, ok: bool) {
+    let i: u64 = 0
+    while i < g.names.len() && g.names[i] != name { i += 1 }
+    if i == g.names.len() {
+        g.names.push(name.clone())
+        g.n.push(0)
+        g.cold.push(us)
+        g.sum.push(0)
+        g.bad.push(0)
+    }
+    g.n[i] += 1
+    g.sum[i] += us
+    if !ok { g.bad[i] += 1 }
+}
+
+// μk in microseconds: the mean after the first crossing (the cold one when there is only one)
+pub fn grip_warm(g: Grip, i: u64) -> u64 {
+    if g.n[i] < 2 { return g.cold[i] }
+    (g.sum[i] - g.cold[i]) / (g.n[i] - 1)
+}
+
+pub fn grip_ms(us: u64) -> str {
+    let t = us / 100
+    "${t / 10}.${t % 10}"
+}
+
+pub fn grip_pad(s: str, w: u64) -> str {
+    let r = s.clone()
+    while r.len() < w { r = " $r" }
+    r
+}
+
+// the table, the costliest junction first
+pub fn grip_text(g: Grip) -> str {
+    let order: Vec<u64> = []
+    for i in 0..g.names.len() { order.push(i) }
+    std.Vec.sort_by(mut order, |a, b| -> std.Ordering {
+        if g.sum[a] > g.sum[b] { std.Ordering.Less } else if g.sum[a] < g.sum[b] { std.Ordering.Greater } else { std.Ordering.Equal }
+    })
+    let t = "grip (f = μN)        N     μs cold ms   μk warm ms   f ms     bad\n"
+    let total: u64 = 0
+    for i in order {
+        total += g.sum[i]
+        let name = g.names[i].clone()
+        while name.len() < 14 { name.push(" ") }
+        t.push("  $name${grip_pad("${g.n[i]}", 7)}${grip_pad(grip_ms(g.cold[i]), 13)}${grip_pad(grip_ms(grip_warm(g, i)), 13)}${grip_pad(grip_ms(g.sum[i]), 9)}${grip_pad("${g.bad[i] * 100 / g.n[i]}%", 8)}\n")
+    }
+    t.push("  all junctions ${grip_ms(total)} ms\n")
+    t
+}
+
+test "grip keeps cold and warm friction apart" {
+    let g = grip_new()
+    grip_add(mut g, "start", 47000, true)
+    grip_add(mut g, "start", 2000, true)
+    grip_add(mut g, "start", 4000, false)
+    grip_add(mut g, "file", 30, true)
+    assert g.n[0] == 3 && g.cold[0] == 47000 && grip_warm(g, 0) == 3000 && g.bad[0] == 1
+    assert grip_ms(53000) == "53.0" && grip_text(g).contains("start")
+}
