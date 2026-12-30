@@ -118,6 +118,7 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
                 .Ten(t) => Val.Num(t.data.len().to_f64()),
                 .Text(s) => Val.Num(s.len().to_f64()),
                 .List(xs) => Val.Num(xs.len().to_f64()),
+                .Kosh(k) => Val.Num(k.keys.len().to_f64()),
                 v => fail err(line, "len needs a list, tensor or text, not ${type_name(v)}"),
             }
         },

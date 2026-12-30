@@ -25,6 +25,67 @@ pub enum Val {
     Big(U256),
     Kot(u8),
     List(Vec<Val>),
+    Kosh(Kosh),
+}
+
+// a kosh (कोश, a store): text keys in the order they were first set, each with a value.
+// Records are koshes with fixed keys: p.x is p["x"].
+pub struct Kosh {
+    keys: Vec<str>,
+    vals: Vec<Val>,
+    at: Map<str, u64>,
+}
+
+pub fn kosh_new() -> Kosh { Kosh { keys: [], vals: [], at: Map.new() } }
+
+pub fn kosh_get(k: Kosh, key: str) -> Val {
+    let o: Option<u64> = k.at.lookup(key)
+    match o {
+        .Some(i) => k.vals[i].clone(),
+        .None => Val.Nil,
+    }
+}
+
+pub fn kosh_put(mut k: Kosh, key: str, move v: Val) {
+    let o: Option<u64> = k.at.lookup(key)
+    match o {
+        .Some(i) => { k.vals[i] = v },
+        .None => {
+            k.at.insert(key.clone(), k.keys.len())
+            k.keys.push(key.clone())
+            k.vals.push(v)
+        },
+    }
+}
+
+pub fn kosh_drop(k: Kosh, key: str) -> Kosh {
+    let r = kosh_new()
+    for i in 0..k.keys.len() {
+        if k.keys[i] != key { kosh_put(mut r, k.keys[i], k.vals[i].clone()) }
+    }
+    r
+}
+
+// the key a value names: text as it is, a number as its digits
+pub fn kosh_key(v: Val, line: u64) -> str fails { XErr } {
+    match v {
+        .Text(t) => t.clone(),
+        .Num(x) => num_text(x),
+        .Flag(b) => if b { "true" } else { "false" },
+        other => fail err(line, "a kosh key is a text or a number, not ${type_name(other)}"),
+    }
+}
+
+// a key shown bare when it is a plain name, else in quotes
+pub fn key_text(key: str) -> str {
+    let b = std.bytes.of_str(key)
+    if b.len() == 0 { return "\"\"" }
+    for i in 0..b.len() {
+        let c = b[i]
+        let ok = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (i > 0 && c >= 48 && c <= 57)
+        if !ok { return json_str(key) }
+    }
+    key.clone()
 }
 
 pub enum Flow {
@@ -80,6 +141,16 @@ pub fn show(v: Val) -> str {
             s.push("]")
             s
         },
+        .Kosh(k) => {
+            let s = "{"
+            for i in 0..k.keys.len() {
+                if i > 0 { s.push(", ") }
+                s.push("${key_text(k.keys[i])}: ")
+                if k.vals[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(k.vals[i].clone())) }
+            }
+            s.push("}")
+            s
+        },
         .Ten(t) => {
             let s = "["
             let n = t.data.len()
@@ -105,6 +176,7 @@ pub fn type_name(v: Val) -> str {
         .Big(_) => "u256",
         .Kot(_) => "kot",
         .List(_) => "list",
+        .Kosh(_) => "kosh",
         .Ten(_) => "tensor",
     }
 }
@@ -194,6 +266,45 @@ pub fn push_in_place(mut e: Env, name: str, move v: Val) -> bool {
     }
 }
 
+// base with the part named by keys[0..n] (keys run innermost last: keys[n-1] is the outermost
+// index) set to v; lists and tensors need a whole index inside them, a kosh gains new keys
+pub fn set_part(move base: Val, keys: [Val], n: u64, move v: Val, line: u64) -> Val fails { XErr } {
+    if n == 0 { return v }
+    let key = keys[n - 1].clone()
+    match base {
+        .List(xs) => {
+            let i = as_num(key, "index", line)?
+            if i < 0.0 || !is_int(i) || i.to_u64() >= xs.len() {
+                fail err(line, "index ${num_text(i)} is outside 0..${xs.len()}")
+            }
+            let ys = xs
+            let inner = ys[i.to_u64()].clone()
+            ys[i.to_u64()] = set_part(inner, keys, n - 1, v, line)?
+            Val.List(ys)
+        },
+        .Ten(t) => {
+            let i = as_num(key, "index", line)?
+            if i < 0.0 || !is_int(i) || i.to_u64() >= t.data.len() {
+                fail err(line, "index ${num_text(i)} is outside 0..${t.data.len()}")
+            }
+            if n > 1 { fail err(line, "a tensor holds numbers: it has no parts inside its numbers") }
+            let x = as_num(v, "a tensor's number", line)?
+            let d = t.data
+            d[i.to_u64()] = x
+            Val.Ten(Tensor { data: d, fmt: "f64" })
+        },
+        .Kosh(k) => {
+            let kk = k
+            let ks = kosh_key(key, line)?
+            let inner = kosh_get(kk, ks)
+            let nv = set_part(inner, keys, n - 1, v, line)?
+            kosh_put(mut kk, ks, nv)
+            Val.Kosh(kk)
+        },
+        other => fail err(line, "cannot change a part of ${type_name(other)} (only lists, tensors and koshes have parts)"),
+    }
+}
+
 pub fn set_var(mut e: Env, name: str, move v: Val, line: u64) fails { XErr } {
     let base = e.frames[e.frames.len() - 1]
     let i = e.scopes.len()
@@ -251,6 +362,31 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.s
             e.scopes[top].insert(nd.text.clone(), v)
             Flow.Next
         },
+        "setat" => {
+            // t[i] <- v / p.x <- v / m["k"][2] <- v: walk to the name, then change that part in place
+            let v = eval(mut e, nd.kids[1])?
+            let keys: Vec<Val> = []
+            let p = nd.kids[0]
+            while e.nodes[p].kind == "index" || e.nodes[p].kind == "field" {
+                let pn = e.nodes[p].clone()
+                if pn.kind == "field" { keys.push(Val.Text(pn.text.clone())) } else { keys.push(eval(mut e, pn.kids[1])?) }
+                p = pn.kids[0]
+            }
+            let name = e.nodes[p].text.clone()
+            let so: Option<u64> = scope_of(e, name)
+            let si = so ?? 9999999
+            if si == 9999999 { fail err(nd.line, "'$name' was never kept (use :=)") }
+            let cur = e.scopes[si].remove(name) ?? Val.Nil
+            let r = try set_part(cur.clone(), keys, keys.len(), v, nd.line)
+            match r {
+                .Ok(nv) => { e.scopes[si].insert(name.clone(), nv) },
+                .Err(x) => {
+                    e.scopes[si].insert(name.clone(), cur)
+                    fail x
+                },
+            }
+            Flow.Next
+        },
         "assign" => {
             // x <- push(x, v) adds to x in place (x is not shared, so its storage is reused)
             if push_self(e, nd) {
@@ -295,6 +431,12 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.s
         "each" => {
             let items: Vec<Val> = match eval(mut e, nd.kids[0])? {
                 .List(xs) => xs,
+                .Kosh(k) => {
+                    // a kosh: its keys, in the order they were first set
+                    let v: Vec<Val> = []
+                    for key in k.keys { v.push(Val.Text(key.clone())) }
+                    v
+                },
                 .Ten(t) => {
                     let v: Vec<Val> = []
                     for x in t.data { v.push(Val.Num(x)) }
@@ -314,7 +456,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.s
                     }
                     v
                 },
-                other => fail err(nd.line, "rep x in needs a list, tensor or text, not ${type_name(other)}"),
+                other => fail err(nd.line, "rep x in needs a list, kosh, tensor or text, not ${type_name(other)}"),
             }
             e.scopes.push(Map.new())
             let top = e.scopes.len() - 1
@@ -461,8 +603,29 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sy
             }
         },
         "bin" => binop(mut e, nd)?,
+        "kosh" => {
+            let k = kosh_new()
+            let i: u64 = 0
+            while i + 1 < nd.kids.len() {
+                let key = e.nodes[nd.kids[i]].text.clone()
+                let v = eval(mut e, nd.kids[i + 1])?
+                kosh_put(mut k, key, v)
+                i += 2
+            }
+            Val.Kosh(k)
+        },
+        "field" => {
+            match eval(mut e, nd.kids[0])? {
+                .Kosh(k) => kosh_get(k, nd.text),
+                other => fail err(nd.line, "'.${nd.text}' needs a kosh, not ${type_name(other)}"),
+            }
+        },
         "index" => {
             let base = eval(mut e, nd.kids[0])?
+            if base is .Kosh(k) {
+                let key = kosh_key(eval(mut e, nd.kids[1])?, nd.line)?
+                return kosh_get(k, key)
+            }
             let i = as_num(eval(mut e, nd.kids[1])?, "index", nd.line)?
             if base is .List(xs) {
                 if i < 0.0 || !is_int(i) || i.to_u64() >= xs.len() {
@@ -514,7 +677,11 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std
                 for y in xs { if same(v.clone(), y) { hit = true } }
                 hit
             },
-            _ => fail err(nd.line, "in needs a range a..b, a list, a tensor or a text on its right, not ${type_name(set)}"),
+            .Kosh(k) => {
+                let o: Option<u64> = k.at.lookup(kosh_key(v, nd.line)?)
+                o is .Some(_)
+            },
+            _ => fail err(nd.line, "in needs a range a..b, a list, a kosh, a tensor or a text on its right, not ${type_name(set)}"),
         })
     }
     let a = eval(mut e, nd.kids[0])?
@@ -614,6 +781,21 @@ pub fn same(a: Val, b: Val) -> bool {
         .Kot(k) => match b { .Kot(j) => k == j, .Flag(q) => k == (if q { KOT_TRUE } else { KOT_FALSE }), _ => false },
         .Big(x) => match b { .Big(y) => ucmp(x, y) == 0, .Num(y) => if ufrom_num(y) is .Some(z) { ucmp(x, z) == 0 } else { false }, _ => false },
         .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
+        .Kosh(k) => match b {
+            .Kosh(j) => {
+                // the same keys with the same values, in any order
+                if k.keys.len() != j.keys.len() { return false }
+                for i in 0..k.keys.len() {
+                    let o: Option<u64> = j.at.lookup(k.keys[i])
+                    match o {
+                        .Some(w) => { if !same(k.vals[i].clone(), j.vals[w].clone()) { return false } },
+                        .None => { return false },
+                    }
+                }
+                true
+            },
+            _ => false,
+        },
         .List(xs) => match b {
             .List(ys) => {
                 if xs.len() != ys.len() { return false }

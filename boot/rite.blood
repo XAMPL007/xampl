@@ -266,6 +266,30 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
                 .None => Val.List([Val.Num(127.0), Val.Text(""), Val.Text("cannot start the program"), Val.Num(0.0)]),
             }
         },
+        "keys" => {
+            need(args, 1, name, line)?
+            match args[0].clone() {
+                .Kosh(k) => text_list(k.keys.clone()),
+                other => fail err(line, "keys needs a kosh, not ${type_name(other)}"),
+            }
+        },
+        "has" => {
+            need(args, 2, name, line)?
+            match args[0].clone() {
+                .Kosh(k) => {
+                    let o: Option<u64> = k.at.lookup(kosh_key(args[1].clone(), line)?)
+                    Val.Flag(o is .Some(_))
+                },
+                other => fail err(line, "has needs a kosh, not ${type_name(other)}"),
+            }
+        },
+        "drop" => {
+            need(args, 2, name, line)?
+            match args[0].clone() {
+                .Kosh(k) => Val.Kosh(kosh_drop(k, kosh_key(args[1].clone(), line)?)),
+                other => fail err(line, "drop needs a kosh, not ${type_name(other)}"),
+            }
+        },
         "seed" => {
             need(args, 1, name, line)?
             e.rng = as_num(args[0].clone(), "seed's number", line)?.to_u64() * 2 + 1
@@ -393,7 +417,7 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
 pub fn is_rite_word(name: str) -> bool {
     if is_sys_word(name) { return true }
     match name {
-        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" => true,
+        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "keys" | "has" | "drop" => true,
         _ => false,
     }
 }

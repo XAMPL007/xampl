@@ -43,6 +43,8 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("block never closed") { return "X0102" }
     if msg.contains("needs a name in quotes") || msg.contains("needs a module path") { return "X0103" }
     if msg.contains("must be defined at the top level, not inside") { return "X0104" }
+    if msg.contains("can be changed with <-") { return "X0106" }
+    if msg.contains("a kosh key is") { return "X0100" }
     if msg.contains("expected") { return "X0100" }
     if msg.contains("unexpected '") { return "X0101" }
     if msg.contains("unknown name") { return "X0200" }
@@ -61,6 +63,7 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("not available in native") || msg.contains("not in native") || msg.contains("must be defined at the top") || msg.contains("must be at the top") { return "X0500" }
     if msg.contains("should be") || msg.contains("elsewhere but") || msg.contains("gets nothing") { return "X0300" }
     if msg.contains("is not a function") || msg.contains("only named functions") { return "X0301" }
+    if msg.contains("needs a kosh") || msg.contains("cannot change a part of") || msg.contains("has no parts inside") { return "X0302" }
     if msg.contains("cannot use") || msg.contains("cannot negate") || msg.contains("sizes differ") { return "X0302" }
     if msg.contains("division by zero") { return "X0400" }
     if msg.contains("outside") { return "X0401" }

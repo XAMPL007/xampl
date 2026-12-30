@@ -149,6 +149,9 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     else if k == N_CALL { nd.kind = "call" }
     else if k == N_INDEX { nd.kind = "index" }
     else if k == N_ARR { nd.kind = "arr" }
+    else if k == N_SETAT { nd.kind = "setat" }
+    else if k == N_FIELD { nd.kind = "field"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_KOSH { nd.kind = "kosh" }
     out.push(nd)
     out.len() - 1
 }
