@@ -62,7 +62,7 @@ What you never touch fades, but doesn't vanish.
    language notices.
 3. **The math is built in.** Exponentials, logarithms, trigonometry, tensors, softmax, KL divergence and the
    quantization formats that shrink models (`q8_0`, `q4_0`, `nf4`, `int3`, `int2`) are words of the language
-   itself, and every claim is checked by `test` blocks that live next to the code.
+   itself, and every claim is proved by `pro` blocks that live next to the code.
 
 It is early. The very first run of Xampl proved one of our own assumptions wrong: at the same 4.5 bits, the plain
 `q4_0` format beat the fancier `nf4` on normal weights. The test failed, we corrected the test, and the measurement
@@ -72,23 +72,28 @@ stayed. That is the whole point.
 
 ## A taste
 
-```js
-// how much does each format lose?
-let w = randn(4096, 7) * 0.02
+```xampl
+# how much does each format lose?
+w := randn(4096, 7) * 0.02
 
-fn report(name: str) {
-    let q = quant(w, name)
-    print(name, "bits", bits(q), "error", mse(w, q))
+#: print the bits and the error of one format
+mem report(name: str) {
+    q := quant(w, name)
+    say(name, "bits", bits(q), "error", mse(w, q))
 }
 
 report("q8_0")
 report("q4_0")
 report("int2")
 
-test "more bits, less error" {
-    assert mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))
+pro "more bits, less error" {
+    ok mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))
 }
 ```
+
+Xampl has its own short words: `mem` (a memory, i.e. a function), `:=` keep, `<-` change, `^` give back,
+`on / or / el` to choose, `rep` to repeat, `pro` + `ok` to prove, `rem` to bring in a file, `say` to print.
+Each one is explained in [docs/WORDS.md](docs/WORDS.md).
 
 Output of `examples/quant.xampl` on the same idea:
 
@@ -100,26 +105,42 @@ int3  bits 3.5  SNR(dB) 14.2
 int2  bits 2.5  SNR(dB) 6.8
 ```
 
-```js
-fn fact(n: num) -> num {
-    if n <= 1 { return 1 }
-    return n * fact(n - 1)
+```xampl
+mem fact(n: num) -> num {
+    on n <= 1 { ^ 1 }
+    ^ n * fact(n - 1)
 }
-print("fact(10) =", fact(10), " e =", exp(1), " ln 10 =", ln(10))
+say("fact(10) =", fact(10), " e =", exp(1), " ln 10 =", ln(10))
 ```
+
+## Fast to read: millions of lines per second
+
+`xampl check` reads, parses and checks code on every CPU core at once. A big file is cut at
+top-level lines, each core reads its piece into flat number columns (no per-node allocation), and
+the name tables are joined in parallel. Measured with `xampl speed` on a 1,000,000-line file
+(20 MB), Ryzen 7 5700X:
+
+| Reader | lines per second |
+|---|---|
+| first Xampl reader | 0.2 million |
+| new reader, one core | 3.6 million |
+| new reader, all 16 threads | **13.5 million** (1M lines in 74 ms) |
+
+Errors are the same either way: if a cut lands somewhere awkward, the file is read again on one
+core.
 
 ## Native: Xampl writes its own .exe
 
 ```bash
 bin/xampl build fib.xampl            # -> fib.exe, a 3-6 KB native Windows program
-bin/xampl build --test file.xampl    # native build that runs the test blocks
+bin/xampl build --test file.xampl    # native build that runs the pro blocks
 ```
 
 No C compiler, no LLVM, no linker. Xampl turns the program into x86-64 machine code and writes
 the Windows executable itself (`boot/native.blood`, `boot/x64.blood`). Types are worked out
 automatically, so numbers stay raw 64-bit floats in registers.
 
-**Functions that remember.** A pure function (no printing, no globals) that calls itself more
+**Functions that remember.** A pure memory (no printing, no top-level values) that calls itself more
 than once gets an automatic cache keyed by the exact bits of its arguments. Same inputs, same
 output, so answers are bit-for-bit identical (checked: cache on vs off), while repeated work is
 skipped.
@@ -144,7 +165,8 @@ Xampl currently runs on its boot engine, which is written in [Blood](https://git
 # needs: Blood on PATH (and clang on Windows, set BLOOD_CC to clang.exe)
 bash tools/build.sh                 # builds bin/xampl
 bin/xampl run examples/hello.xampl  # run a program
-bin/xampl test std/nn.xampl         # run a file's tests
+bin/xampl test std/nn.xampl         # run a file's proofs
+bin/xampl speed big.xampl           # lines per second, one core and all cores
 bin/xampl check examples/modules.xampl --json   # every mistake at once, as JSON
 bin/xampl guide                     # the whole language on one page
 bash tools/test.sh                  # run every test in the repo
@@ -159,17 +181,19 @@ xampl/
 ├── README.md            you are here
 ├── AGENTS.md            the whole language on one page, for AI coding agents
 ├── docs/
+│   ├── WORDS.md         the word library: every word, its meaning and why
 │   ├── SPEC.md          the language specification (v0 draft)
 │   └── STATUS.md        what works, measured numbers, what needs to be done
 ├── examples/            small programs that show the language
-│   ├── hello.xampl      a first tour: functions, recursion, math, loops, tests
-│   ├── modules.xampl    using the standard library with `use`
+│   ├── hello.xampl      a first tour: memories, recursion, math, loops, proofs
+│   ├── area.xampl       the whole-file example from WORDS.md
+│   ├── modules.xampl    using the standard library with `rem`
 │   └── quant.xampl      every quantization format compared on the same weights
 ├── std/                 the standard library, written in Xampl itself
 │   ├── nn.xampl         relu, gelu, silu, cosine, rms
 │   └── quality.xampl    snr_db, effective_bits, wasted_bits
 ├── tests/
-│   └── lang.xampl       tests for every language feature
+│   └── lang.xampl       proofs for every language feature
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
 │   ├── test.sh          runs every test in the repo
@@ -177,13 +201,15 @@ xampl/
 ├── boot/                the bootstrap engine (Blood), to be replaced by Xampl itself
 │   ├── README.md        what each boot file does
 │   ├── package.blood    Blood package manifest
-│   ├── main.blood       command line: xampl run | test
-│   ├── lang.blood       lexer and parser
+│   ├── main.blood       command line: run, test, check, build, speed, guide
+│   ├── lang.blood       errors with fixed codes, the run tree, JSON helpers
+│   ├── front.blood      fast lexer + parser for the short words (flat u32 columns)
+│   ├── par.blood        reads big files on every core at once
 │   ├── interp.blood     interpreter
 │   ├── builtins.blood   built-in functions
 │   ├── xmath.blood      exp, ln, pow, sin, cos, tanh, floor, round
-│   ├── load.blood       loads a program and its `use` modules
-│   ├── check.blood      `xampl check`: every mistake without running
+│   ├── fload.blood      loads a program and its `rem` modules
+│   ├── fcheck.blood     `xampl check`: every mistake without running, in parallel
 │   ├── guide.blood      AGENTS.md embedded for `xampl guide` (generated)
 │   ├── native.blood     native compiler: tree -> x86-64, types, functions that remember
 │   ├── x64.blood        own assembler and Windows .exe writer
@@ -200,27 +226,30 @@ Every file starts with a header saying what it is and how it fits.
 | Area | Status |
 |---|---|
 | Numbers, text, booleans, `nil`, tensors | ✅ |
-| `let`, assignment, `fn`, recursion, optional types (`n: num`) | ✅ |
-| `if / else if / else`, `while`, `for i in a..b` | ✅ |
+| `:=` keep, `<-` change, `mem`, `^`, recursion, optional types (`n: num`) | ✅ |
+| `on / or / el`, `rep c`, `rep i in a..b` | ✅ |
 | Math: `exp ln log2 pow sqrt abs floor round sin cos tanh sigmoid` | ✅ |
 | Tensors: arithmetic, `sum mean var std norm dot argmax softmax kl` | ✅ |
 | Quantization: `quant(w, fmt)` with `q8_0 q4_0 nf4 int3 int2 bf16`, plus `bits mse maxerr` | ✅ |
-| `test "name" { assert ... }` and `xampl test` | ✅ |
+| `pro "name" { ok ... }` and `xampl test` | ✅ |
 | Error messages with line numbers and fixed codes | ✅ |
 | `xampl check`: every mistake at once, did-you-mean hints | ✅ |
+| Reading + checking at 13.5 million lines/s (all cores) | ✅ |
+| Re-checking only what changed (edit cache) | 🔜 |
+| `u256` numbers for fast permutation work | 🔜 |
 | `--json` output (check, run, test) for tools and AI agents | ✅ |
-| Imports: `use "std/nn"` | ✅ |
+| Imports: `rem "std/nn"` | ✅ |
 | Lists of any value, maps, text functions | 🔜 |
 | Recall Store (code as memory) | 🔜 |
-| Native compile to .exe, no C compiler (`xampl build`) | ✅ numbers, text, functions, loops, tests |
+| Native compile to .exe, no C compiler (`xampl build`) | ✅ numbers, text, memories, loops, proofs |
 | Functions that remember (automatic exact caching) | ✅ |
 | Native tensors and quantization | 🔜 |
 | Self-hosting | 🔜 |
 
 ## Roadmap
 
-1. **v0: it runs.** ✅ Xampl runs on the boot engine, 21 tests pass.
-2. **Standard library in Xampl.** Started: `std/nn`, `std/quality`. Needs imports next.
+1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 24 proofs pass.
+2. **Standard library in Xampl.** Started: `std/nn`, `std/quality`, brought in with `rem`.
 3. **Recall Store.** An append-only memory log with an intent index and strength counters: its own storage instead
    of SQLite, linked to git so every memory has a history.
 4. **Vivid tier.** Hot functions compiled to native code, then to the GPU.

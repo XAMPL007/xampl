@@ -29,40 +29,43 @@ runtime. Owner's idea; designed for humans and for Cking to write, recall and st
 ## 2. Language (v0)
 
 ```xampl
-// comments start with //
-let x: num = 3                 // types: num, str, bool, tensor (optional annotations)
-let name = "Cking"
-let w = [0.12, -0.5, 2.0, 0.03]   // number arrays are tensors
+# comments start with #
+x: num := 3                    # keep a value; types: num, str, bool, tensor (optional)
+name := "Cking"
+w := [0.12, -0.5, 2.0, 0.03]   # number arrays are tensors
 
-fn square(n: num) -> num {
-    return n * n
+#: square of a number          (meaning line, kept with the memory)
+mem square(n: num) -> num {
+    ^ n * n
 }
 
-if x > 2 { print("big") } else { print("small") }
-let i = 0
-while i < 3 { i = i + 1 }
-for k in 0..4 { print(k) }
+on x > 2 { say("big") } or x > 1 { say("mid") } el { say("small") }
+i := 0
+rep i < 3 { i <- i + 1 }
+rep k in 0..4 { say(k) }
 
-let q = quant(w, "nf4")        // quantize: returns the dequantized tensor, tagged with its format
-print(bits(q))                 // bits per weight of q's format
-print(mse(w, q))               // error vs the original
+q := quant(w, "nf4")           # quantize: returns the dequantized tensor, tagged with its format
+say(bits(q))                   # bits per weight of q's format
+say(mse(w, q))                 # error vs the original
 
-test "square works" {
-    assert square(3) == 9
+pro "square works" {
+    ok square(3) == 9
 }
 ```
 
-- Statements: `let`, assignment, `fn`, `return`, `if/else`, `while`, `for x in a..b`, `test`, `assert`,
-  expression statements. Newlines or `;` separate statements.
+- Statements: `:=` keep, `<-` change, `mem` (top level only), `^` give, `on / or / el`, `rep c`,
+  `rep x in a..b`, `pro`, `ok`, `rem "module"`, expression statements. Newlines separate statements.
+- `=` alone is an error: keeping (`:=`), changing (`<-`) and comparing (`==`) never look alike.
 - Operators: `+ - * / %`, comparisons, `&& || !`. `+` joins text. Tensor ⊕ tensor and
   tensor ⊕ number work element-wise.
-- Values: number (f64), text, bool, tensor (f64 list + format tag), function, nil.
+- Values: number (f64), text, bool, tensor (f64 list + format tag), memory, nil.
+- Every word, with its meaning and the reason it was chosen: [WORDS.md](WORDS.md).
 
 ## 3. Built-in library (v0)
 
 | Group | Functions |
 |---|---|
-| Output | `print(x)` |
+| Output | `say(a, ...)`, `str(x)` |
 | Math | `sqrt exp ln log2 pow abs floor round sin cos tanh sigmoid min max` and `EPS PI E` |
 | Tensors | `len sum mean var std dot norm softmax argmax randn(n, seed) zeros(n) at(t, i)` |
 | Compare | `mse maxerr kl(p, q)` (KL-divergence of two probability tensors) |

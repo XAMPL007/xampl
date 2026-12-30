@@ -13,7 +13,7 @@ namespace xampl
 // Top-level statements run in the global scope, and all functions are declared before anything
 // runs, so a function may be used above the line that defines it.
 
-pub const VERSION: str = "0.0.2"
+pub const VERSION: str = "0.0.3"
 
 pub fn usage() -> str {
     let s = "xampl ${VERSION}: code that remembers\n\n"

@@ -3,6 +3,6 @@
 
 Package {
     name: "xampl"
-    version: "0.0.2"
+    version: "0.0.3"
     entry: "xampl.main"
 }
