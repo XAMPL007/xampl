@@ -188,6 +188,9 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     let entry = new_label(mut g.a)
     place(mut g.a, entry)
     let fp = prologue(mut g.a)
+    // stdout in binary mode: a new line is "\n" alone, the same as `xampl run` (core 6)
+    bs(mut g.a, [0xB9, 0x01, 0x00, 0x00, 0x00, 0xBA, 0x00, 0x80, 0x00, 0x00])
+    call_imp(mut g.a, I_SETMODE)
     g.in_main = true
     g.nslots = 0
     g.max_out = 32
@@ -724,25 +727,29 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             g.sc_ty.push(Map.new())
             let ta = gen_expr(mut g, nd.kids[0])?
             want(g, ta, TN, "for start", nd.line)?
-            let si = new_slot(mut g)
-            movsd_store(mut g.a, 0, si)
+            // a hidden counter; the loop name gets a fresh copy each round, so changing the
+            // name inside the loop never changes how many rounds run (core 6, same as xampl run)
+            let sc = new_slot(mut g)
+            movsd_store(mut g.a, 0, sc)
             let tb = gen_expr(mut g, nd.kids[1])?
             want(g, tb, TN, "for end", nd.line)?
             let se = new_slot(mut g)
             movsd_store(mut g.a, 0, se)
+            let si = new_slot(mut g)
             let top = g.sc_disp.len() - 1
             g.sc_disp[top].insert(nd.text.clone(), si)
             g.sc_ty[top].insert(nd.text.clone(), TN)
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
             place(mut g.a, l_top)
-            movsd_load(mut g.a, 0, si)
+            movsd_load(mut g.a, 0, sc)
             sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
             jcc(mut g.a, 3, l_end)
-            gen_stmt(mut g, nd.kids[2])?
-            movsd_load(mut g.a, 0, si)
-            sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
             movsd_store(mut g.a, 0, si)
+            gen_stmt(mut g, nd.kids[2])?
+            movsd_load(mut g.a, 0, sc)
+            sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
+            movsd_store(mut g.a, 0, sc)
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
             pop_scope(mut g)

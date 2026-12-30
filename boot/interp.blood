@@ -269,7 +269,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
                     if e.json {
                         e.results.push("{\"name\":${json_str(nd.text)},\"ok\":false,\"error\":${err_json(x, e.files)}}")
                     } else {
-                        emit(mut e, "  FAIL  ${nd.text}: ${err_text(x, e.files)}")
+                        emit(mut e, "  FAIL  ${nd.text}: ${x.code} ${err_text(x, e.files)}")
                     }
                 },
             }

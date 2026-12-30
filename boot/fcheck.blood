@@ -251,6 +251,11 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     } else if k == N_PRO {
         ck_stmt(f, r, s, mut c, kid(f, n, 0))
     } else if k == N_GIVE || k == N_OK || k == N_EXPR {
+        if k == N_GIVE && !c.in_mem {
+            let x = err((f.nl[n].to_u64() | (f.file << 32)), "^ (give) is only allowed inside a mem")
+            x.code = "X0204"
+            c.errs.push(x)
+        }
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
     }
 }
@@ -325,14 +330,16 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
 pub fn ck_roles(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     let seen: Vec<u64> = []
     let any = false
+    let late = false
     for i in 1..f.nb[n].to_u64() {
         let a = kid(f, n, i)
         let line = (f.nl[a].to_u64() | (f.file << 32))
         if f.nk[a] != N_ROLE {
-            if any {
+            if any && !late {
                 let x = err(line, "a plain value cannot come after a value given by role")
                 x.code = "X0206"
                 c.errs.push(x)
+                late = true
             }
             continue
         }

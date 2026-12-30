@@ -385,11 +385,14 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
             ti.push(0u32)
         i += 1
     }
-    tk.push(K_EOF)
-            ts.push((n).to_u32())
-            te.push((n).to_u32())
-            tl.push((line).to_u32())
-            ti.push(0u32)
+    // four end tokens: look-ahead (up to 2) and error recovery never step outside the columns
+    for _ in 0..4 {
+        tk.push(K_EOF)
+        ts.push((n).to_u32())
+        te.push((n).to_u32())
+        tl.push((line).to_u32())
+        ti.push(0u32)
+    }
     f.tk = tk
     f.ts = ts
     f.te = te
@@ -506,7 +509,7 @@ pub fn mem_case_hash(f: Front, n: u64) -> u64 {
 }
 
 pub fn kid(f: Front, n: u64, i: u64) -> u64 { f.kids[f.na[n].to_u64() + i].to_u64() }
-pub fn cur(f: Front) -> u8 { f.tk[f.pos] }
+pub fn cur(f: Front) -> u8 { if f.pos < f.tk.len() { f.tk[f.pos] } else { K_EOF } }
 pub fn cline(f: Front) -> u64 { f.tline[f.pos].to_u64() | (f.file << 32) }
 
 pub fn tok_text(f: Front, t: u64) -> str {
@@ -585,6 +588,7 @@ pub fn parse_front(mut f: Front, recover: bool) {
             .Err(x) => {
                 f.errs.push(x)
                 if !recover { return }
+                if f.pos >= f.tk.len() - 4 { return }
                 let el = f.tline[f.pos].to_u64()
                 f.pos += 1
                 while cur(f) != K_EOF && !(is_first(f, f.pos) && f.tline[f.pos].to_u64() > el && cur(f) != K_RB) {
