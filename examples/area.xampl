@@ -1,0 +1,14 @@
+# examples/area.xampl: the whole-file example from docs/WORDS.md (memories, choices, a loop, proofs)
+rem "std/nn"
+
+#: area of a rectangle
+mem area(w: num, h: num) -> num {
+    ^ w * h
+}
+
+total := 0
+rep i in 1..4 { total <- total + area(i, 2) }
+on total > 10 { say("big:", total) } el { say("small:", total) }
+
+pro "area" { ok area(2, 3) == 6 }
+pro "relu from std/nn" { ok relu(-1) == 0 }
