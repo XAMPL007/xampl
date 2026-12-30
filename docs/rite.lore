@@ -36,6 +36,9 @@ bin/xampl tools/fuzz.rite read 800 5   words after the file are the script's arg
 | `now()` | milliseconds (for timing) |
 | `args()` | the words after the script's name on the command line |
 | `bye(code)` | ends the script with this exit code |
+| `serve(host, port)`, `port(l)` | listen for connections (`"127.0.0.1"` = this PC only; port 0 = any free one); the port it got |
+| `wait(l)`, `link(host, port)` | the next connection to a listener; connect to a server (names are looked up) |
+| `send(c, t)`, `recv(c)`, `shut(c)` | send text; what has arrived (up to 64 KB, `""` when closed); close |
 
 A system word in any other file stops with X0303.
 
@@ -80,6 +83,8 @@ The repo's tools went from 8.8 s (bash) to 0.9 s (`.rite` with `cmds`) to 0.5 s 
 | `glue(xs, sep)` | the items as one text, `sep` between them |
 | `seed(n)`, `rand(n)` | a random whole number from 0 to n-1; the same seed gives the same numbers |
 | `keys(p)`, `has(p, k)`, `drop(p, k)` | a kosh's keys in order; is key k there; the kosh without k |
+| `json(v)`, `unjson(t)` | a value as JSON text; JSON text back as a value (objects become koshes) |
+| `low(t)`, `mudra(t)` | lower-case text; a 64-bit fingerprint (मुद्रा, seal) as 16 hex digits |
 
 A list holds any values: `["a", 1, true]`. A list of only numbers is a tensor. Lists work with
 `len`, `xs[i]`, `in`, `==` and `rep x in xs { }`, which also walks a tensor's numbers or a text's

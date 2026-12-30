@@ -316,6 +316,15 @@ with fixed keys, so one word covers both.
 *Why:* बच (bach) is "be saved, escape" (Hindi *bachao*, save!), the block that saves the run.
 दोष (dosha) is a fault or flaw.
 
+## Network and the web
+
+| Word | Meaning |
+|---|---|
+| `serve link wait send recv shut port` | listen, connect, take the next connection, send, receive, close, which port (`.rite` only) |
+| `json unjson` | a value as JSON text, and back |
+| `rem "std/web"` | HTTP written in Xampl: `ask(c)` a request, `answer(c, 200, kind, body)`, `fetch(host, port, path)` |
+| `mudra(t)` | मुद्रा, a seal: a 64-bit fingerprint of a text |
+
 ## Quantization: quant, fitted scales, rasa
 
 Every format has a Sanskrit name (said as written) and its common name; both work everywhere and

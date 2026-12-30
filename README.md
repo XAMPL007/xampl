@@ -112,7 +112,7 @@ bin/xampl speed big.xa              # lines per second, one core and all cores
 ```
 docs/          core.lore (rules) · WORDS.md · rite.lore · lore.lore · VAIDIK.md · vision.lore · STATUS.md
 examples/      hello · area · modules · quant
-std/           nn (relu gelu silu cosine rms) · quality (snr_db effective_bits)
+std/           nn · quality · web (HTTP in Xampl)
 tests/         lang · rules · u256 · vaidik
 conformance/   34 .halo files every implementation must pass
 tools/         build · test · conform · fuzz · gate · dist (.rite)
@@ -146,7 +146,8 @@ grows vivid when used, and has the math built in. The plan: [vision.lore](docs/v
 - [x] Quantization: Sanskrit names, fitted scales, `rasa`
 - [x] `t[i] <- v` in place, `kosh` stores and records
 - [x] Faults: `bach { } or e { }` catches errors, `dosh` raises them
-- [ ] Networking · websites · windows and games · native for every value
+- [x] Networking: sockets, JSON, HTTP in Xampl (`std/web`)
+- [ ] Websites · windows and games · native for every value
 - [ ] Query engine · XIR middle form · native for every value · types and `lim`
 - [ ] `xampl mind`: the brain distro, signals both ways, routed by grip
 - [ ] Self-hosting · C output · Recall Store (code as memory)

@@ -33,6 +33,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Quantization: fitted scales (`nf4+` ...) and `rasa`, mixed formats per block to a bit budget with importance weights (27% less error than nf4 at 4.5 bits) | ✅ done |
 | `t[i] <- v` in place (nested), `kosh` stores and records (`{x: 1}`, `p.x`, `keys has drop`) | ✅ done |
 | Faults: `bach { } or e { }` catches errors (code, line, msg), `dosh(msg)` raises one | ✅ done |
+| Network words (`serve link wait send recv shut port`), `json`/`unjson`, `std/web` HTTP in Xampl, `mudra`, `\r` escapes; edit cache stamped per engine build | ✅ done |
 | Foundation next: red-green query engine, one middle form (XIR), memory model, types | ❌ next |
 | Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ later |
 | Lists of any value, maps, text functions | ❌ |
