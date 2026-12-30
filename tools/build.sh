@@ -4,6 +4,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$root/bin"
+command -v python >/dev/null && python "$root/tools/gen_guide.py"
 cd "$root/boot"
 blood check
 blood test
