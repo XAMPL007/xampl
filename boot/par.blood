@@ -76,11 +76,6 @@ pub fn piece_keys(fronts: Vec<Front>, u: Units, rank: u64) -> Vec<Vec<u64>> need
     std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<u64> { top_keys(fronts[i], u, rank) })
 }
 
-// line of node n of piece f, as the whole file numbers it
-pub fn piece_line(f: Front, n: u64) -> u64 {
-    (f.nl[n].to_u64() | (f.file << 32)) + f.line0
-}
-
 // check every piece (keys[i] = reading-order keys of piece i's top statements, see units.blood);
 // pieces are checked in parallel
 pub fn check_pieces(fronts: Vec<Front>, keys: Vec<Vec<u64>>) -> Vec<XErr> needs { std.tasks.Tasks } {

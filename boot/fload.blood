@@ -82,15 +82,6 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
     ld
 }
 
-// all files checked together: one global name table, memories from every file visible everywhere
-// (modules are read before the main file, so the main file's pieces come last in reading order)
-pub fn check_loaded(ld: Loaded) -> Vec<XErr> needs { std.tasks.Tasks } {
-    let errs = check_pieces(ld.fronts, loaded_keys(ld))
-    for x in ld.errs { errs.push(x.clone()) }
-    sort_errs(mut errs)
-    errs
-}
-
 pub fn load_program(path: str, recover: bool) -> Prog needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     let ld = load_fronts(path, recover)
     let pr = Prog { nodes: [], root: 0, files: ld.files.clone(), errs: ld.errs.clone() }

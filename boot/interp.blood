@@ -120,10 +120,6 @@ pub fn truthy(v: Val) -> bool {
     }
 }
 
-pub fn new_env(move nodes: Vec<Node>, run_tests: bool) -> Env {
-    new_env_full(nodes, run_tests, [""], false)
-}
-
 pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>, json: bool) -> Env {
     let g: Map<str, Val> = Map.new()
     g.insert("PI", Val.Num(PI))

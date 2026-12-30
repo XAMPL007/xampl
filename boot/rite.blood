@@ -15,7 +15,7 @@ namespace xampl
 
 pub fn is_sys_word(name: str) -> bool {
     match name {
-        "cmd" | "cmdin" | "cmds" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" => true,
         _ => false,
     }
 }
@@ -82,7 +82,7 @@ pub fn junction_of(name: str) -> str {
         "xtest" => "inside test",
         "fread" => "file read",
         "fwrite" => "file write",
-        "files" | "exists" => "folder",
+        "files" | "exists" | "nest" => "folder",
         _ => "",
     }
 }
@@ -343,6 +343,24 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             }
             std.Vec.sort(mut out)
             text_list(out)
+        },
+        "nest" => {
+            // make a folder and every missing folder above it; true when it is there afterwards
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "nest's path", line)?
+            let parts = std.text.split(std.text.replace(p, "\\", "/"), "/")
+            let cur = ""
+            for i in 0..parts.len() {
+                if i > 0 { cur.push("/") }
+                cur.push(parts[i])
+                if parts[i] == "" || parts[i].ends_with(":") { continue }
+                let have: Option<std.sys.Stat> = try std.sys.Fs.stat(cur)
+                if have is .None {
+                    let _r: Option<()> = try std.sys.Fs.create_dir(cur)
+                }
+            }
+            let done: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
+            Val.Flag(done is .Some(_))
         },
         "exists" => {
             need(args, 1, name, line)?
