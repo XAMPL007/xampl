@@ -134,6 +134,10 @@ skipped.
 
 ## Getting started
 
+**Download:** the Windows zip on the [Releases](https://github.com/XAMPL007/xampl/releases) page (`bin/xampl.exe`, no install, no dependencies).
+
+**Build from source:**
+
 Xampl currently runs on its boot engine, which is written in [Blood](https://github.com/anomalyco/blood).
 
 ```bash
@@ -151,8 +155,10 @@ bash tools/test.sh                  # run every test in the repo
 ```
 xampl/
 ├── README.md            you are here
+├── AGENTS.md            the whole language on one page, for AI coding agents
 ├── docs/
-│   └── SPEC.md          the language specification (v0 draft)
+│   ├── SPEC.md          the language specification (v0 draft)
+│   └── STATUS.md        what works, measured numbers, what needs to be done
 ├── examples/            small programs that show the language
 │   ├── hello.xampl      a first tour: functions, recursion, math, loops, tests
 │   └── quant.xampl      every quantization format compared on the same weights
@@ -163,7 +169,8 @@ xampl/
 │   └── lang.xampl       tests for every language feature
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
-│   └── test.sh          runs every test in the repo
+│   ├── test.sh          runs every test in the repo
+│   └── dist.sh          packages the release zip
 ├── boot/                the bootstrap engine (Blood), to be replaced by Xampl itself
 │   ├── README.md        what each boot file does
 │   ├── package.blood    Blood package manifest
