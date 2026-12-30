@@ -25,8 +25,11 @@ pub fn main() -> u8 {
 pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let a = std.os.args()
     if a.len() == 0 {
-        std.sys.Stdio.eprintln("usage: xampl run FILE.xampl | xampl test FILE.xampl")
+        std.sys.Stdio.eprintln("usage: xampl run FILE.xampl | xampl test FILE.xampl | xampl build FILE.xampl [-o OUT.exe] [--test]")
         return 2
+    }
+    if a[0] == "build" {
+        return build_cmd(a)?
     }
     let mode = if a.len() >= 2 { a[0].clone() } else { "run" }
     let path = if a.len() >= 2 { a[1].clone() } else { a[0].clone() }
@@ -72,4 +75,58 @@ pub fn run_inner(src: str, tests: bool) -> u8 needs { std.sys.Stdio } fails { XE
         if f > 0 { return 1 }
     }
     0
+}
+
+// xampl build FILE.xampl [-o OUT.exe] [--test]: compile to a native Windows program
+pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let src_path = ""
+    let out = ""
+    let tests = false
+    let i: u64 = 1
+    while i < a.len() {
+        if a[i] == "-o" && i + 1 < a.len() {
+            out = a[i + 1].clone()
+            i += 2
+        } else if a[i] == "--test" {
+            tests = true
+            i += 1
+        } else {
+            src_path = a[i].clone()
+            i += 1
+        }
+    }
+    if src_path == "" {
+        std.sys.Stdio.eprintln("usage: xampl build FILE.xampl [-o OUT.exe] [--test]")
+        return 2
+    }
+    if out == "" {
+        let base = if src_path.ends_with(".xampl") { src_path[0..src_path.len() - 6].clone() } else { src_path.clone() }
+        out = if tests { "$base.test.exe" } else { "$base.exe" }
+    }
+    let src = std.sys.Fs.read_text(src_path) catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("xampl: $src_path is not UTF-8 text")
+            return 2
+        },
+        _ => ?,
+    }
+    let r = try build_bytes(src, tests)
+    match r {
+        .Ok(bytes) => {
+            let n = bytes.len()
+            std.sys.Fs.write(out, bytes)?
+            std.sys.Stdio.write_out(std.bytes.of_str("built $out ($n bytes, native x86-64, no C compiler)\n"))?
+            0
+        },
+        .Err(x) => {
+            std.sys.Stdio.eprintln("error: ${x.msg}")
+            1
+        },
+    }
+}
+
+pub fn build_bytes(src: str, tests: bool) -> Vec<u8> fails { XErr } {
+    let toks = lex(src)?
+    let (nodes, root) = parse(toks)?
+    compile_native(nodes, root, tests)?
 }

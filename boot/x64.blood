@@ -1,0 +1,360 @@
+namespace xampl
+
+// boot/x64.blood: Xampl's own x86-64 assembler and Windows .exe (PE32+) writer.
+//
+// No C compiler, no LLVM, no linker: Xampl writes the machine code bytes and the executable file
+// itself. The finished program imports only msvcrt.dll (printf, malloc, exp, ...), the C runtime
+// that ships inside every copy of Windows.
+//
+// Asm collects code bytes plus fixups:
+//   labels     positions in the code, resolved at link time (jumps, calls, lea of a code address)
+//   rip fixups references from code to the read-only data (.rdata) or read-write data (.data)
+// link() lays out .text / .rdata / .data, builds the import table and writes the PE file.
+
+pub const NONE: u64 = 18446744073709551615
+pub const SEC_RDATA: u64 = 0
+pub const SEC_DATA: u64 = 1
+
+// msvcrt.dll functions the generated programs may call; index = IAT slot (data offset 8*i)
+pub fn imports() -> Vec<str> {
+    ["printf", "sprintf", "strtod", "malloc", "strlen", "strcpy", "strcat", "strcmp",
+     "exp", "log", "sin", "cos", "tanh", "pow", "exit", "calloc"]
+}
+pub const I_PRINTF: u64 = 0
+pub const I_SPRINTF: u64 = 1
+pub const I_STRTOD: u64 = 2
+pub const I_MALLOC: u64 = 3
+pub const I_STRLEN: u64 = 4
+pub const I_STRCPY: u64 = 5
+pub const I_STRCAT: u64 = 6
+pub const I_STRCMP: u64 = 7
+pub const I_EXP: u64 = 8
+pub const I_LOG: u64 = 9
+pub const I_SIN: u64 = 10
+pub const I_COS: u64 = 11
+pub const I_TANH: u64 = 12
+pub const I_POW: u64 = 13
+pub const I_EXIT: u64 = 14
+pub const I_CALLOC: u64 = 15
+pub const N_IMPORTS: u64 = 16
+
+pub struct Asm {
+    code: Vec<u8>,
+    labels: Vec<u64>,
+    jpos: Vec<u64>,
+    jlab: Vec<u64>,
+    dpos: Vec<u64>,
+    dsec: Vec<u64>,
+    doff: Vec<u64>,
+    dtail: Vec<u64>,
+    rdata: Vec<u8>,
+    data_len: u64,
+}
+
+pub fn new_asm() -> Asm {
+    Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
+          rdata: [], data_len: 0 }
+}
+
+// ---------------------------------------------------------------- raw bytes
+pub fn b1(mut a: Asm, x: u64) {
+    a.code.push((x & 255).to_u8())
+}
+
+pub fn bs(mut a: Asm, xs: Vec<u64>) {
+    for x in xs { b1(mut a, x) }
+}
+
+pub fn u32_of(v: i64) -> u64 {
+    if v < 0 { (v + 4294967296).to_u64() } else { v.to_u64() }
+}
+
+pub fn d32(mut a: Asm, v: i64) {
+    let u = u32_of(v)
+    for i in 0..4 { b1(mut a, (u >> (8 * i)) & 255) }
+}
+
+pub fn d64(mut a: Asm, v: u64) {
+    for i in 0..8 { b1(mut a, (v >> (8 * i)) & 255) }
+}
+
+pub fn put(mut v: Vec<u8>, x: u64, n: u64) {
+    for i in 0..n { v.push(if i < 8 { ((x >> (8 * i)) & 255).to_u8() } else { 0 }) }
+}
+
+pub fn patch32(mut v: Vec<u8>, pos: u64, x: u64) {
+    for i in 0..4 { v[pos + i] = ((x >> (8 * i)) & 255).to_u8() }
+}
+
+pub fn align_to(x: u64, a: u64) -> u64 {
+    (x + a - 1) / a * a
+}
+
+// ---------------------------------------------------------------- data
+pub fn rd_f64(mut a: Asm, v: f64) -> u64 {
+    while a.rdata.len() % 8 != 0 { a.rdata.push(0) }
+    let off = a.rdata.len()
+    put(mut a.rdata, v.to_bits(), 8)
+    off
+}
+
+pub fn rd_u64(mut a: Asm, v: u64) -> u64 {
+    while a.rdata.len() % 8 != 0 { a.rdata.push(0) }
+    let off = a.rdata.len()
+    put(mut a.rdata, v, 8)
+    off
+}
+
+pub fn rd_str(mut a: Asm, s: str) -> u64 {
+    let off = a.rdata.len()
+    let bytes = std.bytes.of_str(s)
+    for i in 0..bytes.len() { a.rdata.push(bytes[i]) }
+    a.rdata.push(0)
+    off
+}
+
+// ---------------------------------------------------------------- labels and fixups
+pub fn new_label(mut a: Asm) -> u64 {
+    a.labels.push(NONE)
+    a.labels.len() - 1
+}
+
+pub fn place(mut a: Asm, l: u64) {
+    a.labels[l] = a.code.len()
+}
+
+// a rel32 to a code label, measured from the end of these 4 bytes
+pub fn rel_label(mut a: Asm, l: u64) {
+    a.jpos.push(a.code.len())
+    a.jlab.push(l)
+    d32(mut a, 0)
+}
+
+// a rip-relative disp32 to data; `tail` = instruction bytes that follow the disp32
+pub fn rip(mut a: Asm, sec: u64, off: u64, tail: u64) {
+    a.dpos.push(a.code.len())
+    a.dsec.push(sec)
+    a.doff.push(off)
+    a.dtail.push(tail)
+    d32(mut a, 0)
+}
+
+// ---------------------------------------------------------------- instruction helpers
+// SSE op, register to register: pre 0F op modrm(11 dst src)
+pub fn sse_rr(mut a: Asm, pre: u64, op: u64, dst: u64, src: u64) {
+    bs(mut a, [pre, 0x0F, op, 0xC0 | (dst << 3) | src])
+}
+
+// SSE op with [rbp + disp32]
+pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
+    bs(mut a, [pre, 0x0F, op, 0x80 | (reg << 3) | 5])
+    d32(mut a, disp)
+}
+
+// SSE op with [rsp + disp32]
+pub fn sse_rsp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
+    bs(mut a, [pre, 0x0F, op, 0x84 | (reg << 3), 0x24])
+    d32(mut a, disp)
+}
+
+// SSE op with [rip + data]
+pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
+    bs(mut a, [pre, 0x0F, op, (reg << 3) | 5])
+    rip(mut a, sec, off, 0)
+}
+
+// general instruction (prefix/REX/opcode bytes given) with [rbp + disp32]
+pub fn rbp_op(mut a: Asm, pre: Vec<u64>, reg: u64, disp: i64) {
+    bs(mut a, pre)
+    b1(mut a, 0x80 | ((reg & 7) << 3) | 5)
+    d32(mut a, disp)
+}
+
+// general instruction with [rip + data]
+pub fn rip_op(mut a: Asm, pre: Vec<u64>, reg: u64, sec: u64, off: u64) {
+    bs(mut a, pre)
+    b1(mut a, ((reg & 7) << 3) | 5)
+    rip(mut a, sec, off, 0)
+}
+
+pub fn movsd_load(mut a: Asm, xmm: u64, disp: i64) { sse_rbp(mut a, 0xF2, 0x10, xmm, disp) }
+pub fn movsd_store(mut a: Asm, xmm: u64, disp: i64) { sse_rbp(mut a, 0xF2, 0x11, xmm, disp) }
+pub fn movsd_rd(mut a: Asm, xmm: u64, off: u64) { sse_rip(mut a, 0xF2, 0x10, xmm, SEC_RDATA, off) }
+
+pub fn jmp(mut a: Asm, l: u64) {
+    b1(mut a, 0xE9)
+    rel_label(mut a, l)
+}
+
+// condition codes: 2 b, 3 ae, 4 e, 5 ne, 6 be, 7 a, 0xA p, 0xB np, 0xC l, 0xE le
+pub fn jcc(mut a: Asm, cc: u64, l: u64) {
+    bs(mut a, [0x0F, 0x80 + cc])
+    rel_label(mut a, l)
+}
+
+pub fn call_label(mut a: Asm, l: u64) {
+    b1(mut a, 0xE8)
+    rel_label(mut a, l)
+}
+
+pub fn call_imp(mut a: Asm, i: u64) {
+    bs(mut a, [0xFF, 0x15])
+    rip(mut a, SEC_DATA, 8 * i, 0)
+}
+
+// push rbp; mov rbp, rsp; sub rsp, imm32 -> returns the position of imm32 for patching
+pub fn prologue(mut a: Asm) -> u64 {
+    bs(mut a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x81, 0xEC])
+    let p = a.code.len()
+    d32(mut a, 0)
+    p
+}
+
+pub fn set_frame(mut a: Asm, pos: u64, size: u64) {
+    patch32(mut a.code, pos, size)
+}
+
+// ---------------------------------------------------------------- linker: PE32+ writer
+pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
+    let text = a.code.clone()
+    // code labels
+    for i in 0..a.jpos.len() {
+        let t = a.labels[a.jlab[i]]
+        if t == NONE { fail XErr { msg: "internal: unplaced label" } }
+        let p = a.jpos[i]
+        patch32(mut text, p, u32_of(t.to_i64() - (p + 4).to_i64()))
+    }
+    let text_rva: u64 = 4096
+    let rdata_rva = text_rva + align_to(std.num.max(text.len(), 1), 4096)
+    // import structures go after the constants in .rdata
+    let names = imports()
+    let n = names.len()
+    let rd = a.rdata.clone()
+    while rd.len() % 8 != 0 { rd.push(0) }
+    let desc_off = rd.len()
+    let ilt_off = desc_off + 40
+    let hn: Vec<u64> = []
+    let cur = ilt_off + 8 * (n + 1)
+    for nm in names {
+        hn.push(cur)
+        cur = cur + 2 + nm.len() + 1
+        if cur % 2 == 1 { cur += 1 }
+    }
+    let dll_off = cur
+    let rd_len = dll_off + 11
+    let data_rva = rdata_rva + align_to(rd_len, 4096)
+    // descriptor + terminator
+    put(mut rd, rdata_rva + ilt_off, 4)
+    put(mut rd, 0, 4)
+    put(mut rd, 0, 4)
+    put(mut rd, rdata_rva + dll_off, 4)
+    put(mut rd, data_rva, 4)
+    put(mut rd, 0, 20)
+    for i in 0..n { put(mut rd, rdata_rva + hn[i], 8) }
+    put(mut rd, 0, 8)
+    for i in 0..n {
+        while rd.len() < hn[i] { rd.push(0) }
+        put(mut rd, 0, 2)
+        let nb = std.bytes.of_str(names[i])
+        for j in 0..nb.len() { rd.push(nb[j]) }
+        rd.push(0)
+    }
+    while rd.len() < dll_off { rd.push(0) }
+    let dn = std.bytes.of_str("msvcrt.dll")
+    for j in 0..dn.len() { rd.push(dn[j]) }
+    rd.push(0)
+    // data fixups
+    for i in 0..a.dpos.len() {
+        let base = if a.dsec[i] == SEC_RDATA { rdata_rva } else { data_rva }
+        let target = base + a.doff[i]
+        let p = a.dpos[i]
+        let from = text_rva + p + 4 + a.dtail[i]
+        patch32(mut text, p, u32_of(target.to_i64() - from.to_i64()))
+    }
+    // .data: IAT (filled like the ILT) then zeros
+    let data_len = std.num.max(a.data_len, 8 * (n + 1))
+    let dat: Vec<u8> = []
+    for i in 0..n { put(mut dat, rdata_rva + hn[i], 8) }
+    put(mut dat, 0, 8)
+    while dat.len() < data_len { dat.push(0) }
+
+    let t_raw = align_to(text.len(), 512)
+    let r_raw = align_to(rd.len(), 512)
+    let d_raw = align_to(dat.len(), 512)
+    let image = data_rva + align_to(dat.len(), 4096)
+    let entry_rva = text_rva + a.labels[entry]
+
+    let f: Vec<u8> = []
+    // DOS header
+    put(mut f, 0x5A4D, 2)
+    while f.len() < 60 { f.push(0) }
+    put(mut f, 64, 4)
+    // PE signature + COFF header
+    put(mut f, 0x00004550, 4)
+    put(mut f, 0x8664, 2)
+    put(mut f, 3, 2)
+    put(mut f, 0, 12)
+    put(mut f, 240, 2)
+    put(mut f, 0x0023, 2)
+    // optional header (PE32+)
+    put(mut f, 0x20B, 2)
+    put(mut f, 1, 2)
+    put(mut f, t_raw, 4)
+    put(mut f, r_raw + d_raw, 4)
+    put(mut f, 0, 4)
+    put(mut f, entry_rva, 4)
+    put(mut f, text_rva, 4)
+    put(mut f, 0x140000000, 8)
+    put(mut f, 4096, 4)
+    put(mut f, 512, 4)
+    put(mut f, 6, 2)
+    put(mut f, 0, 2)
+    put(mut f, 0, 4)
+    put(mut f, 6, 2)
+    put(mut f, 0, 2)
+    put(mut f, 0, 4)
+    put(mut f, image, 4)
+    put(mut f, 512, 4)
+    put(mut f, 0, 4)
+    put(mut f, 3, 2)
+    put(mut f, 0x8100, 2)
+    put(mut f, 0x800000, 8)
+    put(mut f, 0x800000, 8)
+    put(mut f, 0x100000, 8)
+    put(mut f, 0x1000, 8)
+    put(mut f, 0, 4)
+    put(mut f, 16, 4)
+    for i in 0..16 {
+        if i == 1 {
+            put(mut f, rdata_rva + desc_off, 4)
+            put(mut f, 40, 4)
+        } else if i == 12 {
+            put(mut f, data_rva, 4)
+            put(mut f, 8 * (n + 1), 4)
+        } else {
+            put(mut f, 0, 8)
+        }
+    }
+    // section headers
+    section(mut f, 0x747865742E, text.len(), text_rva, t_raw, 512, 0x60000020)
+    section(mut f, 0x61746164722E, rd.len(), rdata_rva, r_raw, 512 + t_raw, 0x40000040)
+    section(mut f, 0x617461642E, dat.len(), data_rva, d_raw, 512 + t_raw + r_raw, 0xC0000040)
+    while f.len() < 512 { f.push(0) }
+    for x in text { f.push(x) }
+    while f.len() < 512 + t_raw { f.push(0) }
+    for x in rd { f.push(x) }
+    while f.len() < 512 + t_raw + r_raw { f.push(0) }
+    for x in dat { f.push(x) }
+    while f.len() < 512 + t_raw + r_raw + d_raw { f.push(0) }
+    f
+}
+
+pub fn section(mut f: Vec<u8>, name: u64, vsize: u64, rva: u64, raw: u64, ptr: u64, ch: u64) {
+    put(mut f, name, 8)
+    put(mut f, vsize, 4)
+    put(mut f, rva, 4)
+    put(mut f, raw, 4)
+    put(mut f, ptr, 4)
+    put(mut f, 0, 12)
+    put(mut f, ch, 4)
+}
