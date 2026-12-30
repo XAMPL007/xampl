@@ -24,7 +24,8 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `xampl guide` (language card inside the binary) | ✅ done |
 | Imports (`rem "std/nn"`) | ✅ done |
 | Vedic ideas (docs/VAIDIK.md): `kot` four-valued truth, Nikhilam powmod (41x), Kuṭṭaka `gcd inv kut`, Piṅgala `ncr pat idx` | ✅ done |
-| Vedic ideas next: sūtra rules (specific case wins), roles in calls, five-member proofs, limited types | ❌ next |
+| Sūtra rules: memory cases (specific wins, later wins among equals), `sut` blocks, values by role, `in` | ✅ done (interpreter) |
+| Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ next |
 | Lists of any value, maps, text functions | ❌ |
 | Recall Store (code as memory) | ❌ designed in `docs/SPEC.md` |
 | GPU | ❌ |
@@ -41,7 +42,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `fib(38)` Xampl native, functions that remember | 8-11 ms |
 | Reading + checking 1M lines (20 MB) | 3.3M lines/s one core, 13M lines/s 16 threads (77 ms) |
 | `xampl check` 1M lines with the edit cache | 16 ms unchanged, 25 ms after editing one `mem` |
-| Tests | 35 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
+| Tests | 40 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
 | Code | about 4,500 lines (boot engine + std + tests + examples) |
 
 ## What needs to be done

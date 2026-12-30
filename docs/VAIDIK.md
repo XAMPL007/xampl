@@ -31,12 +31,34 @@ A report of a value's stance in each context; and `nil` that says which kind of 
 
 ## Rules
 
-### 🔜 Pāṇini's sūtras and Mīmāṃsā's rules of reading
+### ✅ Pāṇini's sūtras → memory cases
 
-Several cases of one memory, where the more specific case wins (apavāda; Mīmāṃsā's specificity,
-the same idea as lex specialis), a choice when two equal rules clash (vikalpa), a condition carried
-down to the rules after it (anuvṛtti), compact names for sets (pratyāhāra), and arguments by role
-instead of position (vibhakti).
+Pāṇini's grammar is a set of short rules; when two apply, the more specific one (apavāda) beats
+the general one (utsarga), and between rules of equal standing the later one wins
+(vipratiṣedhe paraṁ kāryam). Mīmāṃsā's readers of ritual texts use the same specificity idea.
+
+In Xampl a memory can have several cases: fixed values (`mem fib(0)`), ranges (`mem grade(90..101)`)
+and guards (`on x > 0`). The most specific case that fits runs; among equals the later one. The
+checker reports two cases with the same condition and cases with different numbers of values.
+
+### ✅ Anuvṛtti → `sut c { ... }`
+
+In the sūtras a word stated once "keeps running" into the rules that follow. A `sut c { }` block
+threads its condition c into every memory inside it.
+
+### ✅ Pratyāhāra → `in` with a range
+
+Pāṇini names a whole set of sounds by its first member and an end marker. Xampl names a set of
+numbers by its two ends: `x in 0..10`, also used as a case `mem grade(90..101)`.
+
+### ✅ Vibhakti → values by role
+
+Sanskrit case endings mark each word's role, so word order is free. Xampl calls can give values
+by role: `area(h: 3, w: 2) == area(w: 2, h: 3)`.
+
+### 🔜 Vikalpa, paribhāṣā
+
+An explicit choice when two equal rules clash, and rules about how to read rules.
 
 ## Knowing
 

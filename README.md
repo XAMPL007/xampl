@@ -208,7 +208,8 @@ xampl/
 ├── tests/
 │   ├── lang.xampl       proofs for every language feature
 │   ├── u256.xampl       proofs for u256 (checked against Python)
-│   └── vaidik.xampl     proofs for kot, Nikhilam, Kuṭṭaka, Piṅgala
+│   ├── vaidik.xampl     proofs for kot, Nikhilam, Kuṭṭaka, Piṅgala
+│   └── rules.xampl      proofs for memory cases, sut, roles and in
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
 │   ├── test.sh          runs every test in the repo
@@ -256,7 +257,7 @@ Every file starts with a header saying what it is and how it fits.
 | Reading + checking at 13.5 million lines/s (all cores) | ✅ |
 | Re-checking only what changed (edit cache): 25 ms for an edit in 1M lines | ✅ |
 | `u256` exact 256-bit numbers, `pnext` permutation stepping, `mulmod`/`powmod` | ✅ interpreter, native 🔜 |
-| Ideas from Vedic logic and math ([VAIDIK.md](docs/VAIDIK.md)): `kot` true/false/both/none, Nikhilam powmod 41x faster, Kuṭṭaka, Piṅgala | ✅ |
+| Ideas from Vedic logic and math ([VAIDIK.md](docs/VAIDIK.md)): `kot` true/false/both/none, Nikhilam powmod 41x faster, Kuṭṭaka, Piṅgala; memory cases like Pāṇini's rules, `sut`, roles, `in` | ✅ |
 | `--json` output (check, run, test) for tools and AI agents | ✅ |
 | Imports: `rem "std/nn"` | ✅ |
 | Lists of any value, maps, text functions | 🔜 |
@@ -268,7 +269,7 @@ Every file starts with a header saying what it is and how it fits.
 
 ## Roadmap
 
-1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 35 proofs pass.
+1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 40 proofs pass.
 2. **Standard library in Xampl.** Started: `std/nn`, `std/quality`, brought in with `rem`.
 3. **Recall Store.** An append-only memory log with an intent index and strength counters: its own storage instead
    of SQLite, linked to git so every memory has a history.

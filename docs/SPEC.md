@@ -30,7 +30,7 @@ runtime. Owner's idea; designed for humans and for Cking to write, recall and st
 
 ```xampl
 # comments start with #
-x: num := 3                    # keep a value; types: num, str, bool, tensor (optional)
+x: num := 3                    # keep a value; types: num, str, bool, kot, tensor, u256 (optional)
 name := "Cking"
 w := [0.12, -0.5, 2.0, 0.03]   # number arrays are tensors
 
@@ -48,17 +48,25 @@ q := quant(w, "nf4")           # quantize: returns the dequantized tensor, tagge
 say(bits(q))                   # bits per weight of q's format
 say(mse(w, q))                 # error vs the original
 
+mem fib(0) -> num { ^ 0 }      # cases: the most specific one that fits wins
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+say(area(h: 3, w: 2))          # values by role
+
 pro "square works" {
     ok square(3) == 9
 }
 ```
 
 - Statements: `:=` keep, `<-` change, `mem` (top level only), `^` give, `on / or / el`, `rep c`,
-  `rep x in a..b`, `pro`, `ok`, `rem "module"`, expression statements. Newlines separate statements.
+  `rep x in a..b`, `pro`, `ok`, `rem "module"`, `sut c { mem ... }`, expression statements.
+  Newlines separate statements.
+- Memory cases: fixed values, ranges and `on` guards; the most specific fitting case wins, the
+  later among equals (from Pāṇini's rules; [VAIDIK.md](VAIDIK.md)).
 - `=` alone is an error: keeping (`:=`), changing (`<-`) and comparing (`==`) never look alike.
-- Operators: `+ - * / %`, comparisons, `&& || !`. `+` joins text. Tensor ⊕ tensor and
+- Operators: `+ - * / %`, comparisons, `&& || !` (also on four-valued `kot`), `in`. `+` joins text. Tensor ⊕ tensor and
   tensor ⊕ number work element-wise.
-- Values: number (f64), text, bool, tensor (f64 list + format tag), memory, nil.
+- Values: number (f64), text, bool, kot (true/false/both/none), u256, tensor (f64 list + format tag), memory, nil.
 - Every word, with its meaning and the reason it was chosen: [WORDS.md](WORDS.md).
 
 ## 3. Built-in library (v0)

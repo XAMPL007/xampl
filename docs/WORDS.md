@@ -31,6 +31,8 @@ the error codes are listed in [AGENTS.md](../AGENTS.md).
 | `#: text` | "meaning" | the meaning of the next memory | `#: area of a box` |
 | `true false nil` | | yes, no, nothing | `done := false` |
 | `both none` | | contradiction, unknown (kot) | `join(yes, no) == both` |
+| `sut` | | a condition shared by the mems inside | `sut debug { mem log(t: str) {} }` |
+| `in` | | membership in a range, tensor or text | `ok 5 in 0..10` |
 
 ## Values and names
 
@@ -224,6 +226,44 @@ ok powmod(u256(7), p - 1, p) == 1    # Fermat's test on the secp256k1 prime
 *Why:* "u256" says exactly what it is: unsigned, 256 bits. The bit words are short (`band`,
 `shl`, `ones`, `tz`) because they are used in tight loops. `pnext` means "next permutation" of the
 bits.
+
+## Cases, sut and roles: rules like sūtras
+
+A memory can have several **cases**. A case can fix a value, a range `a..b` (b not included, like
+`rep`), or carry a guard `on c` (before or after `-> type`). The most specific case that fits wins:
+a fixed value counts 4, a range 3, each condition of a guard 2 (`a && b` is two). Among equally
+specific cases the later one wins. This is how Pāṇini's grammar resolves its rules (see
+[VAIDIK.md](VAIDIK.md)).
+
+```xampl
+mem fib(0) -> num { ^ 0 }
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+
+mem sign(x: num) -> str { ^ "zero" }
+mem sign(x: num) on x > 0 -> str { ^ "plus" }
+
+sut debug {                                # every mem inside also needs debug
+    mem log(t: str) { say(t) }
+}
+
+area(h: 3, w: 2)                           # values by role: order no longer matters
+box(2, d: 4, h: 3)                         # places first, then roles
+ok 5 in 0..10                              # in: a range, a tensor or a text
+```
+
+| Word | Meaning |
+|---|---|
+| `mem f(0)`, `mem f(1..5)` | a case for a fixed value or a range |
+| `on c` after the values | a guard: the case fits only when c is true |
+| `sut c { mem ... }` | every memory inside carries the condition c |
+| `f(name: value)` | a value given by its role (the parameter's name) |
+| `x in a..b`, `x in t`, `s in text` | is x in the range, the tensor, the text |
+
+The checker reports two cases with the same condition (X0205), cases with different numbers of
+values (X0207) and wrong roles (X0206). A call no case fits stops with X0406.
+
+*Why "sut":* from sūtra, a thread: one condition threaded through several rules.
 
 ## kot: four-valued truth
 

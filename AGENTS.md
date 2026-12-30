@@ -84,6 +84,18 @@ pro "area works" {
 - Modules: `rem "std/nn"` at the top loads `std/nn.xampl` (searched next to the file, in parent
   folders, in `XAMPL_HOME`, then the current folder). Only its memories and top-level values come in.
 
+## Cases, sut, roles, in
+
+```
+mem fib(0) -> num { ^ 0 }                    # a case for a fixed value (or a range 1..5)
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+mem sign(x: num) on x > 0 -> str { ^ "+" }   # a guard; the most specific fitting case wins
+sut debug { mem log(t: str) { say(t) } }     # every mem inside also needs debug
+area(h: 3, w: 2)                             # values by role
+ok 5 in 0..10                                # in: range (end not included), tensor, text
+```
+Not native yet: cases, guards, sut, roles, in (use `xampl run`).
+
 ## Built-in memories
 
 | Group | Functions |
