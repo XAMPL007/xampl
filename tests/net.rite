@@ -1,0 +1,41 @@
+# tests/net.rite: the network words and std/web, server and client in one script.
+# A connection is queued by the system before wait() takes it, so one script can be both sides.
+rem "std/web"
+
+fails := 0
+#: count a failed check
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+l := serve("127.0.0.1", 0)
+p := port(l)
+check("a free port", p > 0)
+
+# a request from the client side, answered by the server side
+c := link("127.0.0.1", p)
+s := wait(l)
+send(c, "POST /add?a=2&b=3 HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n{\"n\": [1, 2]}")
+q := ask(s)
+check("method and path", q.method == "POST" && q.path == "/add")
+check("query", q.query.a == "2" && q.query.b == "3")
+check("head", q.head["content-type"] == "application/json")
+data := unjson(q.body)
+check("json body", sum(data.n) == 3)
+answer(s, 200, "application/json", json({sum: val(q.query.a) + val(q.query.b)}))
+m := read_msg(c)
+shut(c)
+check("reply", starts(m.head, "HTTP/1.1 200 OK") && unjson(m.body).sum == 5)
+
+# errors are caught like any other
+shut(l)
+bad := false
+bach { wait(l) } or e { bad <- e.code == "X0800" }
+check("a closed listener is X0800", bad)
+
+check("json both ways", unjson(json({a: [1, "x", true], b: {c: nil}})) == {a: [1, "x", true], b: {c: nil}})
+say("tests: " + (8 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

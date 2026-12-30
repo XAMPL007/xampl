@@ -1,0 +1,97 @@
+# std/web: HTTP for servers and websites, written in Xampl itself.
+# Use it from a .rite script (it needs the network words): rem "std/web"
+#   l := serve("127.0.0.1", 8080)      listen (this PC only; "0.0.0.0" for the whole network)
+#   c := wait(l)                       the next visitor
+#   q := ask(c)                        their request: {method, path, query, head, body}
+#   answer(c, 200, "text/html", page)  send the reply and close
+#   r := fetch("example.com", 80, "/") a GET as a client: {status, head, body}
+
+#: the words for an HTTP status number
+mem status_text(n: num) -> str {
+    on n == 200 { ^ "OK" }
+    on n == 201 { ^ "Created" }
+    on n == 204 { ^ "No Content" }
+    on n == 301 { ^ "Moved Permanently" }
+    on n == 302 { ^ "Found" }
+    on n == 400 { ^ "Bad Request" }
+    on n == 404 { ^ "Not Found" }
+    on n == 405 { ^ "Method Not Allowed" }
+    ^ "Internal Server Error"
+}
+
+#: the head lines of an HTTP message as a kosh with lower-case names
+mem head_of(ls) {
+    h := {}
+    rep i in 1..len(ls) {
+        l := ls[i]
+        k := find(l, ":")
+        on k > 0 { h[low(trim(cut(l, 0, k)))] <- trim(cut(l, k + 1, len(l))) }
+    }
+    ^ h
+}
+
+#: a?x=1&y=2 -> {x: "1", y: "2"}
+mem query_of(t: str) {
+    q := {}
+    on t == "" { ^ q }
+    rep part in split(t, "&") {
+        k := find(part, "=")
+        on k < 0 { q[part] <- "" } el { q[cut(part, 0, k)] <- cut(part, k + 1, len(part)) }
+    }
+    ^ q
+}
+
+#: read one whole HTTP message from c: head, then as many body bytes as content-length says
+mem read_msg(c) {
+    t := ""
+    rep find(t, "\r\n\r\n") < 0 {
+        got := recv(c)
+        on got == "" { ^ {head: t, body: "", ok: false} }
+        t <- t + got
+    }
+    k := find(t, "\r\n\r\n")
+    head := cut(t, 0, k)
+    body := cut(t, k + 4, len(t))
+    h := head_of(lines(head))
+    want := 0
+    on has(h, "content-length") { want <- val(h["content-length"]) }
+    rep len(body) < want {
+        got := recv(c)
+        on got == "" { ^ {head: head, body: body, ok: false} }
+        body <- body + got
+    }
+    ^ {head: head, body: body, ok: true}
+}
+
+#: the request a visitor sent on connection c
+mem ask(c) {
+    m := read_msg(c)
+    ls := lines(m.head)
+    first := split(ls[0], " ")
+    on len(first) < 2 { ^ {method: "", path: "", query: {}, head: {}, body: "", ok: false} }
+    target := first[1]
+    k := find(target, "?")
+    path := target
+    qs := ""
+    on k >= 0 {
+        path <- cut(target, 0, k)
+        qs <- cut(target, k + 1, len(target))
+    }
+    ^ {method: first[0], path: path, query: query_of(qs), head: head_of(ls), body: m.body, ok: m.ok}
+}
+
+#: send status, content type and body on c, then close it
+mem answer(c, status: num, kind: str, body: str) {
+    send(c, "HTTP/1.1 " + status + " " + status_text(status) + "\r\nContent-Type: " + kind + "; charset=utf-8\r\nContent-Length: " + len(body) + "\r\nConnection: close\r\n\r\n" + body)
+    shut(c)
+}
+
+#: GET path from host:port as a client
+mem fetch(host: str, port: num, path: str) {
+    c := link(host, port)
+    send(c, "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+    m := read_msg(c)
+    shut(c)
+    first := split(lines(m.head)[0], " ")
+    ^ {status: val(first[1]), head: head_of(lines(m.head)), body: m.body}
+}

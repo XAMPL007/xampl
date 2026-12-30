@@ -53,6 +53,18 @@ rep i in 0..len(fs) {
     }
 }
 
+# script tests (tests/*.rite): each runs as its own program and must end with exit code 0
+rep f in files("tests", ".rite") {
+    r := cmd([x, f])
+    ls := lines(trim(r[1]))
+    say(pad(f, 28) + " " + ls[len(ls) - 1])
+    on r[0] != 0 {
+        say(trim(r[1]))
+        say(trim(r[2]))
+        fail <- true
+    }
+}
+
 # .lore rules, and every .lore has its .md copy up to date
 lores := docs
 rep f in files("conformance", ".lore") { lores <- push(lores, f) }
