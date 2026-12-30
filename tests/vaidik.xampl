@@ -1,0 +1,54 @@
+# tests/vaidik.xampl: proves the ideas taken from Vedic logic and mathematics (docs/VAIDIK.md).
+# Answers were checked against Python.
+
+#: the secp256k1 field prime, a number just below 2^256 (Nikhilam works on it)
+mem fieldp() -> u256 {
+    ^ shl(u256(1), 255) * 2 - shl(u256(1), 32) - 977
+}
+
+pro "kot: four corners of truth" {
+    yes := kot("true")
+    no := kot(false)
+    ok join(yes, no) == both
+    ok meet(yes, no) == none
+    ok (yes && both) == both
+    ok (no && both) == false
+    ok (yes || none) == true
+    ok (no || none) == none
+    ok !both == both
+    ok !none == none
+    ok !yes == false
+}
+
+pro "kot: plain bool still works" {
+    k: kot := true
+    ok k
+    ok (true && false) == false
+    ok kot(1 > 2) == false
+}
+
+pro "kuttaka: inverse and congruence" {
+    m := u256(1000000007)
+    ok inv(u256(12345), m) == 203483193
+    ok mulmod(inv(u256(12345), m), 12345, m) == 1
+    ok inv(u256(5), fieldp()) == u256("69475253542389717254142591005212744711961990799384338423674550404745300802998")
+    ok kut(u256(6), 3, 9) == 2
+    ok kut(u256(6), 4, 9) == nil
+    ok gcd(shl(u256(15), 128), shl(u256(21), 100)) == u256("3802951800684688204490109616128")
+}
+
+pro "nikhilam: powmod near 2^256" {
+    p := fieldp()
+    ok powmod(u256(7), p - 1, p) == 1
+    ok mulmod(p - 1, p - 1, p) == 1
+    ok powmod(powmod(u256(3), p - 2, p), p - 2, p) == 3
+}
+
+pro "pingala: meru, nashta, uddishta" {
+    ok ncr(40, 3) == 9880
+    ok ncr(256, 128) == u256("5768658823449206338089748357862286887740211701975162032608436567264518750790")
+    ok pat(40, 3, u256(1000)) == 524552
+    ok idx(shl(u256(1), 39) + shl(u256(1), 20) + 1) == 9329
+    ok pat(40, 3, 0) == 7
+    ok pnext(pat(40, 3, u256(1000))) == pat(40, 3, u256(1001))
+}
