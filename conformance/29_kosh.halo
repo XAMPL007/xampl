@@ -1,0 +1,21 @@
+# 29: kosh, the store: keys in first-set order, records with p.x, words keys has drop
+#! out {x: 1, "a b": 2}
+#! out 6 2 true false
+#! out ["x", "a b", "y"]
+#! out {a: 3, b: 1}
+p := {x: 1, "a b": 2}
+say(p)
+p.x <- p.x + 5
+p.y <- "new"
+say(p.x, p["a b"], has(p, "y"), has(p, "q"))
+say(keys(p))
+n := {}
+rep w in ["a", "b", "a", "a"] {
+    on has(n, w) { n[w] <- n[w] + 1 } el { n[w] <- 1 }
+}
+say(n)
+pro "kosh rules" {
+    ok {a: 1, b: 2} == {b: 2, a: 1}
+    ok p.nothing == nil && len(p) == 3 && "x" in p
+    ok drop(p, "x") == {"a b": 2, y: "new"}
+}

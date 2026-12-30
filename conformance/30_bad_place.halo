@@ -1,0 +1,5 @@
+# 30: only a kept name or a part of one can be changed
+#! err X0201 4
+#! err X0106 5
+q[0] <- 1
+f(1) <- 2

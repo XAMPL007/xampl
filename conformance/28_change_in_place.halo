@@ -1,0 +1,14 @@
+# 28: t[i] <- v changes one part in place; copies stay apart
+#! out [10, 2, 3]
+#! out [[0, 0], [7, 0]]
+#! out 1 0
+t := [1, 2, 3]
+t[0] <- 10
+say(t)
+g := [[0, 0], [0, 0]]
+g[1][0] <- 7
+say(g)
+a := [1, "x"]
+b := a
+b[0] <- 0
+say(a[0], b[0])

@@ -1,0 +1,4 @@
+# 31: changing a part outside a list stops
+#! stop X0401
+t := [1]
+t[3] <- 1
