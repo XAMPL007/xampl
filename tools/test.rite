@@ -12,12 +12,24 @@ rep d in ["tests", "std", "examples"] {
 docs := files("docs", ".lore")
 rep f in docs { fs <- push(fs, f) }
 
-jobs := []
-rep f in fs { jobs <- push(jobs, [x, "check", f]) }
-checks := cmds(jobs)
-jobs <- []
-rep f in fs { jobs <- push(jobs, [x, "test", f]) }
-tests := cmds(jobs)
+# checks and proofs run inside this program (no program start each: grip, f = μN);
+# --apart gives each its own program, so a crash in one file cannot stop the run
+apart := "--apart" in args()
+checks := []
+tests := []
+on apart {
+    jobs := []
+    rep f in fs { jobs <- push(jobs, [x, "check", f]) }
+    checks <- cmds(jobs)
+    jobs <- []
+    rep f in fs { jobs <- push(jobs, [x, "test", f]) }
+    tests <- cmds(jobs)
+} el {
+    rep f in fs {
+        checks <- push(checks, xcheck(f))
+        tests <- push(tests, xtest(f))
+    }
+}
 
 #: text padded with spaces to n characters
 mem pad(t: str, n: num) -> str {
@@ -44,7 +56,7 @@ rep i in 0..len(fs) {
 # .lore rules, and every .lore has its .md copy up to date
 lores := docs
 rep f in files("conformance", ".lore") { lores <- push(lores, f) }
-jobs <- []
+jobs := []
 rep l in lores { jobs <- push(jobs, [x, "lore", "check", l]) }
 lchecks := cmds(jobs)
 rep i in 0..len(lores) {
@@ -59,7 +71,9 @@ rep i in 0..len(lores) {
     }
 }
 
-c := cmd([x, "tools/conform.rite"])
+ca := [x, "tools/conform.rite"]
+on apart { ca <- push(ca, "--apart") }
+c := cmd(ca)
 say(trim(c[1]))
 on c[0] != 0 { fail <- true }
 on fail { bye(1) }

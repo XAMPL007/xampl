@@ -3,6 +3,7 @@
 #   edit    one-line edit re-check (edit cache)           fib     native fib(30) program
 #   powmod  200 powmod on the secp256k1 prime             mem     peak MB of a native program making
 #                                                                 2M text values (a leak grows it)
+#   suite   the whole tools/test.rite run: what every junction's friction adds up to
 # and compares with tools/gate.base. More than 15% slower (or bigger) than the base fails the gate:
 # slower code is not merged. `bin/xampl tools/gate.rite --save` writes the current numbers as the
 # new base. Times are measured by xampl itself around each program, without shell overhead.
@@ -63,7 +64,7 @@ mem edit_ms(t: str) -> num {
     ^ cmd([x, "check", big])[3]
 }
 
-names := ["read", "same", "edit", "fib", "powmod", "mem"]
+names := ["read", "same", "edit", "fib", "powmod", "mem", "suite"]
 got := []
 got <- push(got, least(read_ms(), read_ms(), read_ms()))
 got <- push(got, least(run_ms([x, "check", big]), run_ms([x, "check", big]), run_ms([x, "check", big])))
@@ -73,6 +74,8 @@ got <- push(got, least(run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"]), run_m
 got <- push(got, least(run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"])))
 pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
 got <- push(got, val(pm[1]))
+# suite: the whole test run, the sum of every junction's friction (grip, f = μN)
+got <- push(got, least(run_ms([x, "tools/test.rite"]), run_ms([x, "tools/test.rite"]), run_ms([x, "tools/test.rite"])))
 
 base_file := "tools/gate.base"
 on "--save" in args() {

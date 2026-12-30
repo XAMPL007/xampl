@@ -2,7 +2,7 @@
 # Each file states what it expects in #! lines (conformance/README.lore): check errors (err),
 # printed lines (out), a runtime stop (stop), and native = the built program prints the same as
 # `xampl run`. Every step runs for all files at once (cmds), so the suite takes one round per step.
-# Run from the repo root: bin/xampl tools/conform.rite        (exit 1 on any mismatch)
+# Run from the repo root: bin/xampl tools/conform.rite [--apart]   (exit 1 on any mismatch)
 
 x := "bin/xampl.exe"
 on !exists(x) { x <- "bin/xampl" }
@@ -54,21 +54,37 @@ rep f in fs {
     native <- push(native, nat)
 }
 
-# round 1: check every file
-jobs := []
-rep f in fs { jobs <- push(jobs, [x, "check", f, "--no-cache"]) }
-checks := cmds(jobs)
+# Grip (f = μN): a new program costs ~7 ms even in a batch, a check inside this one well under
+# 1 ms, so checks, runs and proofs happen inside (N program starts -> 0). --apart runs each in its
+# own program again: slower, but a crash in one file cannot stop the suite.
+apart := "--apart" in args()
 
-# round 2: run and test every file that should check clean
-jobs <- []
-rep i in 0..len(fs) { jobs <- push(jobs, [x, "run", fs[i]]) }
-runs := cmds(jobs)
-jobs <- []
-rep i in 0..len(fs) { jobs <- push(jobs, [x, "test", fs[i]]) }
-tests := cmds(jobs)
+#: one step (check, run or test) for every file
+mem round(step: str) {
+    on apart {
+        jobs := []
+        rep f in fs {
+            a := [x, step, f]
+            on step == "check" { a <- push(a, "--no-cache") }
+            jobs <- push(jobs, a)
+        }
+        ^ cmds(jobs)
+    }
+    rs := []
+    rep f in fs {
+        on step == "check" { rs <- push(rs, xcheck(f)) }
+        or step == "run" { rs <- push(rs, xrun(f)) }
+        el { rs <- push(rs, xtest(f)) }
+    }
+    ^ rs
+}
+
+checks := round("check")
+runs := round("run")
+tests := round("test")
 
 # round 3: native builds
-jobs <- []
+jobs := []
 rep i in 0..len(fs) {
     on native[i] { jobs <- push(jobs, [x, "build", fs[i], "-o", tmp + "/xc_" + i + ".exe"]) }
 }
