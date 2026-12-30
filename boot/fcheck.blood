@@ -69,7 +69,7 @@ pub fn sym_size(s: Sym) -> u64 { s.mem_arity.len() }
 
 // one shard: intern every name of every piece whose hash falls in this shard
 pub fn fill_shard(fronts: Vec<Front>, shard: u64) -> ShardOut {
-    let t = new_front("", 0)
+    let t = new_front([], 0)
     let hits: Vec<u64> = []
     for p in 0..fronts.len() {
         let f = fronts[p]
@@ -113,10 +113,12 @@ pub fn build_sym(fronts: Vec<Front>) -> Built needs { std.tasks.Tasks } {
     Built { s, maps }
 }
 
-// record the piece's top-level memories (arity + 1) and values; `piece` is its place in reading
-// order, so top-level code of a later piece sees values kept by an earlier one
-pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, piece: u64, mut errs: Vec<XErr>) {
-    for k in f.top {
+// record the piece's top-level memories (arity + 1) and values. keys[i] is the reading-order key
+// of top statement i (see units.blood): top-level code sees a value only if it was kept at a
+// smaller key; keep_at holds the key of the first keep of each name.
+pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, keys: Vec<u64>, mut errs: Vec<XErr>) {
+    for i in 0..f.top.len() {
+        let k = f.top[i]
         if f.nk[k] == N_MEM {
             let g = r[f.nc[k].to_u64()]
             if s.mem_arity[g] != 0 {
@@ -125,22 +127,25 @@ pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, piece: u64, mut errs: Vec<
             s.mem_arity[g] = f.nb[k].to_u64()
         } else if f.nk[k] == N_KEEP {
             let g = r[f.nc[k].to_u64()]
-            if s.keep_at[g] == NO || s.keep_at[g] > piece { s.keep_at[g] = piece }
+            if s.keep_at[g] == NO || s.keep_at[g] > keys[i] { s.keep_at[g] = keys[i] }
         }
     }
 }
 
 pub struct Ck {
     locals: Vec<u64>,
-    seen_top: Vec<bool>,
     in_mem: bool,
-    piece: u64,
+    depth: u64,
+    cur_key: u64,
     errs: Vec<XErr>,
 }
 
-pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, piece: u64) -> Vec<XErr> {
-    let c = Ck { locals: [], seen_top: Vec.filled(sym_size(s), false), in_mem: false, piece, errs: [] }
-    for k in f.top { ck_stmt(f, r, s, mut c, k) }
+pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
+    let c = Ck { locals: [], in_mem: false, depth: 0, cur_key: 0, errs: [] }
+    for i in 0..f.top.len() {
+        c.cur_key = keys[i]
+        ck_stmt(f, r, s, mut c, f.top[i])
+    }
     c.errs
 }
 
@@ -152,21 +157,23 @@ pub fn is_declared(s: Sym, c: Ck, g: u64) -> bool {
     }
     if g == ID_PI || g == ID_E || g == ID_EPS { return true }
     if s.mem_arity[g] != 0 { return true }
-    if c.in_mem { s.keep_at[g] != NO } else { c.seen_top[g] || s.keep_at[g] < c.piece }
+    if c.in_mem { s.keep_at[g] != NO } else { s.keep_at[g] < c.cur_key }
 }
 
 pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     let k = f.nk[n]
     if k == N_BLOCK {
         let mark = c.locals.len()
+        c.depth += 1
         for i in 0..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
+        c.depth -= 1
         c.locals.truncate(mark)
     } else if k == N_KEEP {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         let g = r[f.nc[n].to_u64()]
         ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
         ck_literal(f, r, s, mut c, f.nx[n].to_u64(), kid(f, n, 0), g, (f.nl[n].to_u64() | (f.file << 32)))
-        if !c.in_mem && c.locals.len() == 0 { c.seen_top[g] = true } else { c.locals.push(g) }
+        if c.in_mem || c.depth > 0 { c.locals.push(g) }
     } else if k == N_SET {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         let g = r[f.nc[n].to_u64()]
@@ -234,9 +241,10 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         let g = r[f.nc[n].to_u64()]
         if !is_declared(s, c, g) {
             let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown name '${sym_name(s, g)}'")
-            x.hint = suggest(s, c, g)
-            if x.hint == "" && !c.in_mem && s.keep_at[g] != NO {
+            if !c.in_mem && s.keep_at[g] != NO {
                 x.hint = "it is kept further down; move the := above this line"
+            } else {
+                x.hint = suggest(s, c, g)
             }
             c.errs.push(x)
         }
@@ -283,6 +291,9 @@ pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
         let local = false
         for l in c.locals { if l == id { local = true } }
         if !known && !local { continue }
+        // a name whose length differs by more than the limit can't be close: skip it unread
+        let clen = if id < N_NAMES_BI { builtin_names()[id].len() } else { s.shards[(id - G0) % SHARDS].nlen[N_NAMES_BI + (id - G0) / SHARDS] }
+        if clen + limit < name.len() || name.len() + limit < clen { continue }
         let cand = sym_name(s, id)
         let d = edit_distance(name, cand)
         if d < bd && d <= limit {
@@ -323,14 +334,16 @@ pub fn sort_errs(mut e: Vec<XErr>) {
 }
 
 // one front, checked on its own (used by `xampl speed` and for small files)
-pub fn check_front(mut f: Front) -> Vec<XErr> needs { std.tasks.Tasks } {
-    let one: Vec<Front> = [f.clone()]
+pub fn check_front(move f: Front) -> Vec<XErr> needs { std.tasks.Tasks } {
+    let one: Vec<Front> = [f]
     let bt = build_sym(one)
     let s = bt.s
     let r = bt.maps[0].clone()
-    let errs = f.errs.clone()
-    collect_sym(mut s, f, r, 0, mut errs)
-    for x in check_piece(f, r, s, 0) { errs.push(x.clone()) }
+    let g = one[0]
+    let errs = g.errs.clone()
+    let keys = top_keys(g, split_units(g.src), 0)
+    collect_sym(mut s, g, r, keys, mut errs)
+    for x in check_piece(g, r, s, keys) { errs.push(x.clone()) }
     sort_errs(mut errs)
     errs
 }

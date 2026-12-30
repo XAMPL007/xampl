@@ -4,7 +4,7 @@ namespace xampl
 //
 //   xampl run   FILE.xampl [--json]   run a program
 //   xampl test  FILE.xampl [--json]   run a program and its `test` blocks (exit 1 on failure)
-//   xampl check FILE.xampl [--json]   every mistake without running (check.blood)
+//   xampl check FILE.xampl [--json] [--no-cache] [--time]   every mistake without running (fcheck.blood, cache.blood)
 //   xampl build FILE.xampl [-o OUT.exe] [--test]   native program (native.blood, x64.blood)
 //   xampl guide | version             language card for AI agents | version
 //   xampl FILE.xampl                  same as `run`
@@ -19,7 +19,8 @@ pub fn usage() -> str {
     let s = "xampl ${VERSION}: code that remembers\n\n"
     s.push("  xampl run   FILE.xampl [--json]     run a program\n")
     s.push("  xampl test  FILE.xampl [--json]     run it and its test blocks\n")
-    s.push("  xampl check FILE.xampl [--json]     find every mistake without running\n")
+    s.push("  xampl check FILE.xampl [--json]     find every mistake without running (re-checks only what changed;\n")
+    s.push("                                      --no-cache: always read everything, --time: show how long)\n")
     s.push("  xampl build FILE.xampl [-o OUT.exe] [--test]   native Windows program, no C compiler\n")
     s.push("  xampl guide                          the whole language on one page (for AI agents)\n")
     s.push("  xampl version\n")
@@ -64,16 +65,21 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tas
     }
     let mode = if a[0] == "run" || a[0] == "test" || a[0] == "check" { a[0].clone() } else { "run" }
     let json = false
+    let use_cache = true
+    let timing = false
     let path = ""
     let start: u64 = if mode == a[0] { 1 } else { 0 }
     for i in start..a.len() {
-        if a[i] == "--json" { json = true } else { path = a[i].clone() }
+        if a[i] == "--json" { json = true }
+        else if a[i] == "--no-cache" { use_cache = false }
+        else if a[i] == "--time" { timing = true }
+        else { path = a[i].clone() }
     }
     if path == "" {
         out(usage())?
         return 2
     }
-    if mode == "check" { return check_cmd(path, json)? }
+    if mode == "check" { return check_cmd(path, json, use_cache, timing)? }
     let pr = load_program(path, false)
     if pr.errs.len() > 0 {
         report_errors(pr.errs, pr.files, json, "")?
@@ -97,14 +103,16 @@ pub fn report_errors(errs: Vec<XErr>, files: Vec<str>, json: bool, extra: str) n
     }
 }
 
-pub fn check_cmd(path: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
-    let ld = load_fronts(path, true)
-    let errs = check_loaded(ld)
+pub fn check_cmd(path: str, json: bool, use_cache: bool, timing: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let run = cached_check(path, use_cache)
+    let errs = run.errs
+    if timing { std.sys.Stdio.eprintln("check: ${run.how} in ${(std.perf.now_ns() - t0) / 1000} us") }
     if errs.len() == 0 {
-        if json { out("{\"ok\":true,\"errors\":[]}\n")? } else { out("check: ok (${ld.files.len()} file(s))\n")? }
+        if json { out("{\"ok\":true,\"errors\":[]}\n")? } else { out("check: ok (${run.files.len()} file(s))\n")? }
         return 0
     }
-    report_errors(errs, ld.files, json, "")?
+    report_errors(errs, run.files, json, "")?
     if !json { std.sys.Stdio.eprintln("check: ${errs.len()} error(s)") }
     1
 }
@@ -204,38 +212,38 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
 
 // xampl speed FILE: how fast Xampl reads code (read file, tokens, tree, check), in lines per second
 pub fn speed_cmd(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
-    let text = std.sys.Fs.read_text(path) catch {
-        std.Malformed { .. } => return 2,
-        _ => ?,
-    }
-    let lines: u64 = 1
-    let b: [u8] = std.bytes.of_str(text)
-    for i in 0..b.len() { if b[i] == 10 { lines += 1 } }
+    let text = std.sys.Fs.read(path)?
+    let lines: u64 = std.bytes.count_byte(text, 10) + 1
     let t0 = std.perf.now_ns()
-    let f = new_front(text.clone(), 0)
-    let ok = lex_front(mut f)
+    let f = new_front([], 0)
+    let ok = lex_front(mut f, text)
+    f.src = text.clone()
     let t1 = std.perf.now_ns()
     if ok { parse_front(mut f, true) }
     let t2 = std.perf.now_ns()
-    let errs = check_front(mut f)
+    let ntok = f.tk.len()
+    let nnode = f.nk.len()
+    let errs = check_front(f)
     let t3 = std.perf.now_ns()
     let total = std.num.max(t3 - t0, 1)
     let lps = lines * 1000000000 / total
     out("lines        $lines\n")?
-    out("tokens       ${f.tk.len()}  (${(t1 - t0) / 1000} us)\n")?
-    out("tree nodes   ${f.nk.len()}  (${(t2 - t1) / 1000} us)\n")?
+    out("tokens       $ntok  (${(t1 - t0) / 1000} us)\n")?
+    out("tree nodes   $nnode  (${(t2 - t1) / 1000} us)\n")?
     out("check        ${errs.len()} error(s)  (${(t3 - t2) / 1000} us)\n")?
     out("total        ${total / 1000000} ms  =  $lps lines/second  (one core)\n")?
     // all cores: read in pieces, check in parallel
     let p0 = std.perf.now_ns()
     let parts = read_pieces(text, 0, true)
     let p1 = std.perf.now_ns()
-    let order: Vec<u64> = []
-    for i in 0..parts.len() { order.push(i) }
-    let perrs = check_pieces(parts, order)
+    let units = split_units_par(text)
+    let pu = std.perf.now_ns()
+    let keys = piece_keys(parts, units, RANK_MAIN)
+    let pk = std.perf.now_ns()
+    let perrs = check_pieces(parts, keys)
     let p2 = std.perf.now_ns()
     let ptotal = std.num.max(p2 - p0, 1)
-    out("all cores    ${parts.len()} piece(s): read ${(p1 - p0) / 1000} us, check ${(p2 - p1) / 1000} us, ${perrs.len()} error(s)\n")?
+    out("all cores    ${parts.len()} piece(s): read ${(p1 - p0) / 1000} us, units ${(pu - p1) / 1000} us, keys ${(pk - pu) / 1000} us, check ${(p2 - pk) / 1000} us, ${perrs.len()} error(s)\n")?
     out("total        ${ptotal / 1000000} ms  =  ${lines * 1000000000 / ptotal} lines/second  (all cores)\n")?
     0
 }

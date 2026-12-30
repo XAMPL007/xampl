@@ -39,32 +39,41 @@ pub fn cut_points(b: [u8], want: u64) -> Vec<Cut> {
     cuts
 }
 
-pub fn read_one(move text: str, file: u64, recover: bool) -> Front {
-    let f = new_front(text, file)
-    if lex_front(mut f) { parse_front(mut f, recover) }
+pub fn read_one(move src: Vec<u8>, file: u64, recover: bool) -> Front {
+    let f = new_front([], file)
+    let ok = lex_front(mut f, src)
+    f.src = src
+    if ok { parse_front(mut f, recover) }
     f
 }
 
 // lex + parse one file; returns its pieces in order (one piece unless the file is big)
-pub fn read_pieces(text: str, file: u64, recover: bool) -> Vec<Front> needs { std.tasks.Tasks } {
-    let b: [u8] = std.bytes.of_str(text)
+pub fn read_pieces(b: Vec<u8>, file: u64, recover: bool) -> Vec<Front> needs { std.tasks.Tasks } {
     let width = std.tasks.Tasks.width()
-    if b.len() < PIECE_MIN * 2 || width < 2 { return [read_one(text.clone(), file, recover)] }
+    if b.len() < PIECE_MIN * 2 || width < 2 { return [read_one(b.clone(), file, recover)] }
     let want = std.num.min(width, b.len() / PIECE_MIN)
     let cuts = cut_points(b, want)
-    let parts = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Front { read_one(text[c.a..c.b].clone(), file, recover) })
+    let parts = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Front { read_one(b[c.a..c.b].to_vec(), file, recover) })
     let bad = false
     for p in parts { if p.errs.len() > 0 { bad = true } }
-    if bad { return [read_one(text.clone(), file, recover)] }
+    if bad { return [read_one(b.clone(), file, recover)] }
     // line numbers: each piece starts after the lines of the pieces before it
     let line0: u64 = 0
     let i: u64 = 0
     while i < parts.len() {
         parts[i].line0 = line0
+        parts[i].off0 = cuts[i].a
         line0 += parts[i].nlines
         i += 1
     }
     parts
+}
+
+// reading-order keys of every piece, computed in parallel
+pub fn piece_keys(fronts: Vec<Front>, u: Units, rank: u64) -> Vec<Vec<u64>> needs { std.tasks.Tasks } {
+    let idx: Vec<u64> = []
+    for i in 0..fronts.len() { idx.push(i) }
+    std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<u64> { top_keys(fronts[i], u, rank) })
 }
 
 // line of node n of piece f, as the whole file numbers it
@@ -72,8 +81,20 @@ pub fn piece_line(f: Front, n: u64) -> u64 {
     (f.nl[n].to_u64() | (f.file << 32)) + f.line0
 }
 
-// check every piece (order[i] = reading-order place of piece i); pieces are checked in parallel
-pub fn check_pieces(fronts: Vec<Front>, order: Vec<u64>) -> Vec<XErr> needs { std.tasks.Tasks } {
+// check every piece (keys[i] = reading-order keys of piece i's top statements, see units.blood);
+// pieces are checked in parallel
+pub fn check_pieces(fronts: Vec<Front>, keys: Vec<Vec<u64>>) -> Vec<XErr> needs { std.tasks.Tasks } {
+    check_pieces_full(fronts, keys).errs
+}
+
+// the same, also giving back the joined name facts (the edit cache saves them)
+pub struct Checked {
+    errs: Vec<XErr>,
+    s: Sym,
+    maps: Vec<Vec<u64>>,
+}
+
+pub fn check_pieces_full(fronts: Vec<Front>, keys: Vec<Vec<u64>>) -> Checked needs { std.tasks.Tasks } {
     let errs: Vec<XErr> = []
     for f in fronts {
         for x in f.errs { errs.push(x.clone()) }
@@ -83,17 +104,17 @@ pub fn check_pieces(fronts: Vec<Front>, order: Vec<u64>) -> Vec<XErr> needs { st
     let maps = bt.maps
     for i in 0..fronts.len() {
         let e: Vec<XErr> = []
-        collect_sym(mut s, fronts[i], maps[i], order[i], mut e)
+        collect_sym(mut s, fronts[i], maps[i], keys[i], mut e)
         for x in e { errs.push(shift_err(x.clone(), fronts[i].line0)) }
     }
     let idx: Vec<u64> = []
     for i in 0..fronts.len() { idx.push(i) }
-    let found = std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<XErr> { check_piece(fronts[i], maps[i], s, order[i]) })
+    let found = std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<XErr> { check_piece(fronts[i], maps[i], s, keys[i]) })
     for i in 0..found.len() {
         for x in found[i] { errs.push(shift_err(x.clone(), fronts[i].line0)) }
     }
     sort_errs(mut errs)
-    errs
+    Checked { errs, s, maps }
 }
 
 pub fn shift_err(move x: XErr, by: u64) -> XErr {

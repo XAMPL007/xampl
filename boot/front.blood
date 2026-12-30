@@ -105,7 +105,7 @@ pub const NO: u64 = 18446744073709551615
 // Types are name ids + 1 (0 = none); `tensor<q4_0>` keeps the outer name only.
 
 pub struct Front {
-    text: str,
+    src: Vec<u8>,
     file: u64,
     tk: Vec<u8>,
     ts: Vec<u32>,
@@ -129,16 +129,18 @@ pub struct Front {
     pos: u64,
     errs: Vec<XErr>,
     top: Vec<u64>,
+    top_off: Vec<u64>,
+    off0: u64,
     stack: Vec<u64>,
     line0: u64,
     nlines: u64,
 }
 
-pub fn new_front(move text: str, file: u64) -> Front {
-    let f = Front { text, file, tk: [], ts: [], te: [], tline: [], tid: [],
+pub fn new_front(move src: Vec<u8>, file: u64) -> Front {
+    let f = Front { src, file, tk: [], ts: [], te: [], tline: [], tid: [],
                     arena: [], noff: [], nlen: [], htab: Vec.filled(4096, 0u64),
                     nk: [], na: [], nb: [], nc: [], nx: [], nl: [], note_node: [], note_tok: [], kids: [], nums: [],
-                    pos: 0, errs: [], top: [], stack: [], line0: 0, nlines: 0 }
+                    pos: 0, errs: [], top: [], top_off: [], off0: 0, stack: [], line0: 0, nlines: 0 }
     // built-in names get the first ids, in this order (see builtin_arity in fcheck.blood)
     for nm in builtin_names() {
         let b = std.bytes.of_str(nm)
@@ -243,9 +245,14 @@ pub fn is_first(f: Front, t: u64) -> bool {
     t == 0 || f.tline[t].to_u64() != f.tline[t - 1].to_u64()
 }
 
-pub fn lex_front(mut f: Front) -> bool {
-    let src = f.text.clone()
-    let b: [u8] = std.bytes.of_str(src)
+// text of bytes [s, e) (bytes that are not valid UTF-8 give "")
+pub fn bstr(b: [u8], s: u64, e: u64) -> str {
+    let r: Option<str> = try std.bytes.to_str(b[s..e])
+    r ?? ""
+}
+
+// lex the bytes b into f (the caller keeps the bytes; they are stored in f.src afterwards)
+pub fn lex_front(mut f: Front, b: [u8]) -> bool {
     let n = b.len()
     // token columns are built in locals (faster than going through the struct for every push)
     let guess = n / 3 + 16
@@ -305,7 +312,7 @@ pub fn lex_front(mut f: Front) -> bool {
                     while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
                 }
             }
-            f.nums.push(num_value(b, src, s, i))
+            f.nums.push(num_value(b, s, i))
             tk.push(K_NUM)
             ts.push((s).to_u32())
             te.push((i).to_u32())
@@ -357,7 +364,8 @@ pub fn lex_front(mut f: Front) -> bool {
             _ => 0u8,
         }
         if k1 == 0 {
-            let ch = src[i..i + 1].clone()
+            let clen: u64 = if c >= 240 { 4 } else if c >= 224 { 3 } else if c >= 192 { 2 } else { 1 }
+            let ch = bstr(b, i, std.num.min(i + clen, n))
             let x = err(line | (f.file << 32), "unexpected character '$ch'")
             if c == 61 { x.hint = "use := to keep a new value, <- to change one, == to compare" }
             f.errs.push(x)
@@ -433,7 +441,7 @@ pub fn cur(f: Front) -> u8 { f.tk[f.pos] }
 pub fn cline(f: Front) -> u64 { f.tline[f.pos].to_u64() | (f.file << 32) }
 
 pub fn tok_text(f: Front, t: u64) -> str {
-    f.text[f.ts[t].to_u64()..f.te[t].to_u64()].clone()
+    bstr(f.src, f.ts[t].to_u64(), f.te[t].to_u64())
 }
 
 pub fn kind_text(k: u8) -> str {
@@ -484,9 +492,11 @@ pub fn parse_front(mut f: Front, recover: bool) {
             f.pos += 1
             continue
         }
+        let st = f.pos
         let r = try stmt_f(mut f)
         match r {
             .Ok(k) => {
+                f.top_off.push(f.ts[st].to_u64())
                 if f.nk[k] == N_MEM && pending_note != NO {
                     f.note_node.push(k)
                     f.note_tok.push(pending_note)
@@ -762,7 +772,7 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
 }
 
 // whole numbers up to 15 digits are read exactly without a library call
-pub fn num_value(b: [u8], text: str, s: u64, e: u64) -> f64 {
+pub fn num_value(b: [u8], s: u64, e: u64) -> f64 {
     if e - s <= 15 {
         let v: u64 = 0
         let plain = true
@@ -776,7 +786,7 @@ pub fn num_value(b: [u8], text: str, s: u64, e: u64) -> f64 {
         }
         if plain { return v.to_f64() }
     }
-    std.num.parse_f64(text[s..e].clone()) ?? 0.0
+    std.num.parse_f64(bstr(b, s, e)) ?? 0.0
 }
 
 // text literal with \n \t \" \\ resolved
@@ -789,7 +799,7 @@ pub fn str_value(f: Front, b: [u8], t: u64) -> str {
     let i = s
     while i < e {
         if b[i] == 92 && i + 1 < e {
-            out.push(f.text[start..i].clone())
+            out.push(bstr(b, start, i))
             let c = b[i + 1]
             out.push(if c == 110 { "\n" } else if c == 116 { "\t" } else if c == 34 { "\"" } else { "\\" })
             i += 2
@@ -798,6 +808,6 @@ pub fn str_value(f: Front, b: [u8], t: u64) -> str {
             i += 1
         }
     }
-    out.push(f.text[start..e].clone())
+    out.push(bstr(b, start, e))
     out
 }

@@ -1,0 +1,172 @@
+namespace xampl
+
+// boot/units.blood: a file as a list of units, the pieces the edit cache remembers.
+//
+// A unit starts at the beginning of the file or at a line whose first character is a letter, `_`
+// or `#` (a top-level line) and runs to the next one, so a `mem` and its whole body are one unit.
+// Each unit has its byte start, its first line and a hash of its bytes (`text_hash`, Xampl's own
+// word-at-a-time hash). If a unit's hash is the same as last time, its check result is reused.
+//
+// Reading-order keys: a top-level statement's key is
+//     rank << 56 | unit << 24 | byte offset inside the unit
+// where rank orders files (modules before the main file). Keys don't change when other units
+// change length, so cached keys stay valid after an edit.
+
+pub const RANK_MAIN: u64 = 255
+
+pub struct Units {
+    start: Vec<u64>,
+    line: Vec<u64>,
+    hash: Vec<u64>,
+    end: u64,
+}
+
+pub fn file_rank(file: u64) -> u64 {
+    if file == 0 { RANK_MAIN } else { std.num.min(file, 254) }
+}
+
+pub struct UScan {
+    start: Vec<u64>,
+    nl: Vec<u64>,
+    lines: u64,
+}
+
+// unit starts in bytes [a, b): newline counts are local to the range
+pub fn scan_units(b: [u8], a: u64, e: u64) -> UScan {
+    let n = b.len()
+    let r = UScan { start: [], nl: [], lines: 0 }
+    let ln: u64 = 0
+    for i in a..e {
+        if b[i] == 10 {
+            ln += 1
+            if i + 1 < n && is_top_start(b[i + 1]) {
+                r.start.push(i + 1)
+                r.nl.push(ln)
+            }
+        }
+    }
+    r.lines = ln
+    r
+}
+
+pub struct HRange {
+    a: u64,
+    b: u64,
+}
+
+// the same as split_units, on every core (for big files)
+pub fn split_units_par(b: [u8]) -> Units needs { std.tasks.Tasks } {
+    let n = b.len()
+    let w = std.tasks.Tasks.width()
+    if n < PIECE_MIN * 2 || w < 2 { return split_units(b) }
+    let rs: Vec<HRange> = []
+    let step = n / w
+    for k in 0..w {
+        let e = if k + 1 == w { n } else { (k + 1) * step }
+        rs.push(HRange { a: k * step, b: e })
+    }
+    let scans = std.tasks.par_map(rs.view_of(), |r: HRange| -> UScan { scan_units(b, r.a, r.b) })
+    let u = Units { start: [0], line: [1], hash: [], end: n }
+    let base: u64 = 1
+    for sc in scans {
+        for j in 0..sc.start.len() {
+            u.start.push(sc.start[j])
+            u.line.push(base + sc.nl[j])
+        }
+        base += sc.lines
+    }
+    // hash the units in groups, one group per core
+    let m = u.start.len()
+    let gs: Vec<HRange> = []
+    let gstep = m / w + 1
+    let g: u64 = 0
+    while g < m {
+        gs.push(HRange { a: g, b: std.num.min(g + gstep, m) })
+        g += gstep
+    }
+    let hs = std.tasks.par_map(gs.view_of(), |r: HRange| -> Vec<u64> {
+        let out: Vec<u64> = Vec.with_capacity(r.b - r.a)
+        for k in r.a..r.b {
+            let e = if k + 1 < m { u.start[k + 1] } else { n }
+            out.push(text_hash(b, u.start[k], e))
+        }
+        out
+    })
+    for h in hs { for x in h { u.hash.push(x) } }
+    u
+}
+
+pub fn split_units(b: [u8]) -> Units {
+    let n = b.len()
+    let start: Vec<u64> = [0]
+    let line: Vec<u64> = [1]
+    let ln: u64 = 1
+    let i: u64 = 0
+    while i < n {
+        if b[i] == 10 {
+            ln += 1
+            if i + 1 < n && is_top_start(b[i + 1]) {
+                start.push(i + 1)
+                line.push(ln)
+            }
+        }
+        i += 1
+    }
+    let u = Units { start, line, hash: [], end: n }
+    for k in 0..u.start.len() {
+        let e = if k + 1 < u.start.len() { u.start[k + 1] } else { n }
+        u.hash.push(text_hash(b, u.start[k], e))
+    }
+    u
+}
+
+// Xampl's own hash: 8 bytes per step, multiply and fold
+@overflow(wrap)
+pub fn text_hash(b: [u8], s: u64, e: u64) -> u64 {
+    let h: u64 = 7809847782465536322 ^ (e - s)
+    let i = s
+    while i + 8 <= e {
+        h = (h ^ std.bytes.load_u64_le(b, i)) * 11400714819323198485
+        h = h ^ (h >> 31)
+        i += 8
+    }
+    while i < e {
+        h = (h ^ b[i].to_u64()) * 1099511628211
+        i += 1
+    }
+    h ^ (h >> 29)
+}
+
+// the unit holding byte offset o
+pub fn unit_of(u: Units, o: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = u.start.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if u.start[mid] <= o { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+// the unit holding line l
+pub fn unit_of_line(u: Units, l: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = u.line.len()
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if u.line[mid] <= l { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+pub fn key_of(u: Units, rank: u64, o: u64) -> u64 {
+    let k = unit_of(u, o)
+    (rank << 56) | (k << 24) | std.num.min(o - u.start[k], 16777215)
+}
+
+// keys of every top statement of piece f (f.off0 = where the piece starts in the file)
+pub fn top_keys(f: Front, u: Units, rank: u64) -> Vec<u64> {
+    let keys: Vec<u64> = Vec.with_capacity(f.top.len())
+    for i in 0..f.top.len() { keys.push(key_of(u, rank, f.off0 + f.top_off[i])) }
+    keys
+}

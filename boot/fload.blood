@@ -20,29 +20,41 @@ pub struct Prog {
 pub struct Loaded {
     fronts: Vec<Front>,
     files: Vec<str>,
+    units: Vec<Units>,
     errs: Vec<XErr>,
 }
 
+pub fn loaded_keys(ld: Loaded) -> Vec<Vec<u64>> needs { std.tasks.Tasks } {
+    let idx: Vec<u64> = []
+    for i in 0..ld.fronts.len() { idx.push(i) }
+    std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<u64> {
+        let f = ld.fronts[i]
+        top_keys(f, ld.units[f.file], file_rank(f.file))
+    })
+}
+
 pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
-    let ld = Loaded { fronts: [], files: [path.clone()], errs: [] }
+    let ld = Loaded { fronts: [], files: [path.clone()], units: [], errs: [] }
     let i: u64 = 0
     while i < ld.files.len() {
         let p = ld.files[i].clone()
-        let r: Option<str> = try std.sys.Fs.read_text(p)
+        let r: Option<Vec<u8>> = try std.sys.Fs.read(p)
         let text = match r {
             .Some(t) => t,
             .None => {
                 ld.errs.push(XErr { msg: "cannot read $p", line: i << 32, code: "X0005", hint: "" })
-                ld.fronts.push(new_front("", i))
+                ld.fronts.push(new_front([], i))
+                ld.units.push(split_units([]))
                 i += 1
                 continue
             },
         }
+        ld.units.push(split_units_par(text))
         let pieces = read_pieces(text, i, recover)
         for f in pieces {
         for x in f.errs { ld.errs.push(x.clone()) }
         // modules this file brings in
-        let b: [u8] = std.bytes.of_str(f.text)
+        let b: [u8] = f.src
         for k in f.top {
             if f.nk[k] == N_REM {
                 let want = str_value(f, b, f.nc[k].to_u64())
@@ -58,10 +70,13 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
                 }
             }
         }
-        let g = f.clone()
-        g.errs.clear()
-        ld.fronts.push(g)
         }
+        // move the pieces in (a copy of every tree would cost more than reading them)
+        std.Vec.drain_with(move pieces, |move f: Front| {
+            let g = f
+            g.errs.clear()
+            ld.fronts.push(g)
+        })
         i += 1
     }
     ld
@@ -70,13 +85,7 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
 // all files checked together: one global name table, memories from every file visible everywhere
 // (modules are read before the main file, so the main file's pieces come last in reading order)
 pub fn check_loaded(ld: Loaded) -> Vec<XErr> needs { std.tasks.Tasks } {
-    let order: Vec<u64> = []
-    let n = ld.fronts.len()
-    for i in 0..n {
-        let f = ld.fronts[i]
-        order.push(if f.file == 0 { n + i } else { i })
-    }
-    let errs = check_pieces(ld.fronts, order)
+    let errs = check_pieces(ld.fronts, loaded_keys(ld))
     for x in ld.errs { errs.push(x.clone()) }
     sort_errs(mut errs)
     errs
@@ -92,7 +101,7 @@ pub fn load_program(path: str, recover: bool) -> Prog needs { std.sys.Fs, std.sy
         fi -= 1
         for f in ld.fronts {
             if f.file != fi { continue }
-            let b: [u8] = std.bytes.of_str(f.text)
+            let b: [u8] = f.src
             for k in f.top {
                 if f.nk[k] == N_MEM || f.nk[k] == N_KEEP { top.push(conv(f, b, k, mut pr.nodes)) }
             }
@@ -100,7 +109,7 @@ pub fn load_program(path: str, recover: bool) -> Prog needs { std.sys.Fs, std.sy
     }
     for f in ld.fronts {
         if f.file != 0 { continue }
-        let b: [u8] = std.bytes.of_str(f.text)
+        let b: [u8] = f.src
         for k in f.top { top.push(conv(f, b, k, mut pr.nodes)) }
     }
     pr.nodes.push(Node { kind: "block", text: "", ty: "", num: 0.0, kids: top, line: 1 })

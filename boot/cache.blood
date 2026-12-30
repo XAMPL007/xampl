@@ -1,0 +1,503 @@
+namespace xampl
+
+// boot/cache.blood: the edit cache. After an edit, `xampl check` re-checks only what changed.
+//
+// After a full check, three files are saved in the cache folder (%LOCALAPPDATA%\xampl\cache, or
+// $XAMPL_CACHE), named by a hash of the file's path:
+//   NAME.names  the joined name tables (written only by a full check)
+//   NAME.units  for every unit (see units.blood): its hash and the hash of what it declares (its
+//               `mem` names and value counts, kept names, `rem` paths), then the reading-order
+//               key of every kept name. Fixed layout: an edit patches only the changed entries.
+//   NAME.errs   the hash of every module file, and every error (main-file errors are stored as
+//               unit + line inside the unit, so they stay right when lines move).
+//
+// The next check splits the file into units again (on every core) and compares hashes. When
+// only unit bodies changed (same number of units, the same declarations, modules unchanged, and
+// the changed units read without syntax errors on their own), only those units are lexed, parsed
+// and checked against the saved names; every other unit's errors are reused. Anything else, or a
+// missing or damaged cache, gives a full check, which writes a fresh cache. Both ways give the same
+// errors.
+
+pub const CACHE_MAGIC: u64 = 5793998087402981464
+pub const CACHE_VERSION: u64 = 1
+pub const MAX_CHANGED: u64 = 256
+
+pub fn cache_base(path: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = std.os.env("XAMPL_CACHE") ?? ""
+    if dir == "" {
+        let la = std.os.env("LOCALAPPDATA") ?? ""
+        dir = if la != "" { "$la/xampl/cache" } else { ".xampl-cache" }
+    }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let full: Option<str> = try std.sys.Fs.resolve(path)
+    let p = full ?? path.clone()
+    let pb = std.bytes.of_str(p)
+    let h = text_hash(pb, 0, pb.len())
+    "$dir/$h"
+}
+
+// ---------------------------------------------------------------- writing
+
+pub fn put_str(mut v: Vec<u8>, s: str) {
+    let b = std.bytes.of_str(s)
+    v.push_u64_le(b.len())
+    for x in b { v.push(x) }
+}
+
+pub fn put_vec(mut v: Vec<u8>, a: Vec<u64>) {
+    v.push_u64_le(a.len())
+    for x in a { v.push_u64_le(x) }
+}
+
+pub fn put_bytes(mut v: Vec<u8>, a: Vec<u8>) {
+    v.push_u64_le(a.len())
+    for x in a { v.push(x) }
+}
+
+// ---------------------------------------------------------------- reading
+
+pub struct Rd {
+    b: Vec<u8>,
+    p: u64,
+    bad: bool,
+}
+
+pub fn get_u64(mut r: Rd) -> u64 {
+    if r.bad || r.p + 8 > r.b.len() {
+        r.bad = true
+        return 0
+    }
+    let v = std.bytes.load_u64_le(r.b, r.p)
+    r.p += 8
+    v
+}
+
+pub fn get_vec(mut r: Rd) -> Vec<u64> {
+    let n = get_u64(mut r)
+    if r.bad || r.p + n * 8 > r.b.len() {
+        r.bad = true
+        return []
+    }
+    let out: Vec<u64> = Vec.with_capacity(n)
+    let p = r.p
+    for i in 0..n { out.push(std.bytes.load_u64_le(r.b, p + i * 8)) }
+    r.p += n * 8
+    out
+}
+
+pub fn get_bytes(mut r: Rd) -> Vec<u8> {
+    let n = get_u64(mut r)
+    if r.bad || r.p + n > r.b.len() {
+        r.bad = true
+        return []
+    }
+    let out = r.b[r.p..r.p + n].to_vec()
+    r.p += n
+    out
+}
+
+pub fn get_str(mut r: Rd) -> str {
+    let b = get_bytes(mut r)
+    bstr(b, 0, b.len())
+}
+
+// ---------------------------------------------------------------- what a unit declares
+
+@overflow(wrap)
+pub fn mix(h: u64, v: u64) -> u64 {
+    let x = (h ^ v) * 11400714819323198485
+    x ^ (x >> 31)
+}
+
+// decl hash of every unit of the main file (pieces = the main file's fronts)
+pub fn decl_hashes(fronts: Vec<Front>, u: Units) -> Vec<u64> {
+    let dh: Vec<u64> = Vec.filled(u.start.len(), 0u64)
+    for f in fronts {
+        if f.file != 0 { continue }
+        for i in 0..f.top.len() {
+            let k = f.top[i]
+            let kind = f.nk[k]
+            if kind != N_MEM && kind != N_KEEP && kind != N_REM { continue }
+            let un = unit_of(u, f.off0 + f.top_off[i])
+            let id = f.nc[k].to_u64()
+            let v = if kind == N_REM {
+                let t = f.ts[id].to_u64()
+                mix(3, text_hash(f.src, t, f.te[id].to_u64()))
+            } else {
+                let o = f.noff[id]
+                mix(kind.to_u64() * 1000 + f.nb[k].to_u64(), text_hash(f.arena, o, o + f.nlen[id]))
+            }
+            dh[un] = mix(dh[un], v)
+        }
+    }
+    dh
+}
+
+// ---------------------------------------------------------------- the two cache files
+
+pub fn write_names(base: str, s: Sym) needs { std.sys.Fs } {
+    let v: Vec<u8> = []
+    v.push_u64_le(CACHE_MAGIC)
+    v.push_u64_le(CACHE_VERSION)
+    for sh in s.shards {
+        put_bytes(mut v, sh.arena)
+        put_vec(mut v, sh.noff)
+        put_vec(mut v, sh.nlen)
+        put_vec(mut v, sh.htab)
+    }
+    put_vec(mut v, s.mem_arity)
+    let _ = try std.sys.Fs.write("$base.names", v)
+}
+
+pub fn read_names(base: str) -> Option<Sym> needs { std.sys.Fs } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read("$base.names")
+    let b = rb?
+    let r = Rd { b, p: 0, bad: false }
+    if get_u64(mut r) != CACHE_MAGIC || get_u64(mut r) != CACHE_VERSION { return .None }
+    let shards: Vec<Front> = []
+    for _ in 0..SHARDS {
+        let t = new_front([], 0)
+        t.arena = get_bytes(mut r)
+        t.noff = get_vec(mut r)
+        t.nlen = get_vec(mut r)
+        t.htab = get_vec(mut r)
+        if t.htab.len() == 0 { return .None }
+        shards.push(t)
+    }
+    let ma = get_vec(mut r)
+    if r.bad { return .None }
+    .Some(Sym { shards, mem_arity: ma, keep_at: [] })
+}
+
+// NAME.units: fixed layout, so an edit can patch it in place:
+//   magic, version, n, uhash[n], dh[n], k, keep_at[k]
+pub struct UnitFile {
+    raw: Vec<u8>,
+    n: u64,
+    k: u64,
+}
+
+pub fn uf_hash(f: UnitFile, i: u64) -> u64 { std.bytes.load_u64_le(f.raw, 24 + i * 8) }
+pub fn uf_dh(f: UnitFile, i: u64) -> u64 { std.bytes.load_u64_le(f.raw, 24 + (f.n + i) * 8) }
+pub fn uf_keep_off(f: UnitFile) -> u64 { 24 + f.n * 16 + 8 }
+
+pub fn uf_keep_at(f: UnitFile) -> Vec<u64> {
+    let out: Vec<u64> = Vec.with_capacity(f.k)
+    let o = uf_keep_off(f)
+    for i in 0..f.k { out.push(std.bytes.load_u64_le(f.raw, o + i * 8)) }
+    out
+}
+
+pub fn write_unit_file(base: str, uhash: Vec<u64>, dh: Vec<u64>, keep_at: Vec<u64>) needs { std.sys.Fs } {
+    let v: Vec<u8> = []
+    v.reserve_u8(32 + (uhash.len() * 2 + keep_at.len()) * 8)
+    v.push_u64_le(CACHE_MAGIC)
+    v.push_u64_le(CACHE_VERSION)
+    put_vec(mut v, uhash)
+    for x in dh { v.push_u64_le(x) }
+    put_vec(mut v, keep_at)
+    let _ = try std.sys.Fs.write("$base.units", v)
+}
+
+pub fn read_unit_file(base: str) -> Option<UnitFile> needs { std.sys.Fs } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read("$base.units")
+    let raw = rb?
+    if raw.len() < 32 { return .None }
+    if std.bytes.load_u64_le(raw, 0) != CACHE_MAGIC || std.bytes.load_u64_le(raw, 8) != CACHE_VERSION { return .None }
+    let n = std.bytes.load_u64_le(raw, 16)
+    if n > raw.len() / 16 { return .None }
+    let ko = 24 + n * 16
+    if ko + 8 > raw.len() { return .None }
+    let k = std.bytes.load_u64_le(raw, ko)
+    if ko + 8 + k * 8 != raw.len() { return .None }
+    .Some(UnitFile { raw, n, k })
+}
+
+// patch 8-byte entries in place: (byte offset, value) pairs
+pub fn patch_unit_file(base: str, at: Vec<u64>, val: Vec<u64>) -> bool needs { std.sys.Fs } {
+    let ofd: Option<std.os.Fd> = try std.sys.Fs.open("$base.units", .ReadWrite)
+    let fd = match ofd {
+        .Some(x) => x,
+        .None => return false,
+    }
+    let ok = true
+    for i in 0..at.len() {
+        let w: Vec<u8> = []
+        w.push_u64_le(val[i])
+        let r: Option<u64> = try std.sys.Fs.write_at(fd, at[i], w)
+        if !(r is .Some(8)) { ok = false }
+    }
+    let _ = try std.sys.Fs.close(move fd)
+    ok
+}
+
+// NAME.errs: module files with their hashes, and every error (main-file errors as unit + line in unit)
+pub struct ErrFile {
+    files: Vec<str>,
+    fhash: Vec<u64>,
+    eunit: Vec<u64>,
+    errs: Vec<XErr>,
+}
+
+pub fn write_err_file(base: str, c: ErrFile) needs { std.sys.Fs } {
+    let v: Vec<u8> = []
+    v.push_u64_le(CACHE_MAGIC)
+    v.push_u64_le(CACHE_VERSION)
+    v.push_u64_le(c.files.len())
+    for i in 0..c.files.len() {
+        put_str(mut v, c.files[i])
+        v.push_u64_le(c.fhash[i])
+    }
+    v.push_u64_le(c.errs.len())
+    for i in 0..c.errs.len() {
+        let x = c.errs[i]
+        v.push_u64_le(c.eunit[i])
+        v.push_u64_le(x.line)
+        put_str(mut v, x.code)
+        put_str(mut v, x.msg)
+        put_str(mut v, x.hint)
+    }
+    let _ = try std.sys.Fs.write("$base.errs", v)
+}
+
+pub fn read_err_file(base: str) -> Option<ErrFile> needs { std.sys.Fs } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read("$base.errs")
+    let b = rb?
+    let r = Rd { b, p: 0, bad: false }
+    if get_u64(mut r) != CACHE_MAGIC || get_u64(mut r) != CACHE_VERSION { return .None }
+    let c = ErrFile { files: [], fhash: [], eunit: [], errs: [] }
+    let nf = get_u64(mut r)
+    if r.bad || nf > r.b.len() { return .None }
+    for _ in 0..nf {
+        c.files.push(get_str(mut r))
+        c.fhash.push(get_u64(mut r))
+    }
+    let ne = get_u64(mut r)
+    if r.bad || ne > r.b.len() { return .None }
+    for _ in 0..ne {
+        c.eunit.push(get_u64(mut r))
+        let line = get_u64(mut r)
+        let code = get_str(mut r)
+        let msg = get_str(mut r)
+        let hint = get_str(mut r)
+        c.errs.push(XErr { msg, line, code, hint })
+    }
+    if r.bad { return .None }
+    .Some(c)
+}
+
+// errors with unit-relative lines (main file) -> what is saved
+pub fn unitize(errs: Vec<XErr>, u: Units, mut eunit: Vec<u64>) -> Vec<XErr> {
+    let out: Vec<XErr> = []
+    for x in errs {
+        let y = x.clone()
+        if file_of(x.line) == 0 && u.line.len() > 0 {
+            let k = unit_of_line(u, line_of(x.line))
+            y.line = line_of(x.line) - u.line[k]
+            eunit.push(k)
+        } else {
+            eunit.push(NO)
+        }
+        out.push(y)
+    }
+    out
+}
+
+// ---------------------------------------------------------------- the check
+
+pub struct CacheRun {
+    errs: Vec<XErr>,
+    files: Vec<str>,
+    how: str,
+}
+
+pub fn file_hash(path: str) -> u64 needs { std.sys.Fs } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    match rb {
+        .Some(b) => text_hash(b, 0, b.len()),
+        .None => NO,
+    }
+}
+
+// full check of a loaded program, saving a fresh cache
+pub fn full_check(path: str, base: str, use_cache: bool, why: str) -> CacheRun needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.sys.Stdio } {
+    let tr = trace_on()
+    let t0 = std.perf.now_ns()
+    let ld = load_fronts(path, true)
+    let t1 = std.perf.now_ns()
+    let ck = check_pieces_full(ld.fronts, loaded_keys(ld))
+    let t2 = std.perf.now_ns()
+    let errs = ck.errs
+    for x in ld.errs { errs.push(x.clone()) }
+    sort_errs(mut errs)
+    if use_cache {
+        let u = ld.units[0]
+        let eunit: Vec<u64> = []
+        let saved = unitize(errs, u, mut eunit)
+        // the main file is covered by its unit hashes; modules by a hash of the whole file
+        let fh: Vec<u64> = [0]
+        for i in 1..ld.files.len() { fh.push(file_hash(ld.files[i])) }
+        let t3 = std.perf.now_ns()
+        write_names(base, ck.s)
+        write_unit_file(base, u.hash, decl_hashes(ld.fronts, u), ck.s.keep_at)
+        write_err_file(base, ErrFile { files: ld.files.clone(), fhash: fh, eunit, errs: saved })
+        if tr { std.sys.Stdio.eprintln("trace: read ${(t1 - t0) / 1000} us, check ${(t2 - t1) / 1000} us, cache data ${(t3 - t2) / 1000} us, write ${(std.perf.now_ns() - t3) / 1000} us") }
+    }
+    CacheRun { errs, files: ld.files.clone(), how: "full ($why)" }
+}
+
+// give a changed unit's names ids in the saved name tables
+pub fn remap_into(mut s: Sym, f: Front) -> Vec<u64> {
+    let r: Vec<u64> = Vec.filled(f.noff.len(), 0u64)
+    for id in 0..f.noff.len() {
+        if id < N_NAMES_BI {
+            r[id] = id
+            continue
+        }
+        let o = f.noff[id]
+        let e = o + f.nlen[id]
+        let sh = hash_bytes(f.arena, o, e) % SHARDS
+        let l = intern(mut s.shards[sh], f.arena, o, e)
+        let g = G0 + (l - N_NAMES_BI) * SHARDS + sh
+        while s.mem_arity.len() <= g {
+            s.mem_arity.push(0)
+            s.keep_at.push(NO)
+        }
+        r[id] = g
+    }
+    r
+}
+
+pub fn trace_on() -> bool needs { std.sys.Env } { (std.os.env("XAMPL_TRACE") ?? "") != "" }
+
+pub fn cached_check(path: str, use_cache: bool) -> CacheRun needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.sys.Stdio } {
+    let z0 = std.perf.now_ns()
+    let base = cache_base(path)
+    if !use_cache { return full_check(path, base, false, "cache off") }
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let b = match rb {
+        .Some(x) => x,
+        .None => return full_check(path, base, true, "cannot read file"),
+    }
+    let ouf: Option<UnitFile> = read_unit_file(base)
+    let uf = match ouf {
+        .Some(x) => x,
+        .None => return full_check(path, base, true, "no cache yet"),
+    }
+    let oef: Option<ErrFile> = read_err_file(base)
+    let c = match oef {
+        .Some(x) => x,
+        .None => return full_check(path, base, true, "no cache yet"),
+    }
+    let z1 = std.perf.now_ns()
+    let u = split_units_par(b)
+    if trace_on() { std.sys.Stdio.eprintln("trace: file + cache ${(z1 - z0) / 1000} us, split ${(std.perf.now_ns() - z1) / 1000} us") }
+    if uf.n != u.hash.len() || c.files.len() == 0 { return full_check(path, base, true, "units added or removed") }
+    for i in 1..c.files.len() {
+        if file_hash(c.files[i]) != c.fhash[i] { return full_check(path, base, true, "a module changed") }
+    }
+    let changed: Vec<u64> = []
+    for k in 0..u.hash.len() {
+        if u.hash[k] != uf_hash(uf, k) {
+            changed.push(k)
+            if changed.len() > MAX_CHANGED { return full_check(path, base, true, "many units changed") }
+        }
+    }
+    if changed.len() == 0 {
+        return CacheRun { errs: unit_errs(c, u, []), files: c.files.clone(), how: "cached" }
+    }
+    let tr = trace_on()
+    let q0 = std.perf.now_ns()
+    let os: Option<Sym> = read_names(base)
+    let q1 = std.perf.now_ns()
+    let s = match os {
+        .Some(x) => x,
+        .None => return full_check(path, base, true, "name cache missing"),
+    }
+    s.keep_at = uf_keep_at(uf)
+    let saved_keeps = uf.k
+    // read each changed unit on its own
+    let fronts: Vec<Front> = []
+    for k in changed {
+        let e = if k + 1 < u.start.len() { u.start[k + 1] } else { u.end }
+        let f = read_one(b[u.start[k]..e].to_vec(), 0, true)
+        if f.errs.len() > 0 { return full_check(path, base, true, "syntax error in a changed unit") }
+        f.off0 = u.start[k]
+        f.line0 = u.line[k] - 1
+        fronts.push(f)
+    }
+    let dh = decl_hashes(fronts, u)
+    for k in changed {
+        if dh[k] != uf_dh(uf, k) { return full_check(path, base, true, "declarations changed") }
+    }
+    // check them against the saved names
+    let found: Vec<XErr> = []
+    let moved: Vec<u64> = []
+    for f in fronts {
+        let r = remap_into(mut s, f)
+        let keys = top_keys(f, u, RANK_MAIN)
+        // a kept name may sit at a new place inside its unit
+        let here: Vec<u64> = []
+        for i in 0..f.top.len() {
+            let k = f.top[i]
+            if f.nk[k] != N_KEEP { continue }
+            let g = r[f.nc[k].to_u64()]
+            let same_unit = s.keep_at[g] != NO && (s.keep_at[g] >> 24) == (keys[i] >> 24)
+            let done = false
+            for m in here { if m == g { done = true } }
+            if !done && (same_unit || s.keep_at[g] > keys[i]) {
+                s.keep_at[g] = keys[i]
+                here.push(g)
+                moved.push(g)
+            }
+        }
+        for x in check_piece(f, r, s, keys) { found.push(shift_err(x.clone(), f.line0)) }
+    }
+    let q2 = std.perf.now_ns()
+    let errs = unit_errs(c, u, changed)
+    for x in found { errs.push(x.clone()) }
+    sort_errs(mut errs)
+    // save: patch the changed hashes and moved keys in place, rewrite the small error file
+    let q3 = std.perf.now_ns()
+    let at: Vec<u64> = []
+    let val: Vec<u64> = []
+    for k in changed {
+        at.push(24 + k * 8)
+        val.push(u.hash[k])
+    }
+    for g in moved {
+        if g < saved_keeps {
+            at.push(uf_keep_off(uf) + g * 8)
+            val.push(s.keep_at[g])
+        }
+    }
+    let eunit: Vec<u64> = []
+    let saved = unitize(errs, u, mut eunit)
+    if patch_unit_file(base, at, val) {
+        write_err_file(base, ErrFile { files: c.files.clone(), fhash: c.fhash.clone(), eunit, errs: saved })
+    } else {
+        let _ = try std.sys.Fs.remove("$base.units")
+    }
+    if tr { std.sys.Stdio.eprintln("trace: names ${(q1 - q0) / 1000} us, units ${(q2 - q1) / 1000} us, save ${(std.perf.now_ns() - q3) / 1000} us") }
+    CacheRun { errs, files: c.files.clone(), how: "re-checked ${changed.len()} unit(s)" }
+}
+
+// saved errors with whole-file lines, leaving out the units in `skip`
+// (a memory-defined-twice error belongs to the declarations, which did not change: it stays)
+pub fn unit_errs(c: ErrFile, u: Units, skip: Vec<u64>) -> Vec<XErr> {
+    let out: Vec<XErr> = []
+    for i in 0..c.errs.len() {
+        let x = c.errs[i].clone()
+        let k = c.eunit[i]
+        if k == NO {
+            out.push(x)
+            continue
+        }
+        let drop = false
+        if x.code != "X0205" { for s in skip { if s == k { drop = true } } }
+        if drop { continue }
+        x.line = u.line[k] + x.line
+        out.push(x)
+    }
+    out
+}
