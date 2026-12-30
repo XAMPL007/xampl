@@ -44,6 +44,8 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("needs a name in quotes") || msg.contains("needs a module path") { return "X0103" }
     if msg.contains("must be defined at the top level, not inside") { return "X0104" }
     if msg.contains("can be changed with <-") { return "X0106" }
+    if msg.contains("network:") { return "X0800" }
+    if msg.contains("unjson:") { return "X0801" }
     if msg.contains("a kosh key is") { return "X0100" }
     if msg.contains("expected") { return "X0100" }
     if msg.contains("unexpected '") { return "X0101" }

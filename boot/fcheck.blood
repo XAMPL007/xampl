@@ -18,30 +18,30 @@ pub fn builtin_names() -> Vec<str> {
     ["say",
      "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh", "sigmoid",
      "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt", "u256",
-     "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim", "keys", "dosh",
-     "val", "sort", "cmd", "cmds", "fread", "exists", "env", "bye", "nest", "xtest", "xrun", "xcheck",
-     "seed", "rand", "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at",
-     "band", "bor", "bxor", "shl", "shr", "join", "meet", "inv", "gcd", "ncr", "split", "find",
-     "starts", "ends", "push", "glue", "has", "drop", "fwrite", "files", "cmdin", "mulmod", "powmod", "kut",
-     "pat", "cut", "rasa", "now", "args", "PI", "E", "EPS", "both", "none", "num", "bool",
-     "tensor"]
+     "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim", "low", "mudra",
+     "keys", "dosh", "shut", "port", "recv", "wait", "unjson", "json", "val", "sort", "cmd", "cmds",
+     "fread", "exists", "env", "bye", "nest", "xtest", "xrun", "xcheck", "seed", "rand", "pow", "min",
+     "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at", "band", "bor", "bxor", "shl",
+     "shr", "join", "meet", "inv", "gcd", "ncr", "split", "find", "starts", "ends", "push", "glue",
+     "has", "drop", "send", "link", "serve", "fwrite", "files", "cmdin", "mulmod", "powmod", "kut", "pat",
+     "cut", "rasa", "now", "args", "PI", "E", "EPS", "both", "none", "num", "bool", "tensor"]
 }
-pub const N_ARITY1_END: u64 = 51
-pub const N_ARITY2_END: u64 = 82
-pub const N_ARITY3_END: u64 = 88
-pub const N_BUILTIN_FNS: u64 = 90
-pub const ID_PI: u64 = 90
-pub const ID_E: u64 = 91
-pub const ID_EPS: u64 = 92
-pub const ID_BOTH: u64 = 93
-pub const ID_NONE: u64 = 94
+pub const N_ARITY1_END: u64 = 59
+pub const N_ARITY2_END: u64 = 93
+pub const N_ARITY3_END: u64 = 99
+pub const N_BUILTIN_FNS: u64 = 101
+pub const ID_PI: u64 = 101
+pub const ID_E: u64 = 102
+pub const ID_EPS: u64 = 103
+pub const ID_BOTH: u64 = 104
+pub const ID_NONE: u64 = 105
 pub const N_CONSTS: u64 = 5
 pub const ID_STR: u64 = 1
 pub const ID_U256: u64 = 24
 pub const ID_KOT: u64 = 31
-pub const ID_NUM: u64 = 95
-pub const ID_BOOL: u64 = 96
-pub const ID_TENSOR: u64 = 97
+pub const ID_NUM: u64 = 106
+pub const ID_BOOL: u64 = 107
+pub const ID_TENSOR: u64 = 108
 
 // number of values a built-in takes (255 = any number, 100 = none, 0 = not a built-in function)
 pub fn builtin_arity_id(id: u64) -> u64 {
@@ -57,7 +57,7 @@ pub fn builtin_arity_id(id: u64) -> u64 {
 // SHARDS), so every core fills one table at the same time. Global id of a name:
 // built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
 pub const SHARDS: u64 = 16
-pub const N_NAMES_BI: u64 = 98
+pub const N_NAMES_BI: u64 = 109
 pub const G0: u64 = 128
 
 pub struct Sym {

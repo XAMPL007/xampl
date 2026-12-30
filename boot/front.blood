@@ -810,6 +810,18 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
     node1(mut f, N_EXPR, 0, 0, e, line)
 }
 
+// a keyword token (mem, on, ok, ...): words that can still be kosh keys and part names
+pub fn is_word_k(k: u8) -> bool { k >= K_MEM && k <= K_BACH }
+
+// the name id for the keyword token at pos (interned like any name), and step past it
+pub fn word_id(mut f: Front) -> u64 {
+    let t = f.pos
+    f.pos += 1
+    let w: Vec<u8> = []
+    for i in f.ts[t].to_u64()..f.te[t].to_u64() { w.push(f.src[i]) }
+    intern(mut f, w, 0, w.len())
+}
+
 // an INDEX/FIELD chain that starts at a plain name
 pub fn place_ok(f: Front, n: u64) -> bool {
     let k = f.nk[n]
@@ -914,7 +926,8 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
         if cur(f) == K_DOT {
             // p.x: the part of a kosh named x
             f.pos += 1
-            let fname = name_tok(mut f)?
+            // any word can name a part, keywords too: p.ok, p.on
+            let fname = if cur(f) != K_NAME && is_word_k(cur(f)) { word_id(mut f) } else { name_tok(mut f)? }
             continue(node1(mut f, N_FIELD, fname, 0, base, line))
         }
         break base
@@ -974,7 +987,7 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
         let mark = f.stack.len()
         while cur(f) != K_RB {
             let kt = f.pos
-            if cur(f) != K_NAME && cur(f) != K_STR {
+            if cur(f) != K_NAME && cur(f) != K_STR && !is_word_k(cur(f)) {
                 fail err(cline(f), "a kosh key is a name or a text, like {x: 1} or {\"a b\": 1}, not '${found(f)}'")
             }
             f.pos += 1
@@ -1013,7 +1026,7 @@ pub fn num_value(b: [u8], s: u64, e: u64) -> f64 {
     std.num.parse_f64(bstr(b, s, e)) ?? 0.0
 }
 
-// text literal with \n \t \" \\ resolved
+// text literal with \n \t \r \0 \" \\ resolved
 // (b = the source bytes, taken once by the caller: taking them per call would be quadratic)
 pub fn str_value(f: Front, b: [u8], t: u64) -> str {
     let s = f.ts[t].to_u64()
@@ -1025,7 +1038,7 @@ pub fn str_value(f: Front, b: [u8], t: u64) -> str {
         if b[i] == 92 && i + 1 < e {
             out.push(bstr(b, start, i))
             let c = b[i + 1]
-            out.push(if c == 110 { "\n" } else if c == 116 { "\t" } else if c == 34 { "\"" } else { "\\" })
+            out.push(if c == 110 { "\n" } else if c == 116 { "\t" } else if c == 114 { "\r" } else if c == 48 { utf8_of(0) } else if c == 34 { "\"" } else { "\\" })
             i += 2
             start = i
         } else {

@@ -20,8 +20,8 @@ namespace xampl
 
 pub const CACHE_MAGIC: u64 = 5793998087402981464
 // the built-in name count is part of the version: adding a built-in word changes name ids,
-// so caches written before it are never read
-pub const CACHE_VERSION: u64 = 6 * 1000 + N_NAMES_BI
+// so caches written before it are never read; BUILD_STAMP changes with every change to the engine
+pub const CACHE_VERSION: u64 = (6 * 1000 + N_NAMES_BI) ^ BUILD_STAMP
 pub const MAX_CHANGED: u64 = 256
 
 pub fn cache_base(path: str) -> str needs { std.sys.Env, std.sys.Fs } {

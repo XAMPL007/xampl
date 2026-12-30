@@ -1,0 +1,351 @@
+namespace xampl
+
+// boot/net.blood: networking words for .rite scripts, and json for every file.
+//
+// A socket is a plain number in Xampl (the operating system's handle). Each word takes the handle
+// back for the length of one call and gives it up again, so Xampl values stay simple copies.
+//   serve(host, port)  listen for connections: a listener   ("127.0.0.1" = this PC only)
+//   wait(l)            the next connection to listener l (waits for one)
+//   link(host, port)   connect to a server (a name like "example.com" is looked up first)
+//   send(c, text)      send all of text
+//   recv(c)            what has arrived, up to 64 KB (waits for some); "" when the other side closed
+//   shut(c)            close a connection or listener
+//   port(l)            the port a listener got (serve(host, 0) lets the system pick a free one)
+// json(v) writes a value as JSON text; unjson(t) reads JSON text back (objects become koshes).
+
+pub fn is_net_word(name: str) -> bool {
+    match name {
+        "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" => true,
+        _ => false,
+    }
+}
+
+pub fn net_err(line: u64, what: str, x: std.sys.IoError) -> XErr {
+    let e = err(line, "network: $what failed ($x)")
+    e.code = "X0800"
+    e
+}
+
+pub fn handle_of(v: Val, what: str, line: u64) -> i32 fails { XErr } {
+    let n = as_num(v, what, line)?
+    if n < 0.0 || !is_int(n) { fail err(line, "$what must be a socket number, not ${num_text(n)}") }
+    n.to_i64().to_i32()
+}
+
+pub fn port_of(v: Val, line: u64) -> u16 fails { XErr } {
+    let p = as_num(v, "port", line)?
+    if p < 0.0 || p > 65535.0 || !is_int(p) { fail err(line, "a port is a whole number from 0 to 65535, not ${num_text(p)}") }
+    p.to_u64().to_u16()
+}
+
+// host text (an IPv4 address or a name) -> an IPv4 address
+pub fn ip_of(host: str, line: u64) -> std.sys.Ipv4Addr needs { std.sys.Dns } fails { XErr } {
+    let h = if host == "localhost" { "127.0.0.1" } else { host.clone() }
+    let direct: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(h)
+    if direct is .Some(ip) { return ip }
+    let found: Option<Vec<str>> = try std.sys.Dns.resolve(h)
+    match found {
+        .Some(ips) => {
+            for t in ips {
+                let p: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(t)
+                if p is .Some(ip) { return ip }
+            }
+            let x = err(line, "network: '$h' has no IPv4 address")
+            x.code = "X0800"
+            fail x
+        },
+        .None => {
+            let x = err(line, "network: cannot find '$h'")
+            x.code = "X0800"
+            fail x
+        },
+    }
+}
+
+pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net, std.sys.Dns } fails { XErr } {
+    match name {
+        "serve" => {
+            need(args, 2, name, line)?
+            let ip = ip_of(as_text(args[0].clone(), "serve's host", line)?, line)?
+            let addr = std.sys.SocketAddr.v4(ip, port_of(args[1].clone(), line)?)
+            let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(addr, std.sys.ListenOptions {})
+            match r {
+                .Ok(fd) => Val.Num(std.os.into_raw(move fd).to_f64()),
+                .Err(x) => fail net_err(line, "serve on port ${addr.text()}", x),
+            }
+        },
+        "wait" => {
+            need(args, 1, name, line)?
+            let l = std.os.from_raw(handle_of(args[0].clone(), "wait's listener", line)?)
+            let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(l)
+            let _l = std.os.into_raw(move l)
+            match r {
+                .Ok(c) => Val.Num(std.os.into_raw(move c).to_f64()),
+                .Err(x) => fail net_err(line, "wait", x),
+            }
+        },
+        "link" => {
+            need(args, 2, name, line)?
+            let ip = ip_of(as_text(args[0].clone(), "link's host", line)?, line)?
+            let addr = std.sys.SocketAddr.v4(ip, port_of(args[1].clone(), line)?)
+            let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(addr, .None)
+            match r {
+                .Ok(fd) => Val.Num(std.os.into_raw(move fd).to_f64()),
+                .Err(x) => fail net_err(line, "link to ${addr.text()}", x),
+            }
+        },
+        "send" => {
+            need(args, 2, name, line)?
+            let c = std.os.from_raw(handle_of(args[0].clone(), "send's connection", line)?)
+            let t = show(args[1].clone())
+            let r: Result<(), std.sys.IoError> = try std.sys.Net.send(c, std.bytes.of_str(t))
+            let _c = std.os.into_raw(move c)
+            if r is .Err(x) { fail net_err(line, "send", x) }
+            Val.Nil
+        },
+        "recv" => {
+            need(args, 1, name, line)?
+            let c = std.os.from_raw(handle_of(args[0].clone(), "recv's connection", line)?)
+            let buf = std.bytes.Bytes.with_capacity(65536)
+            let r: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(c, mut buf, 65536)
+            let _c = std.os.into_raw(move c)
+            match r {
+                .Ok(_n) => Val.Text(std.bytes.to_str(buf.view_of()) ?? ""),
+                .Err(x) => fail net_err(line, "recv", x),
+            }
+        },
+        "port" => {
+            need(args, 1, name, line)?
+            let l = std.os.from_raw(handle_of(args[0].clone(), "port's listener", line)?)
+            let r: Result<u16, std.sys.IoError> = try std.sys.Net.local_port(l)
+            let _l = std.os.into_raw(move l)
+            match r {
+                .Ok(p) => Val.Num(p.to_f64()),
+                .Err(x) => fail net_err(line, "port", x),
+            }
+        },
+        "shut" => {
+            need(args, 1, name, line)?
+            let c = std.os.from_raw(handle_of(args[0].clone(), "shut's socket", line)?)
+            let r: Result<(), std.sys.IoError> = try std.sys.Net.close(move c)
+            if r is .Err(x) { fail net_err(line, "shut", x) }
+            Val.Nil
+        },
+        _ => fail err(line, "unknown network word '$name'"),
+    }
+}
+
+// ---------------------------------------------------------------- json
+
+pub fn to_json(v: Val) -> str {
+    match v {
+        .Nil => "null",
+        .Num(x) => if x != x || x - x != 0.0 { "null" } else { num_text(x) },
+        .Text(t) => json_str(t),
+        .Flag(b) => if b { "true" } else { "false" },
+        .Fun(_) => "null",
+        .Big(x) => json_str(udec(x)),
+        .Kot(k) => json_str(kot_name(k)),
+        .List(xs) => {
+            let s = "["
+            for i in 0..xs.len() {
+                if i > 0 { s.push(",") }
+                s.push(to_json(xs[i].clone()))
+            }
+            s.push("]")
+            s
+        },
+        .Ten(t) => {
+            let s = "["
+            for i in 0..t.data.len() {
+                if i > 0 { s.push(",") }
+                s.push(to_json(Val.Num(t.data[i])))
+            }
+            s.push("]")
+            s
+        },
+        .Kosh(k) => {
+            let s = "{"
+            for i in 0..k.keys.len() {
+                if i > 0 { s.push(",") }
+                s.push("${json_str(k.keys[i])}:${to_json(k.vals[i].clone())}")
+            }
+            s.push("}")
+            s
+        },
+    }
+}
+
+pub struct JRd {
+    b: Vec<u8>,
+    i: u64,
+    line: u64,
+}
+
+pub fn jbad(r: JRd, what: str) -> XErr {
+    let x = err(r.line, "unjson: $what at byte ${r.i}")
+    x.code = "X0801"
+    x
+}
+
+pub fn jskip(mut r: JRd) {
+    while r.i < r.b.len() && (r.b[r.i] == 32 || r.b[r.i] == 9 || r.b[r.i] == 10 || r.b[r.i] == 13) { r.i += 1 }
+}
+
+pub fn jword(mut r: JRd, w: str, move v: Val) -> Val fails { XErr } {
+    let wb = std.bytes.of_str(w)
+    if r.i + wb.len() > r.b.len() { fail jbad(r, "expected $w") }
+    for k in 0..wb.len() { if r.b[r.i + k] != wb[k] { fail jbad(r, "expected $w") } }
+    r.i += wb.len()
+    v
+}
+
+pub fn jhex(c: u8) -> u64 {
+    if c >= 48 && c <= 57 { return (c - 48).to_u64() }
+    if c >= 97 && c <= 102 { return (c - 87).to_u64() }
+    if c >= 65 && c <= 70 { return (c - 55).to_u64() }
+    99
+}
+
+// a code point as UTF-8 text
+pub fn utf8_of(cp: u64) -> str {
+    let b: Vec<u8> = []
+    if cp < 0x80 { b.push(cp.to_u8()) }
+    else if cp < 0x800 { b.push((0xC0 | (cp >> 6)).to_u8()); b.push((0x80 | (cp & 63)).to_u8()) }
+    else if cp < 0x10000 { b.push((0xE0 | (cp >> 12)).to_u8()); b.push((0x80 | ((cp >> 6) & 63)).to_u8()); b.push((0x80 | (cp & 63)).to_u8()) }
+    else { b.push((0xF0 | (cp >> 18)).to_u8()); b.push((0x80 | ((cp >> 12) & 63)).to_u8()); b.push((0x80 | ((cp >> 6) & 63)).to_u8()); b.push((0x80 | (cp & 63)).to_u8()) }
+    std.bytes.to_str(b) ?? ""
+}
+
+pub fn jstr(mut r: JRd) -> str fails { XErr } {
+    r.i += 1
+    let out = ""
+    let start = r.i
+    while r.i < r.b.len() && r.b[r.i] != 34 {
+        if r.b[r.i] == 92 {
+            out.push(bstr(r.b, start, r.i))
+            if r.i + 1 >= r.b.len() { fail jbad(r, "text never closed") }
+            let c = r.b[r.i + 1]
+            r.i += 2
+            if c == 110 { out.push("\n") } else if c == 116 { out.push("\t") } else if c == 114 { out.push("\r") }
+            else if c == 98 { out.push(utf8_of(8)) } else if c == 102 { out.push(utf8_of(12)) }
+            else if c == 117 {
+                if r.i + 4 > r.b.len() { fail jbad(r, "short \\u escape") }
+                let cp: u64 = 0
+                for k in 0..4 {
+                    let h = jhex(r.b[r.i + k])
+                    if h == 99 { fail jbad(r, "bad \\u escape") }
+                    cp = cp * 16 + h
+                }
+                r.i += 4
+                // a surrogate pair: \ud83d\ude00
+                if cp >= 0xD800 && cp < 0xDC00 && r.i + 6 <= r.b.len() && r.b[r.i] == 92 && r.b[r.i + 1] == 117 {
+                    let lo: u64 = 0
+                    let ok = true
+                    for k in 0..4 {
+                        let h = jhex(r.b[r.i + 2 + k])
+                        if h == 99 { ok = false }
+                        lo = lo * 16 + h
+                    }
+                    if ok && lo >= 0xDC00 && lo < 0xE000 {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                        r.i += 6
+                    }
+                }
+                out.push(utf8_of(cp))
+            } else { out.push(utf8_of(c.to_u64())) }
+            start = r.i
+        } else {
+            r.i += 1
+        }
+    }
+    if r.i >= r.b.len() { fail jbad(r, "text never closed") }
+    out.push(bstr(r.b, start, r.i))
+    r.i += 1
+    out
+}
+
+pub fn jval(mut r: JRd, depth: u64) -> Val fails { XErr } {
+    if depth > 500 { fail jbad(r, "nested too deep") }
+    jskip(mut r)
+    if r.i >= r.b.len() { fail jbad(r, "unexpected end") }
+    let c = r.b[r.i]
+    if c == 123 {
+        r.i += 1
+        let k = kosh_new()
+        jskip(mut r)
+        if r.i < r.b.len() && r.b[r.i] == 125 { r.i += 1; return Val.Kosh(k) }
+        loop {
+            jskip(mut r)
+            if r.i >= r.b.len() || r.b[r.i] != 34 { fail jbad(r, "expected a key in quotes") }
+            let key = jstr(mut r)?
+            jskip(mut r)
+            if r.i >= r.b.len() || r.b[r.i] != 58 { fail jbad(r, "expected ':'") }
+            r.i += 1
+            let v = jval(mut r, depth + 1)?
+            kosh_put(mut k, key, v)
+            jskip(mut r)
+            if r.i < r.b.len() && r.b[r.i] == 44 { r.i += 1; continue }
+            if r.i < r.b.len() && r.b[r.i] == 125 { r.i += 1; break }
+            fail jbad(r, "expected ',' or '}'")
+        }
+        return Val.Kosh(k)
+    }
+    if c == 91 {
+        r.i += 1
+        let vs: Vec<Val> = []
+        jskip(mut r)
+        if r.i < r.b.len() && r.b[r.i] == 93 { r.i += 1; return Val.List(vs) }
+        loop {
+            vs.push(jval(mut r, depth + 1)?)
+            jskip(mut r)
+            if r.i < r.b.len() && r.b[r.i] == 44 { r.i += 1; continue }
+            if r.i < r.b.len() && r.b[r.i] == 93 { r.i += 1; break }
+            fail jbad(r, "expected ',' or ']'")
+        }
+        // all numbers: a tensor, as [1, 2] is in Xampl
+        let nums = vs.len() > 0
+        for v in vs { if !(v is .Num(_)) { nums = false } }
+        if !nums { return Val.List(vs) }
+        let d: Vec<f64> = []
+        for v in vs { if v is .Num(x) { d.push(x) } }
+        return Val.Ten(Tensor { data: d, fmt: "f64" })
+    }
+    if c == 34 { return Val.Text(jstr(mut r)?) }
+    if c == 116 { return jword(mut r, "true", Val.Flag(true))? }
+    if c == 102 { return jword(mut r, "false", Val.Flag(false))? }
+    if c == 110 { return jword(mut r, "null", Val.Nil)? }
+    let s = r.i
+    while r.i < r.b.len() {
+        let d = r.b[r.i]
+        if (d >= 48 && d <= 57) || d == 45 || d == 43 || d == 46 || d == 101 || d == 69 { r.i += 1 } else { break }
+    }
+    if r.i == s { fail jbad(r, "unexpected '${bstr(r.b, s, s + 1)}'") }
+    let n: Option<f64> = try std.num.parse_f64(bstr(r.b, s, r.i))
+    match n {
+        .Some(x) => Val.Num(x),
+        .None => fail jbad(r, "bad number"),
+    }
+}
+
+pub fn from_json(t: str, line: u64) -> Val fails { XErr } {
+    let r = JRd { b: std.bytes.of_str(t), i: 0, line }
+    let v = jval(mut r, 0)?
+    jskip(mut r)
+    if r.i < r.b.len() { fail jbad(r, "extra text after the value") }
+    v
+}
+
+test "json both ways" {
+    let k = kosh_new()
+    kosh_put(mut k, "name", Val.Text("Ravi \"R\""))
+    kosh_put(mut k, "n", Val.Num(3.0))
+    kosh_put(mut k, "xs", Val.List([Val.Flag(true), Val.Nil, Val.Text("é")]))
+    let t = to_json(Val.Kosh(k.clone()))
+    assert t == "{\"name\":\"Ravi \\\"R\\\"\",\"n\":3,\"xs\":[true,null,\"é\"]}"
+    let back = from_json(t, 1)?
+    assert same(back, Val.Kosh(k))
+    let u = from_json(" [1, 2.5, -3e2] ", 1)?
+    assert u is .Ten(_)
+    assert from_json("\"\\u0041\\ud83d\\ude00\"", 1)? is .Text(_)
+}
