@@ -31,6 +31,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `.rite` scripts and system words; lists of any value; text words; every repo tool is a `.rite` (test suite 8.8 s → 0.9 s) | ✅ done |
 | Grip (f = μN): `--grip` friction table per junction; checks/runs/tests inside scripts (`xcheck xrun xtest`); test suite 0.9 s → 0.5 s; missing-file checker crash fixed | ✅ done |
 | Quantization: fitted scales (`nf4+` ...) and `rasa`, mixed formats per block to a bit budget with importance weights (27% less error than nf4 at 4.5 bits) | ✅ done |
+| `t[i] <- v` in place (nested), `kosh` stores and records (`{x: 1}`, `p.x`, `keys has drop`) | ✅ done |
 | Foundation next: red-green query engine, one middle form (XIR), memory model, types | ❌ next |
 | Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ later |
 | Lists of any value, maps, text functions | ❌ |

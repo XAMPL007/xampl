@@ -34,6 +34,7 @@ the meaning of code that names edition 1.
 | `u256` | whole numbers from 0 to 2^256 - 1 | `0` |
 | `tensor` | a list of numbers with a format tag | never |
 | list | a list of any values: `["a", 1, true]` (only numbers: a tensor) | never |
+| kosh | a store of text keys and values: `{x: 1, "a b": 2}` | never |
 | memory | a `mem` used as a value | never |
 | `nil` | nothing | always |
 
@@ -54,6 +55,11 @@ pro "core 2: truth of values" {
 
 - `x := v` keeps a new name. `x <- v` changes a kept name. Changing a name that was never kept is
   an error (X0201).
+- `t[i] <- v` and `p.x <- v` change one part of a kept value in place: a list item, a tensor
+  number, a kosh key (new keys are added). Parts nest: `g[1][0] <- v`, `p.z[2] <- v`. Every value
+  is its own copy: after `b := a`, changing a part of `b` never changes `a`.
+- A kosh keeps its keys in the order they were first set. `p.x` is `p["x"]`; a missing key gives
+  `nil`. Two koshes are equal when they hold the same keys with the same values, in any order.
 - At the top level a name can be used only below the line that keeps it. A memory can use every
   top-level name and every memory, wherever it is written.
 - Inside a block (`{ }`) a kept name lives until the block ends.
@@ -240,6 +246,7 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0103 | `pro` or `rem` without its quoted name |
 | X0104 | `mem` or `sut` not at the top level |
 | X0105 | wrong `sut` block |
+| X0106 | `<-` on something that is not a kept name or a part of one |
 | X0200 | unknown name |
 | X0201 | changed but never kept |
 | X0202 | unknown memory |

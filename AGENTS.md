@@ -65,6 +65,9 @@ The core rules: `docs/core.lore`. The tests every implementation must pass: `con
 x := 1.5                    # keep a new value (required before use)
 name: str := "Cking"        # optional type: num, str, bool, kot, tensor, u256
 x <- x + 1                  # change a kept value
+t[0] <- 5                   # change one part in place (lists, tensors, koshes; nests: g[1][0])
+p := {x: 1, "a b": 2}       # kosh: a store of keys and values (records too)
+p.x <- p.x + 1              # p.x is p["x"]; a missing key gives nil
 
 #: area of a rectangle      (the meaning of the next memory)
 mem area(w: num, h: num) -> num {   # types on parameters/result are optional
@@ -80,7 +83,7 @@ pro "area works" {
 }
 ```
 
-- Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`, lists `["a", 1]`,
+- Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`, lists `["a", 1]`, koshes `{x: 1}`,
   `u256` exact 256-bit whole numbers (`u256("0xff")`; `+ - *` wrap at 2^256, `/ %` exact),
   `kot` four-valued truth: `true false both none` (`ok` fails on `both`/`none`).
 - Operators, low to high: `||` `&&` `== !=` `< <= > >=` `+ -` `* / %` then unary `-` `!`.
@@ -119,6 +122,7 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 | u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr gcd inv ncr` (2 values), `bnot ones tz blen pnext hex idx` (1 value), `mulmod powmod kut pat` (3 values) |
 | kot | `kot(x)`, `join(a, b)`, `meet(a, b)`, constants `both none` |
 | Text | `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t)` |
+| Kosh | `{x: 1}`, `p.x`, `p["k"]`, `keys(p) has(p, k) drop(p, k) len`, `rep k in p {}` (keys in first-set order) |
 | Lists | `["a", 1]` any values; `push(xs, v) sort(xs) glue(xs, sep) len xs[i] in`, `rep x in xs {}`; `seed(n) rand(n)` |
 | System (`.rite` only, else X0303) | `cmd(argv)` → `[code, out, err, ms]`, `cmdin(dir, argv)`, `cmds(list)` (parallel), `xcheck(p) xrun(p) xtest(p)` (inside, no new program), `fread fwrite files(dir, ending) exists nest(dir) env now() args() bye(code)` |
 | Quantization | `quant(t, fmt)` with fmt `"ashta"/"q8_0" "sama"/"q4_0" "chatur"/"nf4" "tri"/"int3" "dvi"/"int2" "ardha"/"bf16"` (both names work; add `~` or `+` for a fitted scale: `"chatur~"`), `rasa(t, bits, imp)` mixed formats per block to a bit budget (`imp` a tensor of importance or `1`), `bits(q)`, `fmt(q)` |

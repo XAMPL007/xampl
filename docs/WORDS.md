@@ -293,6 +293,18 @@ on join(a, b) == both { say("check the sources") }
 
 *Why "kot":* from koṭi, a corner: four corners of truth.
 
+## Changing parts, and kosh
+
+| Word | Meaning |
+|---|---|
+| `t[i] <- v` | change one part of a kept value in place: a list item, a tensor number, a kosh key |
+| `{x: 1, "a b": 2}` | a kosh: a store of text keys and values, kept in the order first set |
+| `p.x` | the part of a kosh named x (same as `p["x"]`); nil when missing |
+| `keys has drop` | a kosh's keys; is a key there; the kosh without a key |
+
+*Why "kosh":* कोश (kośa), a treasury, a store, and the word for a dictionary. A record is a kosh
+with fixed keys, so one word covers both.
+
 ## Quantization: quant, fitted scales, rasa
 
 Every format has a Sanskrit name (said as written) and its common name; both work everywhere and

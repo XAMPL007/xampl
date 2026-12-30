@@ -79,6 +79,7 @@ The repo's tools went from 8.8 s (bash) to 0.9 s (`.rite` with `cmds`) to 0.5 s 
 | `sort(xs)` | numbers or texts in order |
 | `glue(xs, sep)` | the items as one text, `sep` between them |
 | `seed(n)`, `rand(n)` | a random whole number from 0 to n-1; the same seed gives the same numbers |
+| `keys(p)`, `has(p, k)`, `drop(p, k)` | a kosh's keys in order; is key k there; the kosh without k |
 
 A list holds any values: `["a", 1, true]`. A list of only numbers is a tensor. Lists work with
 `len`, `xs[i]`, `in`, `==` and `rep x in xs { }`, which also walks a tensor's numbers or a text's

@@ -10,7 +10,7 @@ every claim proved next to the code, native `.exe` with no C compiler.
 ![version](https://img.shields.io/badge/version-0.0.3-7c3aed)
 ![stage](https://img.shields.io/badge/stage-pre--alpha-orange)
 ![read](https://img.shields.io/badge/reads-13.5M%20lines%2Fs-16a34a)
-![tests](https://img.shields.io/badge/conformance-27%2F27-16a34a)
+![tests](https://img.shields.io/badge/conformance-31%2F31-16a34a)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-0ea5e9)
 
 [Words](docs/WORDS.md) · [Core rules](docs/core.lore) · [Scripts](docs/rite.lore) · [Status](docs/STATUS.md) · [For AI agents](AGENTS.md) · [Vision](docs/vision.lore)
@@ -54,6 +54,7 @@ pro "rasa beats chatur at the same size" {
 | 🧠 **Own words** | short, never borrowed: `mem` `on` `rep` `pro` `sut` `kot`. A lone `=` is an error. |
 | 🔢 **Exact math** | `u256` 256-bit numbers, `mulmod` `powmod` (Nikhilam, 41× faster), `gcd` `inv` `ncr` |
 | ☯️ **Four-valued truth** | `kot`: true, false, both, none |
+| 🗂️ **Kosh** | stores and records in one: `p := {x: 1}`, `p.x <- 2`, `t[i] <- v` in place |
 | 📜 **Rules like sūtras** | memory cases where the most specific wins, `sut` conditions, values by role, `in` |
 | 🗜️ **Compression** | `dvi tri chatur sama ashta ardha` (= int2 int3 nf4 q4_0 q8_0 bf16), `~` fitted scales, `rasa` mixed formats |
 | ✅ **Proofs** | `pro` blocks beside the code; `xampl test` runs them |
@@ -113,7 +114,7 @@ docs/          core.lore (rules) · WORDS.md · rite.lore · lore.lore · VAIDIK
 examples/      hello · area · modules · quant
 std/           nn (relu gelu silu cosine rms) · quality (snr_db effective_bits)
 tests/         lang · rules · u256 · vaidik
-conformance/   27 .halo files every implementation must pass
+conformance/   31 .halo files every implementation must pass
 tools/         build · test · conform · fuzz · gate · dist (.rite)
 boot/          the engine in Blood, to be replaced by Xampl itself (see boot/README.md)
 ```
@@ -143,7 +144,8 @@ grows vivid when used, and has the math built in. The plan: [vision.lore](docs/v
 - [x] Native `.exe` for numbers, text, memories, loops, proofs; text memory freed
 - [x] `.lore` docs, `.rite` scripts, grip, conformance, fuzzing, speed gate
 - [x] Quantization: Sanskrit names, fitted scales, `rasa`
-- [ ] `t[i] <- v`, records, maps, catchable errors
+- [x] `t[i] <- v` in place, `kosh` stores and records
+- [ ] Catchable errors · networking · websites · windows and games · native for every value
 - [ ] Query engine · XIR middle form · native for every value · types and `lim`
 - [ ] `xampl mind`: the brain distro, signals both ways, routed by grip
 - [ ] Self-hosting · C output · Recall Store (code as memory)
