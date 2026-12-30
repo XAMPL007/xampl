@@ -215,9 +215,23 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let t = as_ten(args[0].clone(), "quant's tensor", line)?
             let f = as_text(args[1].clone(), "quant's format", line)?
             if !is_format(f) {
-                fail err(line, "unknown format \"$f\" (use q8_0, q4_0, nf4, int3, int2, bf16)")
+                fail err(line, "unknown format \"$f\" (use q8_0, q4_0, nf4, int3, int2, bf16; add + for a fitted scale, e.g. nf4+)")
             }
             Val.Ten(Tensor { data: quantize(t.data, f), fmt: f })
+        },
+        "rasa" => {
+            need(args, 3, name, line)?
+            let t = as_ten(args[0].clone(), "rasa's tensor", line)?
+            let b = as_num(args[1].clone(), "rasa's bits", line)?
+            if b < 2.6 || b > 8.6 { fail err(line, "rasa's bits must be from 2.6 to 8.6 (int2 to q8_0 with scales)") }
+            let imp: Vec<f64> = match args[2].clone() {
+                .Ten(w) => w.data,
+                _ => [],
+            }
+            if imp.len() != 0 && imp.len() != t.data.len() { fail err(line, "rasa's importance needs one weight per value (${t.data.len()}), not ${imp.len()}") }
+            let (q, used) = rasa(t.data, b, imp)
+            let r = round(used * 1000.0) / 1000.0
+            Val.Ten(Tensor { data: q, fmt: "rasa $r" })
         },
         "bits" => {
             need(args, 1, name, line)?

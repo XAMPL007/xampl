@@ -13,6 +13,16 @@ namespace xampl
 //   int3     32      3.5        8 symmetric levels (-3.5..3.5) * absmax/3.5
 //   int2     32      2.5        4 symmetric levels (-1.5..1.5) * absmax/1.5
 // Bits/weight include the per-block scale.
+//
+// Our own additions (ideas from the papers, code written here):
+//   FMT+     any format with a "+" (q4_0+, nf4+, int3+, int2+, q8_0+): the same bits, but each
+//            block's scale is fitted: a few smaller scales are tried and the one with the least
+//            error kept. Absmax wastes levels on one outlier; a fitted scale clips it.
+//   rasa     a soup of formats: every block of 32 picks its own format (int2, int3, nf4, q8_0,
+//            each with a fitted f16 scale and a 2-bit tag) so that the whole tensor meets a bit
+//            budget with the least error. Blocks that matter more (importance weights, e.g. how
+//            strongly each weight's input is used) get more bits. The choice is one Lagrange
+//            search: each block minimises error + λ·bits, and λ is halved until the budget fits.
 
 // The 16 NormalFloat4 levels (QLoRA appendix / bitsandbytes).
 pub fn nf4_levels() -> Vec<f64> {
@@ -23,6 +33,8 @@ pub fn nf4_levels() -> Vec<f64> {
 }
 
 pub fn format_bits(fmt: str) -> f64 {
+    if fmt.starts_with("rasa ") { return std.num.parse_f64(fmt[5..fmt.len()].clone()) ?? 64.0 }
+    if fmt.ends_with("+") { return format_bits(fmt[0..fmt.len() - 1].clone()) }
     match fmt {
         "q8_0" => 8.5,
         "q4_0" => 4.5,
@@ -34,12 +46,85 @@ pub fn format_bits(fmt: str) -> f64 {
     }
 }
 
+// a format quant() accepts by name (rasa is made only by rasa())
 pub fn is_format(fmt: str) -> bool {
+    if fmt.starts_with("rasa") || fmt == "bf16+" || fmt == "f16+" { return false }
     format_bits(fmt) < 64.0
 }
 
 pub fn block_of(fmt: str) -> u64 {
-    if fmt == "nf4" { 64 } else { 32 }
+    if fmt == "nf4" || fmt == "nf4+" { 64 } else { 32 }
+}
+
+// the scale multipliers a fitted block tries (1.0 = plain absmax)
+pub fn fit_muls() -> Vec<f64> { [1.0, 0.96, 0.92, 0.88, 0.84, 0.8, 0.76, 0.72, 0.68, 0.64] }
+
+// one block x[a..b] in format fmt (no "+"), its scale multiplied by mul
+pub fn qblock(x: [f64], a: u64, b: u64, fmt: str, mul: f64, levels: [f64]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(b - a)
+    if fmt == "q8_0" {
+        let d = absmax(x, a, b) * mul / 127.0
+        for i in a..b { out.push(if d == 0.0 { 0.0 } else { std.f64.clamp(round(x[i] / d), -127.0, 127.0) * d }) }
+    } else if fmt == "q4_0" {
+        // signed max: the value with the largest magnitude keeps its sign
+        let mx: f64 = 0.0
+        for i in a..b { if x[i].abs() > mx.abs() { mx = x[i] } }
+        let d = mx * mul / -8.0
+        for i in a..b {
+            if d == 0.0 { out.push(0.0) } else {
+                let q = std.f64.clamp(floor(x[i] / d + 8.5), 0.0, 15.0)
+                out.push((q - 8.0) * d)
+            }
+        }
+    } else if fmt == "nf4" {
+        let m = absmax(x, a, b) * mul
+        for i in a..b {
+            if m == 0.0 { out.push(0.0) } else {
+                let v = x[i] / m
+                let best: f64 = levels[0]
+                for l in levels { if (v - l).abs() < (v - best).abs() { best = l } }
+                out.push(best * m)
+            }
+        }
+    } else {
+        // int3: 8 levels (-3.5..3.5)*d, int2: 4 levels (-1.5..1.5)*d
+        let top = if fmt == "int3" { 3.5 } else { 1.5 }
+        let d = absmax(x, a, b) * mul / top
+        for i in a..b {
+            if d == 0.0 { out.push(0.0) } else {
+                let q = std.f64.clamp(floor(x[i] / d) + 0.5, 0.0 - top, top)
+                out.push(q * d)
+            }
+        }
+    }
+    out
+}
+
+// weighted squared error of a block's quantized values q against x[a..b]
+pub fn qerr(x: [f64], a: u64, q: [f64], imp: [f64]) -> f64 {
+    let e: f64 = 0.0
+    for k in 0..q.len() {
+        let d = x[a + k] - q[k]
+        let w = if imp.len() == 0 { 1.0 } else { imp[a + k] }
+        e += w * d * d
+    }
+    e
+}
+
+// the block with the fitted scale: the least weighted error over fit_muls
+pub fn qblock_fit(x: [f64], a: u64, b: u64, fmt: str, levels: [f64], imp: [f64]) -> Vec<f64> {
+    let best = qblock(x, a, b, fmt, 1.0, levels)
+    let be = qerr(x, a, best, imp)
+    for m in fit_muls() {
+        if m == 1.0 { continue }
+        let q = qblock(x, a, b, fmt, m, levels)
+        let e = qerr(x, a, q, imp)
+        if e < be {
+            be = e
+            best = q
+        }
+    }
+    best
 }
 
 pub fn absmax(x: [f64], a: u64, b: u64) -> f64 {
@@ -66,62 +151,68 @@ pub fn quantize(x: [f64], fmt: str) -> Vec<f64> {
         for i in 0..n { out.push(to_bf16(x[i])) }
         return out
     }
+    let fit = fmt.ends_with("+")
+    let base = if fit { fmt[0..fmt.len() - 1].clone() } else { fmt.clone() }
     let bs = block_of(fmt)
     let levels = nf4_levels()
-    let start: u64 = 0
+    let none: Vec<f64> = []
     loop (start: u64 = 0) {
         if start >= n { break }
         let end = std.num.min(start + bs, n)
-        if fmt == "q8_0" {
-            let d = absmax(x, start, end) / 127.0
-            for i in start..end {
-                out.push(if d == 0.0 { 0.0 } else { round(x[i] / d) * d })
-            }
-        } else if fmt == "q4_0" {
-            // signed max: the value with the largest magnitude keeps its sign
-            let mx: f64 = 0.0
-            for i in start..end {
-                if x[i].abs() > mx.abs() { mx = x[i] }
-            }
-            let d = mx / -8.0
-            for i in start..end {
-                if d == 0.0 {
-                    out.push(0.0)
-                } else {
-                    let q = std.f64.clamp(floor(x[i] / d + 8.5), 0.0, 15.0)
-                    out.push((q - 8.0) * d)
-                }
-            }
-        } else if fmt == "nf4" {
-            let m = absmax(x, start, end)
-            for i in start..end {
-                if m == 0.0 {
-                    out.push(0.0)
-                } else {
-                    let v = x[i] / m
-                    let best: f64 = levels[0]
-                    for l in levels {
-                        if (v - l).abs() < (v - best).abs() { best = l }
-                    }
-                    out.push(best * m)
-                }
-            }
-        } else {
-            // int3: 8 levels (-3.5..3.5)*d, int2: 4 levels (-1.5..1.5)*d
-            let top = if fmt == "int3" { 3.5 } else { 1.5 }
-            let d = absmax(x, start, end) / top
-            for i in start..end {
-                if d == 0.0 {
-                    out.push(0.0)
-                } else {
-                    let q = std.f64.clamp(floor(x[i] / d) + 0.5, 0.0 - top, top)
-                    out.push(q * d)
-                }
-            }
-        }
+        let q = if fit { qblock_fit(x, start, end, base, levels, none) } else { qblock(x, start, end, base, 1.0, levels) }
+        for v in q { out.push(v) }
         continue(end)
     }
     out
+}
+
+// rasa: per-block formats meeting an average of `budget` bits per weight with the least
+// (importance-weighted) error. imp is empty (all weights count the same) or one weight each.
+// Gives the dequantized values and the bits really used.
+pub fn rasa(x: [f64], budget: f64, imp: [f64]) -> (Vec<f64>, f64) {
+    let fmts = ["int2", "int3", "nf4", "q8_0"]
+    // payload bits per weight; every block also pays a 16-bit scale and a 2-bit format tag
+    let pay: Vec<f64> = [2.0, 3.0, 4.0, 8.0]
+    let bs: u64 = 32
+    let n = x.len()
+    let levels = nf4_levels()
+    let qs: Vec<Vec<Vec<f64>>> = []
+    let errs: Vec<Vec<f64>> = []
+    let sizes: Vec<u64> = []
+    loop (start: u64 = 0) {
+        if start >= n { break }
+        let end = std.num.min(start + bs, n)
+        let row: Vec<Vec<f64>> = []
+        let er: Vec<f64> = []
+        for f in fmts {
+            let q = qblock_fit(x, start, end, f, levels, imp)
+            er.push(qerr(x, start, q, imp))
+            row.push(q)
+        }
+        qs.push(row)
+        errs.push(er)
+        sizes.push(end - start)
+        continue(end)
+    }
+    let nb = qs.len()
+    if nb == 0 { return ([], 0.0) }
+    let over = 18.0 * nb.to_f64()
+    // find the smallest lam whose bits fit the budget (bits fall as lam grows)
+    let hi: f64 = 1.0
+    let tries: u64 = 0
+    while rasa_pick(errs, sizes, pay, hi, over, n).1 > budget && tries < 200 {
+        hi = hi * 4.0
+        tries += 1
+    }
+    let lo: f64 = 0.0
+    for _ in 0..60 {
+        let mid = (lo + hi) / 2.0
+        if rasa_pick(errs, sizes, pay, mid, over, n).1 > budget { lo = mid } else { hi = mid }
+    }
+    let (ch, used) = rasa_pick(errs, sizes, pay, hi, over, n)
+    let out: Vec<f64> = Vec.with_capacity(n)
+    for k in 0..nb { for v in qs[k][ch[k]] { out.push(v) } }
+    (out, used)
 }
 
 test "quant formats" {
@@ -149,4 +240,42 @@ test "quant formats" {
     assert close(absmax(n4, 0, 64), absmax(x, 0, 64), 1e-12)
     assert format_bits("nf4") == 4.5
     assert close(to_bf16(1.0), 1.0, 0.0)
+}
+
+// each block picks argmin err + lam * bits (a bigger lam saves bits): the choices and the
+// average bits per weight they cost, scales and tags included (over)
+pub fn rasa_pick(errs: [Vec<f64>], sizes: [u64], pay: [f64], lam: f64, over: f64, n: u64) -> (Vec<u64>, f64) {
+    let ch: Vec<u64> = []
+    let total = over
+    for k in 0..errs.len() {
+        let bk: u64 = 0
+        let bv: f64 = errs[k][0] + lam * pay[0] * sizes[k].to_f64()
+        for j in 1..pay.len() {
+            let v = errs[k][j] + lam * pay[j] * sizes[k].to_f64()
+            if v < bv {
+                bv = v
+                bk = j
+            }
+        }
+        ch.push(bk)
+        total += pay[bk] * sizes[k].to_f64()
+    }
+    (ch, total / n.to_f64())
+}
+
+test "fitted scales and rasa" {
+    // normal weights with a few outliers, like a real layer
+    let x: Vec<f64> = []
+    for i in 0..4096 {
+        let v = sin(i.to_f64() * 1.7) * cos(i.to_f64() * 0.31) * 0.02
+        x.push(if i % 97 == 0 { v * 9.0 } else { v })
+    }
+    let none: Vec<f64> = []
+    assert qerr(x, 0, quantize(x, "int3+"), none) <= qerr(x, 0, quantize(x, "int3"), none)
+    assert qerr(x, 0, quantize(x, "nf4+"), none) <= qerr(x, 0, quantize(x, "nf4"), none)
+    let (r, used) = rasa(x, 4.5, none)
+    assert r.len() == 4096 && used <= 4.5
+    let er = qerr(x, 0, r, none)
+    assert er < qerr(x, 0, quantize(x, "nf4"), none) && er < qerr(x, 0, quantize(x, "q4_0"), none)
+    assert format_bits("rasa 4.25") == 4.25 && format_bits("nf4+") == 4.5
 }
