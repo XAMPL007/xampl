@@ -22,6 +22,7 @@ class Gen:
     def __init__(self, rnd):
         self.r = rnd
         self.mems = []  # (name, number of values)
+        self.texts = []  # names that hold text (top level and the current block)
 
     def num(self):
         return str(self.r.randint(-20, 20))
@@ -45,6 +46,20 @@ class Gen:
             args = ", ".join(self.expr(names, depth + 1) for _ in range(n))
             return f"{name}({args})"
         return f"({self.expr(names, depth + 1)} % {r.randint(1, 9)})"
+
+    def text(self, names, texts, depth=0):
+        """a text expression: literals, joins with numbers, names holding text, str()"""
+        r = self.r
+        k = r.random()
+        if texts and k < 0.35:
+            return r.choice(texts)
+        if k < 0.55 or depth > 2:
+            return '"' + r.choice(["a", "bc", "", "xyz", "q1"]) + '"'
+        if k < 0.75:
+            return f"({self.text(names, texts, depth + 1)} + {self.expr(names, 2)})"
+        if k < 0.9:
+            return f"({self.text(names, texts, depth + 1)} + {self.text(names, texts, depth + 1)})"
+        return f"str({self.expr(names, 2)})"
 
     def cond(self, names):
         op = self.r.choice(["<", "<=", ">", ">=", "==", "!="])
@@ -81,9 +96,17 @@ class Gen:
                 lines.append(f"{pad}rep {i} in 0..{r.randint(0, 5)} {{")
                 lines += self.block(local + [i], depth + 1, ind + 1, in_mem)
                 lines.append(f"{pad}}}")
-            elif in_mem and k < 0.85:
+            elif in_mem and k < 0.8:
                 lines.append(f"{pad}^ {self.expr(local)}")
                 break
+            elif k < 0.88:
+                t = f"t{r.randint(0, 999)}"
+                while t in local or t in self.texts:
+                    t = f"t{r.randint(0, 999)}"
+                lines.append(f"{pad}{t} := {self.text(local, self.texts)}")
+                if r.random() < 0.5:
+                    lines.append(f"{pad}{t} <- {t} + {self.text(local, self.texts)}")
+                lines.append(f"{pad}say({t}, len({t}), {t} == {self.text(local, self.texts)})")
             else:
                 lines.append(f"{pad}say({self.expr(local)})")
         return lines

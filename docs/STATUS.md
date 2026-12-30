@@ -27,6 +27,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Sūtra rules: memory cases (specific wins, later wins among equals), `sut` blocks, values by role, `in` | ✅ done (interpreter) |
 | Foundation: `docs/core.lore` (the rules, each with a running proof), `conformance/` (21 files, err/out/stop/native expectations), `tools/fuzz.py` (random programs: interpreter vs native; damaged files: the reader never crashes), `tools/gate.sh` (speed gate) | ✅ done |
 | `.lore` documents, `.xa` and `.halo` file names | ✅ done |
+| Native text memory: counted (16-byte header, literals never freed), freed at 0: 2M text values 142 MB → 4 MB; memory checked by the gate | ✅ done |
 | Foundation next: red-green query engine, one middle form (XIR), memory model, types | ❌ next |
 | Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ later |
 | Lists of any value, maps, text functions | ❌ |

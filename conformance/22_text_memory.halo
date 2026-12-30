@@ -1,0 +1,21 @@
+# 22: text values stay correct while native memory is counted and freed
+#! native
+#! out ab ab1 true
+#! out k4e k3
+#! out xyzxyz 6
+#! out k2e|k2e
+mem pick(s: str, i: num) -> str {
+    t := s + i
+    on i % 2 == 0 { ^ t + "e" }
+    ^ t
+}
+mem twice(s: str) -> str { ^ s + s }
+a := "a" + "b"
+b := a + 1
+say(a, b, a + 1 == b)
+say(pick("k", 4), pick("k", 3))
+c := twice("xyz")
+say(c, len(c))
+d := pick("k", 2)
+d <- d + "|" + d
+say(d)
