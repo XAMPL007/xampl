@@ -1,4 +1,6 @@
 # examples/quant.xampl: compare every quantization format on the same weights.
+# Every format has a Sanskrit name and its common name; both work: dvi = int2, tri = int3,
+# chatur = nf4, sama = q4_0, ashta = q8_0, ardha = bf16, and "~" (yukta, fitted) = "+".
 # Makes 4096 normal-distributed "weights" (like a model layer), quantizes them with each format,
 # and prints bits per weight, mean squared error and signal-to-noise ratio. Then it checks how much
 # a softmax output changes (KL divergence) when its inputs are cut to 4 bits.
@@ -11,13 +13,13 @@ mem report(name: str) {
     say(name, " bits", bits(q), " mse", mse(w, q), " SNR(dB)", round(snr * 10) / 10)
 }
 
-report("bf16")
-report("q8_0")
-report("q4_0")
-report("nf4")
-report("int3")
-report("int2")
-report("nf4+")
+report("ardha")
+report("ashta")
+report("sama")
+report("chatur")
+report("tri")
+report("dvi")
+report("chatur~")
 
 # rasa: every block of 32 picks its own format to meet a bit budget with the least error;
 # with importance weights (how strongly each weight's input is used) the important ones get more
@@ -49,6 +51,10 @@ pro "importance moves the error away from important weights" {
     a := w - ri
     b := w - r
     ok sum(imp * a * a) < sum(imp * b * b)
+}
+pro "both names of a format are the same format" {
+    ok quant(w, "chatur") == quant(w, "nf4") && quant(w, "sama~") == quant(w, "q4_0+")
+    ok bits(quant(w, "ashta")) == bits(quant(w, "q8_0"))
 }
 pro "more bits, less error" {
     ok mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))

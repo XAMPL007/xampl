@@ -1,0 +1,9 @@
+# 27: every quantization format answers to its Sanskrit name and its common name alike
+#! out 2.5 3.5 4.5 4.5 8.5 16
+w := randn(256, 3)
+say(bits(quant(w, "dvi")), bits(quant(w, "tri")), bits(quant(w, "chatur")), bits(quant(w, "sama")), bits(quant(w, "ashta")), bits(quant(w, "ardha")))
+pro "same values under both names" {
+    ok quant(w, "dvi") == quant(w, "int2") && quant(w, "tri~") == quant(w, "int3+")
+    ok quant(w, "chatur~") == quant(w, "nf4+") && quant(w, "sama") == quant(w, "q4_0")
+    ok quant(w, "ashta") == quant(w, "q8_0") && quant(w, "ardha") == quant(w, "bf16")
+}
