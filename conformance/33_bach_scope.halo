@@ -1,0 +1,5 @@
+# 33: the error's name lives only in its handler; an error from a memory leaves no scopes behind
+#! err X0200 5
+mem f() { dosh("x") }
+bach { f() } or e { say(e.msg) }
+say(e)

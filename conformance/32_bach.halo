@@ -1,0 +1,20 @@
+# 32: bach catches an error: the handler gets its code, line and message; the run goes on
+#! out caught X0400 7
+#! out caught X0700 bad input
+#! out on
+#! out 10
+bach {
+    x := 1 / 0
+} or e { say("caught", e.code, e.line) }
+bach { dosh("bad input") } or e { say("caught", e.code, e.msg) }
+bach { y := [1][4] }
+say("on")
+n := 0
+rep s in ["4", "x", "6"] {
+    bach {
+        v := val(s)
+        on v == nil { dosh("not a number") }
+        n <- n + v
+    }
+}
+say(n)

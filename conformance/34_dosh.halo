@@ -1,0 +1,3 @@
+# 34: dosh with no bach stops the program with X0700
+#! stop X0700
+dosh("stopped on purpose")
