@@ -144,7 +144,7 @@ pub fn set_var(mut e: Env, name: str, move v: Val, line: u64) fails { XErr } {
         e.scopes[0].insert(name.clone(), v)
         return
     }
-    fail err(line, "'$name' was never declared (use let)")
+    fail err(line, "'$name' was never kept (use :=)")
 }
 
 pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {

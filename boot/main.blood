@@ -27,7 +27,7 @@ pub fn usage() -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
         let code = cli() catch {
             std.sys.IoError { path, .. } => {
                 std.sys.Stdio.eprintln("xampl: cannot read $path")
@@ -42,7 +42,7 @@ pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str(s))?
 }
 
-pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
     let a = std.os.args()
     if a.len() == 0 || a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
         out(usage())?
@@ -58,6 +58,9 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.
     }
     if a[0] == "build" {
         return build_cmd(a)?
+    }
+    if a[0] == "speed" && a.len() >= 2 {
+        return speed_cmd(a[1])?
     }
     let mode = if a[0] == "run" || a[0] == "test" || a[0] == "check" { a[0].clone() } else { "run" }
     let json = false
@@ -94,14 +97,14 @@ pub fn report_errors(errs: Vec<XErr>, files: Vec<str>, json: bool, extra: str) n
     }
 }
 
-pub fn check_cmd(path: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
-    let pr = load_program(path, true)
-    let errs = check_program(pr)
+pub fn check_cmd(path: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+    let ld = load_fronts(path, true)
+    let errs = check_loaded(ld)
     if errs.len() == 0 {
-        if json { out("{\"ok\":true,\"errors\":[]}\n")? } else { out("check: ok (${pr.files.len()} file(s))\n")? }
+        if json { out("{\"ok\":true,\"errors\":[]}\n")? } else { out("check: ok (${ld.files.len()} file(s))\n")? }
         return 0
     }
-    report_errors(errs, pr.files, json, "")?
+    report_errors(errs, ld.files, json, "")?
     if !json { std.sys.Stdio.eprintln("check: ${errs.len()} error(s)") }
     1
 }
@@ -152,7 +155,7 @@ pub fn run_program(pr: Prog, tests: bool, json: bool) -> u8 needs { std.sys.Stdi
 }
 
 // xampl build FILE.xampl [-o OUT.exe] [--test]: compile to a native Windows program
-pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
     let src_path = ""
     let out = ""
     let tests = false
@@ -198,8 +201,41 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     }
 }
 
-pub fn build_bytes(src: str, tests: bool) -> Vec<u8> fails { XErr } {
-    let toks = lex(src)?
-    let (nodes, root) = parse(toks)?
-    compile_native(nodes, root, tests)?
+
+// xampl speed FILE: how fast Xampl reads code (read file, tokens, tree, check), in lines per second
+pub fn speed_cmd(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => return 2,
+        _ => ?,
+    }
+    let lines: u64 = 1
+    let b: [u8] = std.bytes.of_str(text)
+    for i in 0..b.len() { if b[i] == 10 { lines += 1 } }
+    let t0 = std.perf.now_ns()
+    let f = new_front(text.clone(), 0)
+    let ok = lex_front(mut f)
+    let t1 = std.perf.now_ns()
+    if ok { parse_front(mut f, true) }
+    let t2 = std.perf.now_ns()
+    let errs = check_front(mut f)
+    let t3 = std.perf.now_ns()
+    let total = std.num.max(t3 - t0, 1)
+    let lps = lines * 1000000000 / total
+    out("lines        $lines\n")?
+    out("tokens       ${f.tk.len()}  (${(t1 - t0) / 1000} us)\n")?
+    out("tree nodes   ${f.nk.len()}  (${(t2 - t1) / 1000} us)\n")?
+    out("check        ${errs.len()} error(s)  (${(t3 - t2) / 1000} us)\n")?
+    out("total        ${total / 1000000} ms  =  $lps lines/second  (one core)\n")?
+    // all cores: read in pieces, check in parallel
+    let p0 = std.perf.now_ns()
+    let parts = read_pieces(text, 0, true)
+    let p1 = std.perf.now_ns()
+    let order: Vec<u64> = []
+    for i in 0..parts.len() { order.push(i) }
+    let perrs = check_pieces(parts, order)
+    let p2 = std.perf.now_ns()
+    let ptotal = std.num.max(p2 - p0, 1)
+    out("all cores    ${parts.len()} piece(s): read ${(p1 - p0) / 1000} us, check ${(p2 - p1) / 1000} us, ${perrs.len()} error(s)\n")?
+    out("total        ${ptotal / 1000000} ms  =  ${lines * 1000000000 / ptotal} lines/second  (all cores)\n")?
+    0
 }

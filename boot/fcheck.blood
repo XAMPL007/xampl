@@ -1,0 +1,342 @@
+namespace xampl
+
+// boot/fcheck.blood: `xampl check` on the fast tree: every mistake it can find without running.
+//
+// Works on one or many Fronts (a big file is read in pieces, in parallel). Each piece has its own
+// name table; `remap` turns a piece's name ids into ids of one global name table, so "is this
+// declared?" is an array lookup, never a text comparison. Built-ins have the same ids everywhere.
+//
+// Reports: syntax errors (with recovery), unknown names, changing a name that was never kept,
+// unknown functions (memories), wrong number of values, a memory defined twice, unknown type
+// names, and literal values that contradict a type (`y: num := "hi"`). Hints say "did you mean".
+// Scope rules match the interpreter: top-level code sees a value only after its `:=`; a memory
+// sees every top-level value and every memory.
+
+// built-in names get the first ids in every name table, in this order
+pub fn builtin_names() -> Vec<str> {
+    ["say", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
+     "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
+     "fmt", "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at",
+     "PI", "E", "EPS", "num", "bool", "tensor"]
+}
+pub const N_BUILTIN_FNS: u64 = 34
+pub const ID_PI: u64 = 34
+pub const ID_E: u64 = 35
+pub const ID_EPS: u64 = 36
+pub const ID_STR: u64 = 1
+pub const ID_NUM: u64 = 37
+pub const ID_BOOL: u64 = 38
+pub const ID_TENSOR: u64 = 39
+
+// number of values a built-in takes (255 = any number, 0 = not a built-in function)
+pub fn builtin_arity_id(id: u64) -> u64 {
+    if id == 0 { return 255 }
+    if id < 24 { return 1 }
+    if id < N_BUILTIN_FNS { return 2 }
+    0
+}
+
+// global facts shared by all pieces. Names live in SHARDS tables (a name's shard = its hash mod
+// SHARDS), so every core fills one table at the same time. Global id of a name:
+// built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
+pub const SHARDS: u64 = 16
+pub const N_NAMES_BI: u64 = 40
+pub const G0: u64 = 64
+
+pub struct Sym {
+    shards: Vec<Front>,
+    mem_arity: Vec<u64>,
+    keep_at: Vec<u64>,
+}
+
+pub struct Built {
+    s: Sym,
+    maps: Vec<Vec<u64>>,
+}
+
+pub struct ShardOut {
+    table: Front,
+    hits: Vec<u64>,
+}
+
+pub fn sym_name(s: Sym, g: u64) -> str {
+    if g < N_NAMES_BI { return builtin_names()[g].clone() }
+    let k = g - G0
+    name_of(s.shards[k % SHARDS], N_NAMES_BI + k / SHARDS)
+}
+
+pub fn sym_size(s: Sym) -> u64 { s.mem_arity.len() }
+
+// one shard: intern every name of every piece whose hash falls in this shard
+pub fn fill_shard(fronts: Vec<Front>, shard: u64) -> ShardOut {
+    let t = new_front("", 0)
+    let hits: Vec<u64> = []
+    for p in 0..fronts.len() {
+        let f = fronts[p]
+        for id in N_NAMES_BI..f.noff.len() {
+            let o = f.noff[id]
+            let e = o + f.nlen[id]
+            if hash_bytes(f.arena, o, e) % SHARDS != shard { continue }
+            let l = intern(mut t, f.arena, o, e)
+            hits.push(p)
+            hits.push(id)
+            hits.push(G0 + (l - N_NAMES_BI) * SHARDS + shard)
+        }
+    }
+    ShardOut { table: t, hits }
+}
+
+// join the name tables of all pieces (in parallel) and give each piece its id map
+pub fn build_sym(fronts: Vec<Front>) -> Built needs { std.tasks.Tasks } {
+    let idx: Vec<u64> = []
+    for i in 0..SHARDS { idx.push(i) }
+    let outs = std.tasks.par_map(idx.view_of(), |k: u64| -> ShardOut { fill_shard(fronts, k) })
+    let maps: Vec<Vec<u64>> = []
+    for f in fronts {
+        let r: Vec<u64> = Vec.filled(f.noff.len(), 0u64)
+        for id in 0..std.num.min(N_NAMES_BI, f.noff.len()) { r[id] = id }
+        maps.push(r)
+    }
+    let size: u64 = G0
+    let shards: Vec<Front> = []
+    for o in outs {
+        let h = o.hits
+        let j: u64 = 0
+        while j < h.len() {
+            maps[h[j]][h[j + 1]] = h[j + 2]
+            if h[j + 2] + 1 > size { size = h[j + 2] + 1 }
+            j += 3
+        }
+        shards.push(o.table.clone())
+    }
+    let s = Sym { shards, mem_arity: Vec.filled(size, 0u64), keep_at: Vec.filled(size, NO) }
+    Built { s, maps }
+}
+
+// record the piece's top-level memories (arity + 1) and values; `piece` is its place in reading
+// order, so top-level code of a later piece sees values kept by an earlier one
+pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, piece: u64, mut errs: Vec<XErr>) {
+    for k in f.top {
+        if f.nk[k] == N_MEM {
+            let g = r[f.nc[k].to_u64()]
+            if s.mem_arity[g] != 0 {
+                errs.push(err((f.nl[k].to_u64() | (f.file << 32)), "memory '${sym_name(s, g)}' is defined twice"))
+            }
+            s.mem_arity[g] = f.nb[k].to_u64()
+        } else if f.nk[k] == N_KEEP {
+            let g = r[f.nc[k].to_u64()]
+            if s.keep_at[g] == NO || s.keep_at[g] > piece { s.keep_at[g] = piece }
+        }
+    }
+}
+
+pub struct Ck {
+    locals: Vec<u64>,
+    seen_top: Vec<bool>,
+    in_mem: bool,
+    piece: u64,
+    errs: Vec<XErr>,
+}
+
+pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, piece: u64) -> Vec<XErr> {
+    let c = Ck { locals: [], seen_top: Vec.filled(sym_size(s), false), in_mem: false, piece, errs: [] }
+    for k in f.top { ck_stmt(f, r, s, mut c, k) }
+    c.errs
+}
+
+pub fn is_declared(s: Sym, c: Ck, g: u64) -> bool {
+    let i = c.locals.len()
+    while i > 0 {
+        i -= 1
+        if c.locals[i] == g { return true }
+    }
+    if g == ID_PI || g == ID_E || g == ID_EPS { return true }
+    if s.mem_arity[g] != 0 { return true }
+    if c.in_mem { s.keep_at[g] != NO } else { c.seen_top[g] || s.keep_at[g] < c.piece }
+}
+
+pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
+    let k = f.nk[n]
+    if k == N_BLOCK {
+        let mark = c.locals.len()
+        for i in 0..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
+        c.locals.truncate(mark)
+    } else if k == N_KEEP {
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        let g = r[f.nc[n].to_u64()]
+        ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
+        ck_literal(f, r, s, mut c, f.nx[n].to_u64(), kid(f, n, 0), g, (f.nl[n].to_u64() | (f.file << 32)))
+        if !c.in_mem && c.locals.len() == 0 { c.seen_top[g] = true } else { c.locals.push(g) }
+    } else if k == N_SET {
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        let g = r[f.nc[n].to_u64()]
+        if !is_declared(s, c, g) {
+            let x = err((f.nl[n].to_u64() | (f.file << 32)), "'${sym_name(s, g)}' was never kept (use :=)")
+            x.code = "X0201"
+            x.hint = suggest(s, c, g)
+            c.errs.push(x)
+        }
+    } else if k == N_MEM {
+        let saved = c.locals.clone()
+        c.locals.clear()
+        c.in_mem = true
+        let np = f.nb[n].to_u64() - 1
+        for i in 0..np {
+            let p = kid(f, n, i)
+            c.locals.push(r[f.nc[p].to_u64()])
+            ck_type(f, r, s, mut c, f.nx[p].to_u64(), (f.nl[p].to_u64() | (f.file << 32)))
+        }
+        ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
+        ck_stmt(f, r, s, mut c, kid(f, n, np))
+        c.in_mem = false
+        c.locals = saved
+    } else if k == N_EACH {
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        ck_expr(f, r, s, mut c, kid(f, n, 1))
+        let mark = c.locals.len()
+        c.locals.push(r[f.nc[n].to_u64()])
+        ck_stmt(f, r, s, mut c, kid(f, n, 2))
+        c.locals.truncate(mark)
+    } else if k == N_ON || k == N_WHILE {
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        for i in 1..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
+    } else if k == N_PRO {
+        ck_stmt(f, r, s, mut c, kid(f, n, 0))
+    } else if k == N_GIVE || k == N_OK || k == N_EXPR {
+        for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+    }
+}
+
+pub fn ck_type(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, ty: u64, line: u64) {
+    if ty == 0 { return }
+    let g = r[ty - 1]
+    if g == ID_NUM || g == ID_STR || g == ID_BOOL || g == ID_TENSOR { return }
+    let x = err(line, "unknown type '${sym_name(s, g)}'")
+    x.code = "X0300"
+    x.hint = "types are num, str, bool, tensor"
+    c.errs.push(x)
+}
+
+pub fn ck_literal(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, ty: u64, v: u64, g: u64, line: u64) {
+    if ty == 0 { return }
+    let want = r[ty - 1]
+    let k = f.nk[v]
+    let got = if k == N_NUM { ID_NUM } else if k == N_STR { ID_STR } else if k == N_TRUE || k == N_FALSE { ID_BOOL }
+        else if k == N_ARR { ID_TENSOR } else { NO }
+    if got != NO && got != want {
+        c.errs.push(err(line, "'${sym_name(s, g)}' should be ${sym_name(s, want)} but is ${sym_name(s, got)}"))
+    }
+}
+
+pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
+    let k = f.nk[n]
+    if k == N_VAR {
+        let g = r[f.nc[n].to_u64()]
+        if !is_declared(s, c, g) {
+            let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown name '${sym_name(s, g)}'")
+            x.hint = suggest(s, c, g)
+            if x.hint == "" && !c.in_mem && s.keep_at[g] != NO {
+                x.hint = "it is kept further down; move the := above this line"
+            }
+            c.errs.push(x)
+        }
+    } else if k == N_CALL {
+        let callee = kid(f, n, 0)
+        let nargs = f.nb[n].to_u64() - 1
+        if f.nk[callee] == N_VAR {
+            let g = r[f.nc[callee].to_u64()]
+            if s.mem_arity[g] != 0 {
+                let np = s.mem_arity[g] - 1
+                if np != nargs {
+                    c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "'${sym_name(s, g)}' takes $np values but got $nargs"))
+                }
+            } else if !is_declared(s, c, g) {
+                let ar = builtin_arity_id(g)
+                if ar == 0 {
+                    let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown function '${sym_name(s, g)}'")
+                    x.hint = suggest(s, c, g)
+                    c.errs.push(x)
+                } else if ar != 255 && ar != nargs {
+                    c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "${sym_name(s, g)} takes $ar value(s) but got $nargs"))
+                }
+            }
+        } else {
+            ck_expr(f, r, s, mut c, callee)
+        }
+        for i in 1..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+    } else if k == N_UN || k == N_BIN || k == N_INDEX || k == N_ARR {
+        for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+    }
+}
+
+// "did you mean 'x'?" for the closest known name (at most 1 edit per 3 letters); runs only on errors
+pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
+    let name = sym_name(s, g)
+    let best = ""
+    let bd: u64 = 3
+    let limit = std.num.max(1, name.len() / 3)
+    for id in 0..sym_size(s) {
+        if id == g { continue }
+        if id >= N_NAMES_BI && id < G0 { continue }
+        if id >= G0 && N_NAMES_BI + (id - G0) / SHARDS >= s.shards[(id - G0) % SHARDS].noff.len() { continue }
+        let known = id < N_BUILTIN_FNS + 3 || s.mem_arity[id] != 0 || s.keep_at[id] != NO
+        let local = false
+        for l in c.locals { if l == id { local = true } }
+        if !known && !local { continue }
+        let cand = sym_name(s, id)
+        let d = edit_distance(name, cand)
+        if d < bd && d <= limit {
+            bd = d
+            best = cand
+        }
+    }
+    if best == "" { "" } else { "did you mean '$best'?" }
+}
+
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let prev: Vec<u64> = []
+    for j in 0..y.len() + 1 { prev.push(j) }
+    for i in 1..x.len() + 1 {
+        let cur: Vec<u64> = [i]
+        for j in 1..y.len() + 1 {
+            let cost: u64 = if x[i - 1] == y[j - 1] { 0 } else { 1 }
+            let v = std.num.min(std.num.min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost)
+            cur.push(v)
+        }
+        prev = cur
+    }
+    prev[y.len()]
+}
+
+pub fn sort_errs(mut e: Vec<XErr>) {
+    for i in 1..e.len() {
+        let j = i
+        while j > 0 && e[j - 1].line > e[j].line {
+            let t = e[j - 1].clone()
+            e[j - 1] = e[j].clone()
+            e[j] = t
+            j -= 1
+        }
+    }
+}
+
+// one front, checked on its own (used by `xampl speed` and for small files)
+pub fn check_front(mut f: Front) -> Vec<XErr> needs { std.tasks.Tasks } {
+    let one: Vec<Front> = [f.clone()]
+    let bt = build_sym(one)
+    let s = bt.s
+    let r = bt.maps[0].clone()
+    let errs = f.errs.clone()
+    collect_sym(mut s, f, r, 0, mut errs)
+    for x in check_piece(f, r, s, 0) { errs.push(x.clone()) }
+    sort_errs(mut errs)
+    errs
+}
+
+test "edit distance" {
+    assert edit_distance("mem", "mem") == 0
+    assert edit_distance("sy", "say") == 1
+    assert edit_distance("abc", "xyz") == 3
+}

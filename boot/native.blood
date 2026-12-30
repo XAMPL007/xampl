@@ -670,14 +670,14 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 set_global_type(mut g, nd.text, t, nd.line)?
                 sse_rip(mut g.a, 0xF2, 0x11, 0, SEC_DATA, off)
             } else if g.last {
-                fail err(nd.line, "'${nd.text}' was never declared (use let)")
+                fail err(nd.line, "'${nd.text}' was never kept (use :=)")
             }
         },
         "fn" => {
-            fail err(nd.line, "functions must be defined at the top level in native builds")
+            fail err(nd.line, "a mem must be defined at the top level in native builds")
         },
         "ret" => {
-            if g.in_main { fail err(nd.line, "return is only allowed inside a function") }
+            if g.in_main { fail err(nd.line, "^ (give) is only allowed inside a mem") }
             let t = if nd.kids.len() == 0 {
                 bs(mut g.a, [0x66, 0x0F, 0x57, 0xC0])
                 TV
@@ -998,7 +998,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return g.fn_ret.lookup(name) ?? TU
     }
     match name {
-        "print" => {
+        "say" => {
             let slots: Vec<i64> = []
             for i in 0..nargs {
                 let t = gen_expr(mut g, nd.kids[i + 1])?

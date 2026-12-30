@@ -1,0 +1,177 @@
+namespace xampl
+
+// boot/fload.blood: loads a program and every module it brings in with `rem "path"`.
+//
+// A module is found by trying, in order: next to the file that asks for it, up to 4 folders
+// above it, $XAMPL_HOME, then the current folder (".xampl" is added when missing). Each module is
+// loaded once. From a module only its memories (`mem`) and top-level values (`:=`) are used when
+// running; its proofs and other statements stay private to it.
+//
+// Two results: Fronts (fast trees, for `xampl check`) and Prog (the tree the interpreter and the
+// native compiler run). Every line number carries its file index in the upper 32 bits.
+
+pub struct Prog {
+    nodes: Vec<Node>,
+    root: u64,
+    files: Vec<str>,
+    errs: Vec<XErr>,
+}
+
+pub struct Loaded {
+    fronts: Vec<Front>,
+    files: Vec<str>,
+    errs: Vec<XErr>,
+}
+
+pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let ld = Loaded { fronts: [], files: [path.clone()], errs: [] }
+    let i: u64 = 0
+    while i < ld.files.len() {
+        let p = ld.files[i].clone()
+        let r: Option<str> = try std.sys.Fs.read_text(p)
+        let text = match r {
+            .Some(t) => t,
+            .None => {
+                ld.errs.push(XErr { msg: "cannot read $p", line: i << 32, code: "X0005", hint: "" })
+                ld.fronts.push(new_front("", i))
+                i += 1
+                continue
+            },
+        }
+        let pieces = read_pieces(text, i, recover)
+        for f in pieces {
+        for x in f.errs { ld.errs.push(x.clone()) }
+        // modules this file brings in
+        let b: [u8] = std.bytes.of_str(f.text)
+        for k in f.top {
+            if f.nk[k] == N_REM {
+                let want = str_value(f, b, f.nc[k].to_u64())
+                let found = find_module(want, dir_of(p))
+                if found == "" {
+                    let x = err((f.nl[k].to_u64() | (f.file << 32)), "cannot find module \"$want\"")
+                    x.hint = "looked next to the file, in parent folders, in XAMPL_HOME and the current folder"
+                    ld.errs.push(x)
+                } else {
+                    let seen = false
+                    for q in ld.files { if q == found { seen = true } }
+                    if !seen { ld.files.push(found) }
+                }
+            }
+        }
+        let g = f.clone()
+        g.errs.clear()
+        ld.fronts.push(g)
+        }
+        i += 1
+    }
+    ld
+}
+
+// all files checked together: one global name table, memories from every file visible everywhere
+// (modules are read before the main file, so the main file's pieces come last in reading order)
+pub fn check_loaded(ld: Loaded) -> Vec<XErr> needs { std.tasks.Tasks } {
+    let order: Vec<u64> = []
+    let n = ld.fronts.len()
+    for i in 0..n {
+        let f = ld.fronts[i]
+        order.push(if f.file == 0 { n + i } else { i })
+    }
+    let errs = check_pieces(ld.fronts, order)
+    for x in ld.errs { errs.push(x.clone()) }
+    sort_errs(mut errs)
+    errs
+}
+
+pub fn load_program(path: str, recover: bool) -> Prog needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    let ld = load_fronts(path, recover)
+    let pr = Prog { nodes: [], root: 0, files: ld.files.clone(), errs: ld.errs.clone() }
+    let top: Vec<u64> = []
+    // modules first (their memories and values), then the main file in order
+    let fi = ld.files.len()
+    while fi > 1 {
+        fi -= 1
+        for f in ld.fronts {
+            if f.file != fi { continue }
+            let b: [u8] = std.bytes.of_str(f.text)
+            for k in f.top {
+                if f.nk[k] == N_MEM || f.nk[k] == N_KEEP { top.push(conv(f, b, k, mut pr.nodes)) }
+            }
+        }
+    }
+    for f in ld.fronts {
+        if f.file != 0 { continue }
+        let b: [u8] = std.bytes.of_str(f.text)
+        for k in f.top { top.push(conv(f, b, k, mut pr.nodes)) }
+    }
+    pr.nodes.push(Node { kind: "block", text: "", ty: "", num: 0.0, kids: top, line: 1 })
+    pr.root = pr.nodes.len() - 1
+    pr
+}
+
+pub fn type_text(f: Front, ty: u64) -> str {
+    if ty == 0 { "" } else { name_of(f, ty - 1) }
+}
+
+// fast tree node -> interpreter tree node (returns its index)
+pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
+    let ks: Vec<u64> = []
+    for i in 0..f.nb[n].to_u64() { ks.push(conv(f, b, kid(f, n, i), mut out)) }
+    let k = f.nk[n]
+    let line = (f.nl[n].to_u64() | (f.file << 32)) + f.line0
+    let nd = Node { kind: "", text: "", ty: "", num: 0.0, kids: ks, line }
+    if k == N_BLOCK { nd.kind = "block" }
+    else if k == N_KEEP { nd.kind = "let"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
+    else if k == N_SET { nd.kind = "assign"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_MEM { nd.kind = "fn"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
+    else if k == N_PARAM { nd.kind = "param"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }
+    else if k == N_GIVE { nd.kind = "ret" }
+    else if k == N_ON { nd.kind = "if" }
+    else if k == N_WHILE { nd.kind = "while" }
+    else if k == N_EACH { nd.kind = "for"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_PRO { nd.kind = "test"; nd.text = str_value(f, b, f.nc[n].to_u64()) }
+    else if k == N_OK { nd.kind = "assert" }
+    else if k == N_EXPR { nd.kind = "expr" }
+    else if k == N_REM { nd.kind = "use"; nd.text = str_value(f, b, f.nc[n].to_u64()) }
+    else if k == N_NUM { nd.kind = "num"; nd.num = f.nums[f.nc[n].to_u64()] }
+    else if k == N_STR { nd.kind = "str"; nd.text = str_value(f, b, f.nc[n].to_u64()) }
+    else if k == N_TRUE { nd.kind = "bool"; nd.num = 1.0 }
+    else if k == N_FALSE { nd.kind = "bool" }
+    else if k == N_NIL { nd.kind = "nil" }
+    else if k == N_VAR { nd.kind = "var"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_UN { nd.kind = "un"; nd.text = kind_text(f.nc[n].to_u64().to_u8()) }
+    else if k == N_BIN { nd.kind = "bin"; nd.text = kind_text(f.nc[n].to_u64().to_u8()) }
+    else if k == N_CALL { nd.kind = "call" }
+    else if k == N_INDEX { nd.kind = "index" }
+    else if k == N_ARR { nd.kind = "arr" }
+    out.push(nd)
+    out.len() - 1
+}
+
+pub fn dir_of(path: str) -> str {
+    let b = std.bytes.of_str(path)
+    let i = b.len()
+    while i > 0 {
+        i -= 1
+        if b[i] == 47 || b[i] == 92 { return path[0..i].clone() }
+    }
+    "."
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    let r: Option<str> = try std.sys.Fs.read_text(path)
+    r is .Some(_)
+}
+
+pub fn find_module(name: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let file = if name.ends_with(".xampl") { name.clone() } else { "$name.xampl" }
+    let up = ""
+    for i in 0..5 {
+        let c = "$dir/$up$file"
+        if exists(c) { return c }
+        up.push("../")
+    }
+    let home = std.os.env("XAMPL_HOME") ?? ""
+    if home != "" && exists("$home/$file") { return "$home/$file" }
+    if exists(file) { return file }
+    ""
+}

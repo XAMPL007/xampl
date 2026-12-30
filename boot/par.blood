@@ -1,0 +1,103 @@
+namespace xampl
+
+// boot/par.blood: reads one big file on every CPU core at once.
+//
+// The text is cut into pieces at the start of a top-level line (a line whose first character is a
+// letter, `_` or `#`), so every piece is whole statements. Each core lexes and parses its piece
+// with its own name table; the checker then joins the name tables and checks the pieces in
+// parallel too. Line numbers are fixed up afterwards (a piece knows how many lines it holds).
+//
+// Safety net: if any piece reports a syntax error (for example a cut landed inside a block or a
+// text), the whole file is read again on one core, so errors are always exactly the same as a
+// single-core read. Small files (under 256 KiB) are always read on one core.
+
+pub const PIECE_MIN: u64 = 262144
+
+pub struct Cut {
+    a: u64,
+    b: u64,
+}
+
+pub fn is_top_start(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c == 35
+}
+
+pub fn cut_points(b: [u8], want: u64) -> Vec<Cut> {
+    let n = b.len()
+    let cuts: Vec<Cut> = []
+    let step = n / want
+    let start: u64 = 0
+    for k in 1..want {
+        let i = std.num.max(k * step, start)
+        // next newline followed by a top-level start
+        while i + 1 < n && !(b[i] == 10 && is_top_start(b[i + 1])) { i += 1 }
+        if i + 1 >= n { break }
+        cuts.push(Cut { a: start, b: i + 1 })
+        start = i + 1
+    }
+    cuts.push(Cut { a: start, b: n })
+    cuts
+}
+
+pub fn read_one(move text: str, file: u64, recover: bool) -> Front {
+    let f = new_front(text, file)
+    if lex_front(mut f) { parse_front(mut f, recover) }
+    f
+}
+
+// lex + parse one file; returns its pieces in order (one piece unless the file is big)
+pub fn read_pieces(text: str, file: u64, recover: bool) -> Vec<Front> needs { std.tasks.Tasks } {
+    let b: [u8] = std.bytes.of_str(text)
+    let width = std.tasks.Tasks.width()
+    if b.len() < PIECE_MIN * 2 || width < 2 { return [read_one(text.clone(), file, recover)] }
+    let want = std.num.min(width, b.len() / PIECE_MIN)
+    let cuts = cut_points(b, want)
+    let parts = std.tasks.par_map(cuts.view_of(), |c: Cut| -> Front { read_one(text[c.a..c.b].clone(), file, recover) })
+    let bad = false
+    for p in parts { if p.errs.len() > 0 { bad = true } }
+    if bad { return [read_one(text.clone(), file, recover)] }
+    // line numbers: each piece starts after the lines of the pieces before it
+    let line0: u64 = 0
+    let i: u64 = 0
+    while i < parts.len() {
+        parts[i].line0 = line0
+        line0 += parts[i].nlines
+        i += 1
+    }
+    parts
+}
+
+// line of node n of piece f, as the whole file numbers it
+pub fn piece_line(f: Front, n: u64) -> u64 {
+    (f.nl[n].to_u64() | (f.file << 32)) + f.line0
+}
+
+// check every piece (order[i] = reading-order place of piece i); pieces are checked in parallel
+pub fn check_pieces(fronts: Vec<Front>, order: Vec<u64>) -> Vec<XErr> needs { std.tasks.Tasks } {
+    let errs: Vec<XErr> = []
+    for f in fronts {
+        for x in f.errs { errs.push(x.clone()) }
+    }
+    let bt = build_sym(fronts)
+    let s = bt.s
+    let maps = bt.maps
+    for i in 0..fronts.len() {
+        let e: Vec<XErr> = []
+        collect_sym(mut s, fronts[i], maps[i], order[i], mut e)
+        for x in e { errs.push(shift_err(x.clone(), fronts[i].line0)) }
+    }
+    let idx: Vec<u64> = []
+    for i in 0..fronts.len() { idx.push(i) }
+    let found = std.tasks.par_map(idx.view_of(), |i: u64| -> Vec<XErr> { check_piece(fronts[i], maps[i], s, order[i]) })
+    for i in 0..found.len() {
+        for x in found[i] { errs.push(shift_err(x.clone(), fronts[i].line0)) }
+    }
+    sort_errs(mut errs)
+    errs
+}
+
+pub fn shift_err(move x: XErr, by: u64) -> XErr {
+    let y = x
+    y.line = y.line + by
+    y
+}

@@ -1,0 +1,803 @@
+namespace xampl
+
+// boot/front.blood: Xampl's fast front end: reads source text into a compact tree.
+//
+// Built for speed (target: millions of lines per second):
+//   - the source is read as raw bytes, once; a token is only (kind, start, end, line), so
+//     nothing is copied while reading
+//   - every name is stored once in our own name table (byte arena + open-addressing hash) and
+//     is a number from then on, so comparing names is comparing two integers
+//   - keywords are recognised from their length and bytes in one step
+//   - the tree is flat columns of integers (kind, a, b, c, x, line), not objects
+//
+// The Xampl words (see docs/WORDS.md):
+//   rem "std/nn"          bring in a module          #: note        meaning note for the next mem
+//   mem f(a, b) -> num {} a memory (function)        ^ x            give back x
+//   x := 1                keep a new value           x <- 2         change a value
+//   on c {} or c {} el {} choose                     rep c {}       repeat while c
+//   rep i in 0..5 {}      repeat counting            pro "n" {}     prove (a test)
+//   ok c                  must be true               # text         comment
+
+// ---------------------------------------------------------------- token kinds
+pub const K_EOF: u8 = 0
+pub const K_NUM: u8 = 1
+pub const K_STR: u8 = 2
+pub const K_NAME: u8 = 3
+pub const K_NOTE: u8 = 4
+pub const K_MEM: u8 = 10
+pub const K_REM: u8 = 11
+pub const K_ON: u8 = 12
+pub const K_OR: u8 = 13
+pub const K_EL: u8 = 14
+pub const K_REP: u8 = 15
+pub const K_IN: u8 = 16
+pub const K_PRO: u8 = 17
+pub const K_OK: u8 = 18
+pub const K_TRUE: u8 = 19
+pub const K_FALSE: u8 = 20
+pub const K_NIL: u8 = 21
+pub const K_LP: u8 = 30
+pub const K_RP: u8 = 31
+pub const K_LB: u8 = 32
+pub const K_RB: u8 = 33
+pub const K_LS: u8 = 34
+pub const K_RS: u8 = 35
+pub const K_COMMA: u8 = 36
+pub const K_COLON: u8 = 37
+pub const K_SEMI: u8 = 38
+pub const K_PLUS: u8 = 40
+pub const K_MINUS: u8 = 41
+pub const K_STAR: u8 = 42
+pub const K_SLASH: u8 = 43
+pub const K_PCT: u8 = 44
+pub const K_LT: u8 = 45
+pub const K_GT: u8 = 46
+pub const K_LE: u8 = 47
+pub const K_GE: u8 = 48
+pub const K_EQ: u8 = 49
+pub const K_NE: u8 = 50
+pub const K_AND: u8 = 51
+pub const K_ORR: u8 = 52
+pub const K_NOT: u8 = 53
+pub const K_KEEP: u8 = 54
+pub const K_SET: u8 = 55
+pub const K_GIVE: u8 = 56
+pub const K_ARROW: u8 = 57
+pub const K_DOTS: u8 = 58
+
+// ---------------------------------------------------------------- node kinds
+pub const N_BLOCK: u8 = 1
+pub const N_KEEP: u8 = 2
+pub const N_SET: u8 = 3
+pub const N_MEM: u8 = 4
+pub const N_PARAM: u8 = 5
+pub const N_GIVE: u8 = 6
+pub const N_ON: u8 = 7
+pub const N_WHILE: u8 = 8
+pub const N_EACH: u8 = 9
+pub const N_PRO: u8 = 10
+pub const N_OK: u8 = 11
+pub const N_EXPR: u8 = 12
+pub const N_REM: u8 = 13
+pub const N_NUM: u8 = 20
+pub const N_STR: u8 = 21
+pub const N_TRUE: u8 = 22
+pub const N_FALSE: u8 = 23
+pub const N_NIL: u8 = 24
+pub const N_VAR: u8 = 25
+pub const N_UN: u8 = 26
+pub const N_BIN: u8 = 27
+pub const N_CALL: u8 = 28
+pub const N_INDEX: u8 = 29
+pub const N_ARR: u8 = 30
+
+pub const NO: u64 = 18446744073709551615
+
+// Node columns, by kind (kids = a run of the `kids` list: start a, count b):
+//   BLOCK  kids                       KEEP  c=name x=type  kids[0]=value
+//   SET    c=name kids[0]=value       MEM   c=name x=result type, kids=params..body, nb2=note token
+//   PARAM  c=name x=type              GIVE  kids=[value] or none
+//   ON     kids=[cond, then, else?]   WHILE kids=[cond, body]    EACH c=name kids=[from, to, body]
+//   PRO    c=string token kids=[body] OK    kids=[cond]          EXPR kids=[value]
+//   REM    c=string token             NUM   c=index into nums (read by the lexer)  STR c=string token
+//   VAR    c=name                     UN    c=op token kind kids=[value]
+//   BIN    c=op token kind kids=[l,r] CALL  kids=[callee, args..]  INDEX kids=[t, i]  ARR kids
+// Types are name ids + 1 (0 = none); `tensor<q4_0>` keeps the outer name only.
+
+pub struct Front {
+    text: str,
+    file: u64,
+    tk: Vec<u8>,
+    ts: Vec<u32>,
+    te: Vec<u32>,
+    tline: Vec<u32>,
+    tid: Vec<u32>,
+    arena: Vec<u8>,
+    noff: Vec<u64>,
+    nlen: Vec<u64>,
+    htab: Vec<u64>,
+    nk: Vec<u8>,
+    na: Vec<u32>,
+    nb: Vec<u32>,
+    nc: Vec<u32>,
+    nx: Vec<u32>,
+    nl: Vec<u32>,
+    note_node: Vec<u64>,
+    note_tok: Vec<u64>,
+    kids: Vec<u32>,
+    nums: Vec<f64>,
+    pos: u64,
+    errs: Vec<XErr>,
+    top: Vec<u64>,
+    stack: Vec<u64>,
+    line0: u64,
+    nlines: u64,
+}
+
+pub fn new_front(move text: str, file: u64) -> Front {
+    let f = Front { text, file, tk: [], ts: [], te: [], tline: [], tid: [],
+                    arena: [], noff: [], nlen: [], htab: Vec.filled(4096, 0u64),
+                    nk: [], na: [], nb: [], nc: [], nx: [], nl: [], note_node: [], note_tok: [], kids: [], nums: [],
+                    pos: 0, errs: [], top: [], stack: [], line0: 0, nlines: 0 }
+    // built-in names get the first ids, in this order (see builtin_arity in fcheck.blood)
+    for nm in builtin_names() {
+        let b = std.bytes.of_str(nm)
+        let _ = intern(mut f, b, 0, b.len())
+    }
+    f
+}
+
+// ---------------------------------------------------------------- name table
+@overflow(wrap)
+pub fn hash_bytes(b: [u8], s: u64, e: u64) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in s..e {
+        h = (h ^ b[i].to_u64()) * 1099511628211
+    }
+    h ^ (h >> 29)
+}
+
+pub fn same_name(f: Front, id: u64, b: [u8], s: u64, e: u64) -> bool {
+    let n = e - s
+    if f.nlen[id] != n { return false }
+    let o = f.noff[id]
+    for i in 0..n {
+        if f.arena[o + i] != b[s + i] { return false }
+    }
+    true
+}
+
+pub fn intern(mut f: Front, b: [u8], s: u64, e: u64) -> u64 {
+    let mask = f.htab.len() - 1
+    let h = hash_bytes(b, s, e) & mask
+    loop (h: u64 = h) {
+        let slot = f.htab[h]
+        if slot == 0 {
+            let id = f.noff.len()
+            f.noff.push(f.arena.len())
+            f.nlen.push(e - s)
+            for i in s..e { f.arena.push(b[i]) }
+            f.htab[h] = id + 1
+            if f.noff.len() * 2 > f.htab.len() { grow_names(mut f) }
+            break id
+        }
+        if same_name(f, slot - 1, b, s, e) { break slot - 1 }
+        continue((h + 1) & mask)
+    }
+}
+
+pub fn grow_names(mut f: Front) {
+    let size = f.htab.len() * 2
+    let t: Vec<u64> = Vec.filled(size, 0u64)
+    let mask = size - 1
+    for id in 0..f.noff.len() {
+        let o = f.noff[id]
+        let h = hash_bytes(f.arena, o, o + f.nlen[id]) & mask
+        while t[h] != 0 { h = (h + 1) & mask }
+        t[h] = id + 1
+    }
+    f.htab = t
+}
+
+pub fn name_of(f: Front, id: u64) -> str {
+    let o = f.noff[id]
+    let out = ""
+    let b = f.arena[o..o + f.nlen[id]].to_vec()
+    out.push(std.bytes.to_str(b) ?? "")
+    out
+}
+
+// ---------------------------------------------------------------- lexer
+pub fn is_name_byte(c: u8) -> bool {
+    (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (c >= 48 && c <= 57)
+}
+
+pub fn keyword(b: [u8], s: u64, n: u64) -> u8 {
+    let c0 = b[s]
+    if n == 2 {
+        let c1 = b[s + 1]
+        if c0 == 111 && c1 == 110 { return K_ON }
+        if c0 == 111 && c1 == 114 { return K_OR }
+        if c0 == 101 && c1 == 108 { return K_EL }
+        if c0 == 105 && c1 == 110 { return K_IN }
+        if c0 == 111 && c1 == 107 { return K_OK }
+        return K_NAME
+    }
+    if n == 3 {
+        let c1 = b[s + 1]
+        let c2 = b[s + 2]
+        if c0 == 109 && c1 == 101 && c2 == 109 { return K_MEM }
+        if c0 == 114 && c1 == 101 && c2 == 109 { return K_REM }
+        if c0 == 114 && c1 == 101 && c2 == 112 { return K_REP }
+        if c0 == 112 && c1 == 114 && c2 == 111 { return K_PRO }
+        if c0 == 110 && c1 == 105 && c2 == 108 { return K_NIL }
+        return K_NAME
+    }
+    if n == 4 && c0 == 116 && b[s + 1] == 114 && b[s + 2] == 117 && b[s + 3] == 101 { return K_TRUE }
+    if n == 5 && c0 == 102 && b[s + 1] == 97 && b[s + 2] == 108 && b[s + 3] == 115 && b[s + 4] == 101 { return K_FALSE }
+    K_NAME
+}
+
+// a token starts a line when its line differs from the token before it
+pub fn is_first(f: Front, t: u64) -> bool {
+    t == 0 || f.tline[t].to_u64() != f.tline[t - 1].to_u64()
+}
+
+pub fn lex_front(mut f: Front) -> bool {
+    let src = f.text.clone()
+    let b: [u8] = std.bytes.of_str(src)
+    let n = b.len()
+    // token columns are built in locals (faster than going through the struct for every push)
+    let guess = n / 3 + 16
+    let tk: Vec<u8> = Vec.with_capacity(guess)
+    let ts: Vec<u32> = Vec.with_capacity(guess)
+    let te: Vec<u32> = Vec.with_capacity(guess)
+    let tl: Vec<u32> = Vec.with_capacity(guess)
+    let ti: Vec<u32> = Vec.with_capacity(guess)
+    let i: u64 = 0
+    let line: u64 = f.line0 + 1
+    while i < n {
+        let c = b[i]
+        if c == 10 {
+            line += 1
+            i += 1
+            continue
+        }
+        if c == 32 || c == 9 || c == 13 {
+            i += 1
+            continue
+        }
+        let s = i
+        if c == 35 {
+            // # comment, or #: meaning note (kept as a token for the next mem)
+            let note = i + 1 < n && b[i + 1] == 58
+            while i < n && b[i] != 10 { i += 1 }
+            if note { tk.push(K_NOTE)
+            ts.push((s + 2).to_u32())
+            te.push((i).to_u32())
+            tl.push((line).to_u32())
+            ti.push(0u32) }
+            continue
+        }
+        if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 {
+            i += 1
+            while i < n && is_name_byte(b[i]) { i += 1 }
+            let k = keyword(b, s, i - s)
+            let id = if k == K_NAME { intern(mut f, b, s, i) } else { 0 }
+            tk.push(k)
+            ts.push((s).to_u32())
+            te.push((i).to_u32())
+            tl.push((line).to_u32())
+            ti.push((id).to_u32())
+            continue
+        }
+        if (c >= 48 && c <= 57) || (c == 46 && i + 1 < n && b[i + 1] >= 48 && b[i + 1] <= 57 && !(i > 0 && b[i - 1] == 46)) {
+            while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+            if i + 1 < n && b[i] == 46 && b[i + 1] >= 48 && b[i + 1] <= 57 {
+                i += 1
+                while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+            }
+            if i < n && (b[i] == 101 || b[i] == 69) {
+                let j = i + 1
+                if j < n && (b[j] == 43 || b[j] == 45) { j += 1 }
+                if j < n && b[j] >= 48 && b[j] <= 57 {
+                    i = j
+                    while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+                }
+            }
+            f.nums.push(num_value(b, src, s, i))
+            tk.push(K_NUM)
+            ts.push((s).to_u32())
+            te.push((i).to_u32())
+            tl.push((line).to_u32())
+            ti.push((f.nums.len() - 1).to_u32())
+            continue
+        }
+        if c == 34 {
+            i += 1
+            let sl = line
+            while i < n && b[i] != 34 {
+                if b[i] == 92 { i += 1 } else if b[i] == 10 { line += 1 }
+                i += 1
+            }
+            if i >= n {
+                f.errs.push(err(sl | (f.file << 32), "text never closed (missing \")"))
+                f.tk = tk
+                return false
+            }
+            i += 1
+            tk.push(K_STR)
+            ts.push((s + 1).to_u32())
+            te.push((i - 1).to_u32())
+            tl.push((sl).to_u32())
+            ti.push(0u32)
+            continue
+        }
+        // operators
+        let c1: u8 = if i + 1 < n { b[i + 1] } else { 0 }
+        let k2 = if c == 58 && c1 == 61 { K_KEEP } else if c == 60 && c1 == 45 { K_SET }
+            else if c == 61 && c1 == 61 { K_EQ } else if c == 33 && c1 == 61 { K_NE }
+            else if c == 60 && c1 == 61 { K_LE } else if c == 62 && c1 == 61 { K_GE }
+            else if c == 38 && c1 == 38 { K_AND } else if c == 124 && c1 == 124 { K_ORR }
+            else if c == 45 && c1 == 62 { K_ARROW } else if c == 46 && c1 == 46 { K_DOTS } else { 0u8 }
+        if k2 != 0 {
+            tk.push(k2)
+            ts.push((s).to_u32())
+            te.push((i + 2).to_u32())
+            tl.push((line).to_u32())
+            ti.push(0u32)
+            i += 2
+            continue
+        }
+        let k1 = match c {
+            40 => K_LP, 41 => K_RP, 123 => K_LB, 125 => K_RB, 91 => K_LS, 93 => K_RS,
+            44 => K_COMMA, 58 => K_COLON, 59 => K_SEMI, 43 => K_PLUS, 45 => K_MINUS,
+            42 => K_STAR, 47 => K_SLASH, 37 => K_PCT, 60 => K_LT, 62 => K_GT, 33 => K_NOT,
+            94 => K_GIVE,
+            _ => 0u8,
+        }
+        if k1 == 0 {
+            let ch = src[i..i + 1].clone()
+            let x = err(line | (f.file << 32), "unexpected character '$ch'")
+            if c == 61 { x.hint = "use := to keep a new value, <- to change one, == to compare" }
+            f.errs.push(x)
+            f.tk = tk
+            return false
+        }
+        tk.push(k1)
+            ts.push((s).to_u32())
+            te.push((i + 1).to_u32())
+            tl.push((line).to_u32())
+            ti.push(0u32)
+        i += 1
+    }
+    tk.push(K_EOF)
+            ts.push((n).to_u32())
+            te.push((n).to_u32())
+            tl.push((line).to_u32())
+            ti.push(0u32)
+    f.tk = tk
+    f.ts = ts
+    f.te = te
+    f.tline = tl
+    f.tid = ti
+    f.nlines = line - 1 - f.line0
+    true
+}
+
+// ---------------------------------------------------------------- parser
+// Nodes are added without any temporary list: node0..node3 take their children directly, and
+// variable-length children (blocks, calls, lists) are pushed on the shared `stack` and moved
+// into `kids` by node_list. (A small list per node was the main cost: 5 million allocations.)
+pub fn node_head(mut f: Front, k: u8, c: u64, x: u64, count: u64, line: u64) -> u64 {
+    f.nk.push(k)
+    f.na.push((f.kids.len() - count).to_u32())
+    f.nb.push(count.to_u32())
+    f.nc.push(c.to_u32())
+    f.nx.push(x.to_u32())
+    f.nl.push((line & 4294967295).to_u32())
+    f.nk.len() - 1
+}
+
+pub fn node0(mut f: Front, k: u8, c: u64, x: u64, line: u64) -> u64 {
+    node_head(mut f, k, c, x, 0, line)
+}
+
+pub fn node1(mut f: Front, k: u8, c: u64, x: u64, a: u64, line: u64) -> u64 {
+    f.kids.push(a.to_u32())
+    node_head(mut f, k, c, x, 1, line)
+}
+
+pub fn node2(mut f: Front, k: u8, c: u64, x: u64, a: u64, b: u64, line: u64) -> u64 {
+    f.kids.push(a.to_u32())
+    f.kids.push(b.to_u32())
+    node_head(mut f, k, c, x, 2, line)
+}
+
+pub fn node3(mut f: Front, k: u8, c: u64, x: u64, a: u64, b: u64, d: u64, line: u64) -> u64 {
+    f.kids.push(a.to_u32())
+    f.kids.push(b.to_u32())
+    f.kids.push(d.to_u32())
+    node_head(mut f, k, c, x, 3, line)
+}
+
+pub fn node_list(mut f: Front, k: u8, c: u64, x: u64, mark: u64, line: u64) -> u64 {
+    let n = f.stack.len() - mark
+    for i in mark..f.stack.len() { f.kids.push(f.stack[i].to_u32()) }
+    f.stack.truncate(mark)
+    node_head(mut f, k, c, x, n, line)
+}
+
+pub fn kid(f: Front, n: u64, i: u64) -> u64 { f.kids[f.na[n].to_u64() + i].to_u64() }
+pub fn cur(f: Front) -> u8 { f.tk[f.pos] }
+pub fn cline(f: Front) -> u64 { f.tline[f.pos].to_u64() | (f.file << 32) }
+
+pub fn tok_text(f: Front, t: u64) -> str {
+    f.text[f.ts[t].to_u64()..f.te[t].to_u64()].clone()
+}
+
+pub fn kind_text(k: u8) -> str {
+    match k {
+        0 => "end of file", 1 => "number", 2 => "text", 3 => "name", 4 => "#: note",
+        10 => "mem", 11 => "rem", 12 => "on", 13 => "or", 14 => "el", 15 => "rep", 16 => "in",
+        17 => "pro", 18 => "ok", 19 => "true", 20 => "false", 21 => "nil",
+        30 => "(", 31 => ")", 32 => "{", 33 => "}", 34 => "[", 35 => "]", 36 => ",", 37 => ":",
+        38 => ";", 40 => "+", 41 => "-", 42 => "*", 43 => "/", 44 => "%", 45 => "<", 46 => ">",
+        47 => "<=", 48 => ">=", 49 => "==", 50 => "!=", 51 => "&&", 52 => "||", 53 => "!",
+        54 => ":=", 55 => "<-", 56 => "^", 57 => "->", 58 => "..",
+        _ => "?",
+    }
+}
+
+pub fn found(f: Front) -> str {
+    let k = cur(f)
+    if k == K_NAME || k == K_NUM { tok_text(f, f.pos) } else { kind_text(k) }
+}
+
+pub fn expect_k(mut f: Front, k: u8) fails { XErr } {
+    if cur(f) != k {
+        fail err(cline(f), "expected '${kind_text(k)}' but found '${found(f)}'")
+    }
+    f.pos += 1
+}
+
+pub fn name_tok(mut f: Front) -> u64 fails { XErr } {
+    if cur(f) != K_NAME { fail err(cline(f), "expected a name but found '${found(f)}'") }
+    let id = f.tid[f.pos].to_u64()
+    f.pos += 1
+    id
+}
+
+pub fn parse_front(mut f: Front, recover: bool) {
+    let guess = f.tk.len() + 16
+    f.nk.reserve(guess)
+    f.na.reserve(guess)
+    f.nb.reserve(guess)
+    f.nc.reserve(guess)
+    f.nx.reserve(guess)
+    f.nl.reserve(guess)
+    f.kids.reserve(guess)
+    let pending_note = NO
+    while cur(f) != K_EOF {
+        if cur(f) == K_NOTE {
+            pending_note = f.pos
+            f.pos += 1
+            continue
+        }
+        let r = try stmt_f(mut f)
+        match r {
+            .Ok(k) => {
+                if f.nk[k] == N_MEM && pending_note != NO {
+                    f.note_node.push(k)
+                    f.note_tok.push(pending_note)
+                }
+                pending_note = NO
+                f.top.push(k)
+            },
+            .Err(x) => {
+                f.errs.push(x)
+                if !recover { return }
+                let el = f.tline[f.pos].to_u64()
+                f.pos += 1
+                while cur(f) != K_EOF && !(is_first(f, f.pos) && f.tline[f.pos].to_u64() > el && cur(f) != K_RB) {
+                    f.pos += 1
+                }
+            },
+        }
+    }
+}
+
+pub fn block_f(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    expect_k(mut f, K_LB)?
+    let mark = f.stack.len()
+    while cur(f) != K_RB {
+        if cur(f) == K_EOF { fail err(line, "block never closed (missing })") }
+        if cur(f) == K_NOTE {
+            f.pos += 1
+            continue
+        }
+        if cur(f) == K_MEM { fail err(cline(f), "a mem must be defined at the top level, not inside a block") }
+        let st = stmt_f(mut f)?
+        f.stack.push(st)
+    }
+    f.pos += 1
+    node_list(mut f, N_BLOCK, 0, 0, mark, line)
+}
+
+pub fn type_f(mut f: Front) -> u64 fails { XErr } {
+    if cur(f) != K_COLON { return 0 }
+    f.pos += 1
+    let t = name_tok(mut f)?
+    if cur(f) == K_LT {
+        f.pos += 1
+        let _ = name_tok(mut f)?
+        expect_k(mut f, K_GT)?
+    }
+    t + 1
+}
+
+pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    let k = cur(f)
+    if k == K_SEMI {
+        f.pos += 1
+        return node0(mut f, N_BLOCK, 0, 0, line)
+    }
+    if k == K_REM {
+        f.pos += 1
+        if cur(f) != K_STR { fail err(line, "rem needs a module path in quotes, like rem \"std/nn\"") }
+        let t = f.pos
+        f.pos += 1
+        return node0(mut f, N_REM, t, 0, line)
+    }
+    if k == K_MEM {
+        f.pos += 1
+        let name = name_tok(mut f)?
+        expect_k(mut f, K_LP)?
+        let mark = f.stack.len()
+        while cur(f) != K_RP {
+            let pl = cline(f)
+            let pn = name_tok(mut f)?
+            let ty = type_f(mut f)?
+            let pnode = node0(mut f, N_PARAM, pn, ty, pl)
+            f.stack.push(pnode)
+            if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
+                fail err(cline(f), "expected ',' or ')' after a parameter but found '${found(f)}'")
+            }
+        }
+        f.pos += 1
+        let rt: u64 = 0
+        if cur(f) == K_ARROW {
+            f.pos += 1
+            rt = name_tok(mut f)? + 1
+        }
+        let body = block_f(mut f)?
+        f.stack.push(body)
+        return node_list(mut f, N_MEM, name, rt, mark, line)
+    }
+    if k == K_GIVE {
+        f.pos += 1
+        if cur(f) == K_RB || cur(f) == K_SEMI || is_first(f, f.pos) {
+            return node0(mut f, N_GIVE, 0, 0, line)
+        }
+        let v = expr_f(mut f, 0)?
+        return node1(mut f, N_GIVE, 0, 0, v, line)
+    }
+    if k == K_ON { return on_f(mut f)? }
+    if k == K_REP {
+        f.pos += 1
+        if cur(f) == K_NAME && f.tk[f.pos + 1] == K_IN {
+            let name = f.tid[f.pos].to_u64()
+            f.pos += 2
+            let a = expr_f(mut f, 0)?
+            expect_k(mut f, K_DOTS)?
+            let b = expr_f(mut f, 0)?
+            let body = block_f(mut f)?
+            return node3(mut f, N_EACH, name, 0, a, b, body, line)
+        }
+        let c = expr_f(mut f, 0)?
+        let body = block_f(mut f)?
+        return node2(mut f, N_WHILE, 0, 0, c, body, line)
+    }
+    if k == K_PRO {
+        f.pos += 1
+        if cur(f) != K_STR { fail err(line, "pro needs a name in quotes, like pro \"adds up\" { ... }") }
+        let t = f.pos
+        f.pos += 1
+        let body = block_f(mut f)?
+        return node1(mut f, N_PRO, t, 0, body, line)
+    }
+    if k == K_OK {
+        f.pos += 1
+        let c = expr_f(mut f, 0)?
+        return node1(mut f, N_OK, 0, 0, c, line)
+    }
+    if k == K_NAME {
+        let nk = f.tk[f.pos + 1]
+        if nk == K_KEEP || nk == K_SET || nk == K_COLON {
+            let name = f.tid[f.pos].to_u64()
+            f.pos += 1
+            let ty = type_f(mut f)?
+            if cur(f) == K_KEEP {
+                f.pos += 1
+                let v = expr_f(mut f, 0)?
+                return node1(mut f, N_KEEP, name, ty, v, line)
+            }
+            if ty != 0 { fail err(cline(f), "expected ':=' after the type but found '${found(f)}'") }
+            f.pos += 1
+            let v = expr_f(mut f, 0)?
+            return node1(mut f, N_SET, name, 0, v, line)
+        }
+    }
+    let e = expr_f(mut f, 0)?
+    node1(mut f, N_EXPR, 0, 0, e, line)
+}
+
+pub fn on_f(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    f.pos += 1
+    let c = expr_f(mut f, 0)?
+    let t = block_f(mut f)?
+    if cur(f) == K_OR {
+        let e = on_f(mut f)?
+        return node3(mut f, N_ON, 0, 0, c, t, e, line)
+    }
+    if cur(f) == K_EL {
+        f.pos += 1
+        let e = block_f(mut f)?
+        return node3(mut f, N_ON, 0, 0, c, t, e, line)
+    }
+    node2(mut f, N_ON, 0, 0, c, t, line)
+}
+
+pub fn prec_k(k: u8) -> u64 {
+    if k == K_ORR { return 1 }
+    if k == K_AND { return 2 }
+    if k == K_EQ || k == K_NE { return 3 }
+    if k == K_LT || k == K_LE || k == K_GT || k == K_GE { return 4 }
+    if k == K_PLUS || k == K_MINUS { return 5 }
+    if k == K_STAR || k == K_SLASH || k == K_PCT { return 6 }
+    0
+}
+
+pub fn expr_f(mut f: Front, min: u64) -> u64 fails { XErr } {
+    let left = unary_f(mut f)?
+    loop (left: u64 = left) {
+        let k = cur(f)
+        let pr = prec_k(k)
+        if pr == 0 || pr <= min { break left }
+        let line = cline(f)
+        f.pos += 1
+        let right = expr_f(mut f, pr)?
+        continue(node2(mut f, N_BIN, k.to_u64(), 0, left, right, line))
+    }
+}
+
+pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
+    let k = cur(f)
+    if k == K_MINUS || k == K_NOT {
+        let line = cline(f)
+        f.pos += 1
+        let v = unary_f(mut f)?
+        return node1(mut f, N_UN, k.to_u64(), 0, v, line)
+    }
+    let base = primary_f(mut f)?
+    loop (base: u64 = base) {
+        let line = cline(f)
+        if cur(f) == K_LP {
+            f.pos += 1
+            let mark = f.stack.len()
+            f.stack.push(base)
+            while cur(f) != K_RP {
+                let arg = expr_f(mut f, 0)?
+                f.stack.push(arg)
+                if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
+                    fail err(cline(f), "expected ',' or ')' in a call but found '${found(f)}'")
+                }
+            }
+            f.pos += 1
+            continue(node_list(mut f, N_CALL, 0, 0, mark, line))
+        }
+        if cur(f) == K_LS {
+            f.pos += 1
+            let i = expr_f(mut f, 0)?
+            expect_k(mut f, K_RS)?
+            continue(node2(mut f, N_INDEX, 0, 0, base, i, line))
+        }
+        break base
+    }
+}
+
+pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
+    let line = cline(f)
+    let k = cur(f)
+    let t = f.pos
+    if k == K_NUM {
+        f.pos += 1
+        return node0(mut f, N_NUM, f.tid[t].to_u64(), 0, line)
+    }
+    if k == K_STR {
+        f.pos += 1
+        return node0(mut f, N_STR, t, 0, line)
+    }
+    if k == K_NAME {
+        f.pos += 1
+        return node0(mut f, N_VAR, f.tid[t].to_u64(), 0, line)
+    }
+    if k == K_TRUE {
+        f.pos += 1
+        return node0(mut f, N_TRUE, 0, 0, line)
+    }
+    if k == K_FALSE {
+        f.pos += 1
+        return node0(mut f, N_FALSE, 0, 0, line)
+    }
+    if k == K_NIL {
+        f.pos += 1
+        return node0(mut f, N_NIL, 0, 0, line)
+    }
+    if k == K_LP {
+        f.pos += 1
+        let e = expr_f(mut f, 0)?
+        expect_k(mut f, K_RP)?
+        return e
+    }
+    if k == K_LS {
+        f.pos += 1
+        let mark = f.stack.len()
+        while cur(f) != K_RS {
+            let item = expr_f(mut f, 0)?
+            f.stack.push(item)
+            if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RS {
+                fail err(cline(f), "expected ',' or ']' in a list but found '${found(f)}'")
+            }
+        }
+        f.pos += 1
+        return node_list(mut f, N_ARR, 0, 0, mark, line)
+    }
+    let x = err(line, "unexpected '${found(f)}'")
+    if k == K_RB { x.hint = "a block was closed here without a statement before it" }
+    fail x
+}
+
+// whole numbers up to 15 digits are read exactly without a library call
+pub fn num_value(b: [u8], text: str, s: u64, e: u64) -> f64 {
+    if e - s <= 15 {
+        let v: u64 = 0
+        let plain = true
+        for i in s..e {
+            let c = b[i]
+            if c < 48 || c > 57 {
+                plain = false
+                break
+            }
+            v = v * 10 + (c - 48).to_u64()
+        }
+        if plain { return v.to_f64() }
+    }
+    std.num.parse_f64(text[s..e].clone()) ?? 0.0
+}
+
+// text literal with \n \t \" \\ resolved
+// (b = the source bytes, taken once by the caller: taking them per call would be quadratic)
+pub fn str_value(f: Front, b: [u8], t: u64) -> str {
+    let s = f.ts[t].to_u64()
+    let e = f.te[t].to_u64()
+    let out = ""
+    let start = s
+    let i = s
+    while i < e {
+        if b[i] == 92 && i + 1 < e {
+            out.push(f.text[start..i].clone())
+            let c = b[i + 1]
+            out.push(if c == 110 { "\n" } else if c == 116 { "\t" } else if c == 34 { "\"" } else { "\\" })
+            i += 2
+            start = i
+        } else {
+            i += 1
+        }
+    }
+    out.push(f.text[start..e].clone())
+    out
+}

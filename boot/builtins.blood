@@ -74,7 +74,7 @@ pub fn two_ten(args: Vec<Val>, name: str, line: u64) -> (Tensor, Tensor) fails {
 
 pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
     match name {
-        "print" => {
+        "say" => {
             let s = ""
             for i in 0..args.len() {
                 if i > 0 { s.push(" ") }

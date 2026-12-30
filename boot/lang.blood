@@ -1,16 +1,10 @@
 namespace xampl
 
-// boot/lang.blood: the Xampl lexer and parser.
+// boot/lang.blood: what every part of Xampl shares: errors with fixed codes, the interpreter's
+// tree node, and JSON helpers. (Reading source text is done by front.blood.)
 //
-// lex()   turns source text into tokens: numbers (1, 0.5, .25, 1e-3), "text" with \n \t \" escapes,
-//         names, operators (+ - * / % == != < <= > >= && || ! = -> .. and brackets) and // comments.
-// parse() turns tokens into a flat, index-based tree (Vec<Node>; children are indexes), which is
-//         cheap to copy and easy to store later in the Recall Store.
-//
-// Node kinds: block let assign fn param ret if while for test assert expr
-//             num str bool nil var arr un bin call index
-// Operator precedence, low to high: ||  &&  == !=  < <= > >=  + -  * / %  then unary - !
-// Every error carries the source line: "line 12: expected ')' but found '}'".
+// Every error carries its line: "line 12: expected ')' but found '}'". The line number holds the
+// file index in its upper 32 bits, so errors in modules name their file.
 
 // An error: message, line (file index in the upper 32 bits, 0 = main file), fixed code, hint.
 pub struct XErr {
@@ -19,24 +13,6 @@ pub struct XErr {
     code: str,
     hint: str,
 }
-
-// ---------------------------------------------------------------- lexer
-priv const T_NUM: u8 = 0
-priv const T_STR: u8 = 1
-priv const T_ID: u8 = 2
-priv const T_OP: u8 = 3
-priv const T_EOF: u8 = 4
-
-pub struct Tok {
-    kind: u8,
-    text: str,
-    num: f64,
-    line: u64,
-    col: u64,
-}
-
-pub fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
-pub fn is_alpha(c: u8) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
 
 pub fn err(line: u64, msg: str) -> XErr {
     XErr { msg: msg.clone(), line, code: code_for(msg), hint: "" }
@@ -65,14 +41,15 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("cannot read") { return "X0005" }
     if msg.contains("cannot find module") { return "X0006" }
     if msg.contains("block never closed") { return "X0102" }
-    if msg.contains("a test needs a name") || msg.contains("use needs") { return "X0103" }
+    if msg.contains("needs a name in quotes") || msg.contains("needs a module path") { return "X0103" }
+    if msg.contains("must be defined at the top level, not inside") { return "X0104" }
     if msg.contains("expected") { return "X0100" }
     if msg.contains("unexpected '") { return "X0101" }
     if msg.contains("unknown name") { return "X0200" }
-    if msg.contains("never declared") { return "X0201" }
+    if msg.contains("never declared") || msg.contains("never kept") { return "X0201" }
     if msg.contains("unknown function") { return "X0202" }
     if msg.contains(" takes ") { return "X0203" }
-    if msg.contains("return is only allowed") { return "X0204" }
+    if msg.contains("is only allowed inside a mem") { return "X0204" }
     if msg.contains("defined twice") { return "X0205" }
     if msg.contains("not available in native") || msg.contains("not in native") || msg.contains("must be defined at the top") || msg.contains("must be at the top") { return "X0500" }
     if msg.contains("should be") || msg.contains("elsewhere but") || msg.contains("gets nothing") { return "X0300" }
@@ -87,92 +64,9 @@ pub fn code_for(msg: str) -> str {
     "X0999"
 }
 
-pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
-    let toks: Vec<Tok> = []
-    let n = src.len()
-    let i: u64 = 0
-    let line: u64 = 1
-    let ls: u64 = 0
-    while i < n {
-        let c = src.byte(i)
-        let tc = i - ls + 1
-        if c == 10 {
-            line += 1
-            ls = i + 1
-            i += 1
-        } else if c == 32 || c == 9 || c == 13 {
-            i += 1
-        } else if c == 47 && i + 1 < n && src.byte(i + 1) == 47 {
-            while i < n && src.byte(i) != 10 { i += 1 }
-        } else if is_digit(c) || (c == 46 && i + 1 < n && is_digit(src.byte(i + 1)) && !(i > 0 && src.byte(i - 1) == 46)) {
-            let s = i
-            while i < n && is_digit(src.byte(i)) { i += 1 }
-            if i + 1 < n && src.byte(i) == 46 && is_digit(src.byte(i + 1)) {
-                i += 1
-                while i < n && is_digit(src.byte(i)) { i += 1 }
-            }
-            if i < n && (src.byte(i) == 101 || src.byte(i) == 69) {
-                let j = i + 1
-                if j < n && (src.byte(j) == 43 || src.byte(j) == 45) { j += 1 }
-                if j < n && is_digit(src.byte(j)) {
-                    i = j
-                    while i < n && is_digit(src.byte(i)) { i += 1 }
-                }
-            }
-            let text = src[s..i].clone()
-            let v = std.num.parse_f64(text) catch {
-                std.Malformed { .. } => return fail err(line, "bad number $text"),
-            }
-            toks.push(Tok { kind: T_NUM, text, num: v, line, col: tc })
-        } else if c == 34 {
-            let out = ""
-            i += 1
-            let s = i
-            loop {
-                if i >= n { fail err(line, "text never closed (missing \")") }
-                let d = src.byte(i)
-                if d == 34 { break }
-                if d == 10 {
-                    line += 1
-                    ls = i + 1
-                }
-                if d == 92 && i + 1 < n {
-                    out.push(src[s..i].clone())
-                    let e = src.byte(i + 1)
-                    out.push(if e == 110 { "\n" } else if e == 116 { "\t" } else if e == 34 { "\"" } else { "\\" })
-                    i += 2
-                    s = i
-                    continue
-                }
-                i += 1
-            }
-            out.push(src[s..i].clone())
-            i += 1
-            toks.push(Tok { kind: T_STR, text: out, num: 0.0, line, col: tc })
-        } else if is_alpha(c) {
-            let s = i
-            while i < n && (is_alpha(src.byte(i)) || is_digit(src.byte(i))) { i += 1 }
-            toks.push(Tok { kind: T_ID, text: src[s..i].clone(), num: 0.0, line, col: tc })
-        } else {
-            let two = if i + 1 < n { src[i..i + 2].clone() } else { "" }
-            if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." {
-                toks.push(Tok { kind: T_OP, text: two, num: 0.0, line, col: tc })
-                i += 2
-            } else {
-                let one = src[i..i + 1].clone()
-                if !"+-*/%<>=!(){}[],:;".contains(one) {
-                    fail err(line, "unexpected character '$one'")
-                }
-                toks.push(Tok { kind: T_OP, text: one, num: 0.0, line, col: tc })
-                i += 1
-            }
-        }
-    }
-    toks.push(Tok { kind: T_EOF, text: "<end>", num: 0.0, line, col: 1 })
-    toks
-}
-
-// ---------------------------------------------------------------- parser
+// The tree the interpreter and the native compiler run (made from the fast tree by fload.blood).
+// Node kinds: block let assign fn param ret if while for test assert expr use
+//             num str bool nil var arr un bin call index
 pub struct Node {
     kind: str,
     text: str,
@@ -180,316 +74,6 @@ pub struct Node {
     num: f64,
     kids: Vec<u64>,
     line: u64,
-}
-
-pub struct P {
-    toks: Vec<Tok>,
-    pos: u64,
-    nodes: Vec<Node>,
-    file: u64,
-}
-
-pub fn add(mut p: P, kind: str, text: str, num: f64, kids: Vec<u64>, line: u64) -> u64 {
-    p.nodes.push(Node { kind: kind.clone(), text: text.clone(), ty: "", num, kids: kids.clone(), line })
-    p.nodes.len() - 1
-}
-
-pub fn pt(p: P) -> str { p.toks[p.pos].text.clone() }
-pub fn pk(p: P) -> u8 { p.toks[p.pos].kind }
-pub fn pl(p: P) -> u64 { p.toks[p.pos].line | (p.file << 32) }
-pub fn is_op(p: P, t: str) -> bool { p.toks[p.pos].kind == T_OP && p.toks[p.pos].text == t }
-pub fn is_kw(p: P, t: str) -> bool { p.toks[p.pos].kind == T_ID && p.toks[p.pos].text == t }
-
-pub fn expect(mut p: P, t: str) fails { XErr } {
-    if !is_op(p, t) {
-        fail err(pl(p), "expected '$t' but found '${pt(p)}'")
-    }
-    p.pos += 1
-}
-
-pub fn ident(mut p: P) -> str fails { XErr } {
-    if pk(p) != T_ID {
-        fail err(pl(p), "expected a name but found '${pt(p)}'")
-    }
-    let t = pt(p)
-    p.pos += 1
-    t
-}
-
-pub fn parse(move toks: Vec<Tok>) -> (Vec<Node>, u64) fails { XErr } {
-    let p = P { toks, pos: 0, nodes: [], file: 0 }
-    let kids: Vec<u64> = []
-    while pk(p) != T_EOF {
-        kids.push(stmt(mut p)?)
-    }
-    let root = add(mut p, "block", "", 0.0, kids, 1)
-    (p.nodes, root)
-}
-
-// Parse one file into an existing node list. With `recover`, a syntax error is recorded and
-// parsing resumes at the next line that starts in column 1, so one run reports many errors.
-pub fn parse_into(move nodes: Vec<Node>, move toks: Vec<Tok>, file: u64, recover: bool, mut errs: Vec<XErr>) -> (Vec<Node>, Vec<u64>) {
-    let p = P { toks, pos: 0, nodes, file }
-    let kids: Vec<u64> = []
-    while pk(p) != T_EOF {
-        let r = try stmt(mut p)
-        match r {
-            .Ok(k) => kids.push(k),
-            .Err(x) => {
-                errs.push(x)
-                if !recover { break }
-                let el = p.toks[p.pos].line
-                p.pos += 1
-                while pk(p) != T_EOF && !(p.toks[p.pos].col == 1 && p.toks[p.pos].line > el && p.toks[p.pos].text != "}") {
-                    p.pos += 1
-                }
-            },
-        }
-    }
-    (p.nodes, kids)
-}
-
-pub fn block(mut p: P) -> u64 fails { XErr } {
-    let line = pl(p)
-    expect(mut p, "{")?
-    let kids: Vec<u64> = []
-    while !is_op(p, "}") {
-        if pk(p) == T_EOF { fail err(line, "block never closed (missing })") }
-        kids.push(stmt(mut p)?)
-    }
-    p.pos += 1
-    add(mut p, "block", "", 0.0, kids, line)
-}
-
-pub fn opt_type(mut p: P) -> str fails { XErr } {
-    if is_op(p, ":") {
-        p.pos += 1
-        let t = ident(mut p)?
-        // tensor<fmt>
-        if is_op(p, "<") {
-            p.pos += 1
-            let f = ident(mut p)?
-            expect(mut p, ">")?
-            return "$t<$f>"
-        }
-        return t
-    }
-    ""
-}
-
-pub fn stmt(mut p: P) -> u64 fails { XErr } {
-    let line = pl(p)
-    if is_op(p, ";") {
-        p.pos += 1
-        return add(mut p, "block", "", 0.0, [], line)
-    }
-    if is_kw(p, "use") {
-        p.pos += 1
-        if pk(p) != T_STR { fail err(line, "use needs a module path in quotes, like use \"std/nn\"") }
-        let path = pt(p)
-        p.pos += 1
-        return add(mut p, "use", path, 0.0, [], line)
-    }
-    if is_kw(p, "let") {
-        p.pos += 1
-        let name = ident(mut p)?
-        let ty = opt_type(mut p)?
-        expect(mut p, "=")?
-        let v = expr(mut p, 0)?
-        let n = add(mut p, "let", name, 0.0, [v], line)
-        p.nodes[n].ty = ty
-        return n
-    }
-    if is_kw(p, "fn") {
-        p.pos += 1
-        let name = ident(mut p)?
-        expect(mut p, "(")?
-        let kids: Vec<u64> = []
-        while !is_op(p, ")") {
-            let pn = ident(mut p)?
-            let ty = opt_type(mut p)?
-            let k = add(mut p, "param", pn, 0.0, [], line)
-            p.nodes[k].ty = ty
-            kids.push(k)
-            if is_op(p, ",") { p.pos += 1 }
-        }
-        p.pos += 1
-        let rty = if is_op(p, "->") {
-            p.pos += 1
-            ident(mut p)?
-        } else { "" }
-        kids.push(block(mut p)?)
-        let n = add(mut p, "fn", name, 0.0, kids, line)
-        p.nodes[n].ty = rty
-        return n
-    }
-    if is_kw(p, "return") {
-        p.pos += 1
-        if is_op(p, "}") || is_op(p, ";") {
-            return add(mut p, "ret", "", 0.0, [], line)
-        }
-        let v = expr(mut p, 0)?
-        return add(mut p, "ret", "", 0.0, [v], line)
-    }
-    if is_kw(p, "if") {
-        return if_stmt(mut p)?
-    }
-    if is_kw(p, "while") {
-        p.pos += 1
-        let c = expr(mut p, 0)?
-        let b = block(mut p)?
-        return add(mut p, "while", "", 0.0, [c, b], line)
-    }
-    if is_kw(p, "for") {
-        p.pos += 1
-        let name = ident(mut p)?
-        if !is_kw(p, "in") { fail err(line, "expected 'in' after for $name") }
-        p.pos += 1
-        let a = expr(mut p, 0)?
-        expect(mut p, "..")?
-        let b = expr(mut p, 0)?
-        let body = block(mut p)?
-        return add(mut p, "for", name, 0.0, [a, b, body], line)
-    }
-    if is_kw(p, "test") {
-        p.pos += 1
-        if pk(p) != T_STR { fail err(line, "a test needs a name in quotes") }
-        let name = pt(p)
-        p.pos += 1
-        let b = block(mut p)?
-        return add(mut p, "test", name, 0.0, [b], line)
-    }
-    if is_kw(p, "assert") {
-        p.pos += 1
-        let c = expr(mut p, 0)?
-        return add(mut p, "assert", "", 0.0, [c], line)
-    }
-    // assignment: name = expr
-    if pk(p) == T_ID && p.pos + 1 < p.toks.len() && p.toks[p.pos + 1].kind == T_OP && p.toks[p.pos + 1].text == "=" {
-        let name = ident(mut p)?
-        p.pos += 1
-        let v = expr(mut p, 0)?
-        return add(mut p, "assign", name, 0.0, [v], line)
-    }
-    let e = expr(mut p, 0)?
-    add(mut p, "expr", "", 0.0, [e], line)
-}
-
-pub fn if_stmt(mut p: P) -> u64 fails { XErr } {
-    let line = pl(p)
-    p.pos += 1
-    let c = expr(mut p, 0)?
-    let t = block(mut p)?
-    if is_kw(p, "else") {
-        p.pos += 1
-        let e = if is_kw(p, "if") { if_stmt(mut p)? } else { block(mut p)? }
-        return add(mut p, "if", "", 0.0, [c, t, e], line)
-    }
-    add(mut p, "if", "", 0.0, [c, t], line)
-}
-
-pub fn prec(op: str) -> u64 {
-    match op {
-        "||" => 1,
-        "&&" => 2,
-        "==" | "!=" => 3,
-        "<" | "<=" | ">" | ">=" => 4,
-        "+" | "-" => 5,
-        "*" | "/" | "%" => 6,
-        _ => 0,
-    }
-}
-
-pub fn expr(mut p: P, min: u64) -> u64 fails { XErr } {
-    let left = unary(mut p)?
-    loop (left: u64 = left) {
-        if pk(p) != T_OP { break left }
-        let op = pt(p)
-        let pr = prec(op)
-        if pr == 0 || pr <= min { break left }
-        let line = pl(p)
-        p.pos += 1
-        let right = expr(mut p, pr)?
-        continue(add(mut p, "bin", op, 0.0, [left, right], line))
-    }
-}
-
-pub fn unary(mut p: P) -> u64 fails { XErr } {
-    let line = pl(p)
-    if is_op(p, "-") || is_op(p, "!") {
-        let op = pt(p)
-        p.pos += 1
-        let v = unary(mut p)?
-        return add(mut p, "un", op, 0.0, [v], line)
-    }
-    postfix(mut p)?
-}
-
-pub fn postfix(mut p: P) -> u64 fails { XErr } {
-    let base = primary(mut p)?
-    loop (base: u64 = base) {
-        let line = pl(p)
-        if is_op(p, "(") {
-            p.pos += 1
-            let kids: Vec<u64> = [base]
-            while !is_op(p, ")") {
-                kids.push(expr(mut p, 0)?)
-                if is_op(p, ",") { p.pos += 1 } else if !is_op(p, ")") {
-                    fail err(line, "expected ',' or ')' in call")
-                }
-            }
-            p.pos += 1
-            continue(add(mut p, "call", "", 0.0, kids, line))
-        }
-        if is_op(p, "[") {
-            p.pos += 1
-            let i = expr(mut p, 0)?
-            expect(mut p, "]")?
-            continue(add(mut p, "index", "", 0.0, [base, i], line))
-        }
-        break base
-    }
-}
-
-pub fn primary(mut p: P) -> u64 fails { XErr } {
-    let line = pl(p)
-    let k = pk(p)
-    let t = pt(p)
-    if k == T_NUM {
-        let v = p.toks[p.pos].num
-        p.pos += 1
-        return add(mut p, "num", "", v, [], line)
-    }
-    if k == T_STR {
-        p.pos += 1
-        return add(mut p, "str", t, 0.0, [], line)
-    }
-    if k == T_ID {
-        p.pos += 1
-        if t == "true" { return add(mut p, "bool", "", 1.0, [], line) }
-        if t == "false" { return add(mut p, "bool", "", 0.0, [], line) }
-        if t == "nil" { return add(mut p, "nil", "", 0.0, [], line) }
-        return add(mut p, "var", t, 0.0, [], line)
-    }
-    if t == "(" {
-        p.pos += 1
-        let e = expr(mut p, 0)?
-        expect(mut p, ")")?
-        return e
-    }
-    if t == "[" {
-        p.pos += 1
-        let kids: Vec<u64> = []
-        while !is_op(p, "]") {
-            kids.push(expr(mut p, 0)?)
-            if is_op(p, ",") { p.pos += 1 } else if !is_op(p, "]") {
-                fail err(line, "expected ',' or ']' in list")
-            }
-        }
-        p.pos += 1
-        return add(mut p, "arr", "", 0.0, kids, line)
-    }
-    fail err(line, "unexpected '$t'")
 }
 
 // ---------------------------------------------------------------- JSON helpers
