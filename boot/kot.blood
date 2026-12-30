@@ -1,0 +1,50 @@
+namespace xampl
+
+// boot/kot.blood: kot, four-valued truth (from the catuskoti, the "four corners" of Indian logic).
+//
+// A statement can be true, false, both (there is evidence for and against: a contradiction) or
+// none (there is no evidence: unknown). A kot is two bits, told-true and told-false:
+//     none = 00   true = 01   false = 10   both = 11
+// so every operation is one or two machine instructions:
+//     a && b : told-true if both are, told-false if either is
+//     a || b : told-true if either is, told-false if both are
+//     !a     : swap the two bits
+//     join   : evidence from two sources put together (bits or): true join false = both
+//     meet   : only what both sources say (bits and): true meet false = none
+// A contradiction stays where it is instead of making every other statement true.
+
+pub const KOT_NONE: u8 = 0
+pub const KOT_TRUE: u8 = 1
+pub const KOT_FALSE: u8 = 2
+pub const KOT_BOTH: u8 = 3
+
+pub fn kot_name(k: u8) -> str {
+    if k == KOT_TRUE { "true" } else if k == KOT_FALSE { "false" } else if k == KOT_BOTH { "both" } else { "none" }
+}
+
+pub fn kot_and(a: u8, b: u8) -> u8 { (a & b & 1) | ((a | b) & 2) }
+pub fn kot_or(a: u8, b: u8) -> u8 { ((a | b) & 1) | (a & b & 2) }
+pub fn kot_not(a: u8) -> u8 { ((a & 1) << 1) | ((a >> 1) & 1) }
+pub fn kot_join(a: u8, b: u8) -> u8 { a | b }
+pub fn kot_meet(a: u8, b: u8) -> u8 { a & b }
+
+// any value as kot bits: bool as true/false, kot as itself, anything else by its truth
+pub fn kot_bits(v: Val) -> u8 {
+    match v {
+        .Kot(k) => k,
+        .Flag(b) => if b { KOT_TRUE } else { KOT_FALSE },
+        .Nil => KOT_NONE,
+        _ => if truthy(v) { KOT_TRUE } else { KOT_FALSE },
+    }
+}
+
+test "kot tables" {
+    assert kot_and(KOT_TRUE, KOT_BOTH) == KOT_BOTH
+    assert kot_and(KOT_FALSE, KOT_BOTH) == KOT_FALSE
+    assert kot_and(KOT_TRUE, KOT_NONE) == KOT_NONE
+    assert kot_or(KOT_FALSE, KOT_NONE) == KOT_NONE
+    assert kot_or(KOT_TRUE, KOT_NONE) == KOT_TRUE
+    assert kot_not(KOT_BOTH) == KOT_BOTH && kot_not(KOT_NONE) == KOT_NONE && kot_not(KOT_TRUE) == KOT_FALSE
+    assert kot_join(KOT_TRUE, KOT_FALSE) == KOT_BOTH
+    assert kot_meet(KOT_TRUE, KOT_FALSE) == KOT_NONE
+}

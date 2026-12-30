@@ -181,9 +181,102 @@ pub fn udivmod(x: U256, m: U256) -> (U256, U256) {
     (q, r)
 }
 
-// (x * y) % m, exact: the 512-bit product reduced one bit at a time from the top
+// x * x, all 8 words, with about half the products (each cross product x_i*x_j is made once and
+// doubled, then the squares x_i*x_i are added): the Ekadhikena / Anurupyena idea of reusing work
+@overflow(wrap)
+pub fn usqr_full(x: U256) -> Vec<u64> {
+    let xs = uwords(x)
+    let r: Vec<u64> = Vec.filled(8, 0u64)
+    for i in 0..3 {
+        let carry: u64 = 0
+        for j in i + 1..4 {
+            let lo = xs[i] * xs[j]
+            let hi = std.u64.mul_hi(xs[i], xs[j])
+            let (s1, k1) = std.u64.add_carry(r[i + j], lo, 0)
+            let (s2, k2) = std.u64.add_carry(s1, carry, 0)
+            r[i + j] = s2
+            carry = hi + k1 + k2
+        }
+        r[i + 4] = carry
+    }
+    // double the cross products
+    let top: u64 = 0
+    for i in 0..8 {
+        let v = r[i]
+        r[i] = (v << 1) | top
+        top = v >> 63
+    }
+    // add the squares on the diagonal
+    let carry: u64 = 0
+    for i in 0..4 {
+        let lo = xs[i] * xs[i]
+        let hi = std.u64.mul_hi(xs[i], xs[i])
+        let (a1, k1) = std.u64.add_carry(r[2 * i], lo, carry)
+        let (a2, k2) = std.u64.add_carry(r[2 * i + 1], hi, k1)
+        r[2 * i] = a1
+        r[2 * i + 1] = a2
+        carry = k2
+    }
+    r
+}
+
+// Nikhilam ("all from 9, last from 10"): when m = 2^256 - c with c < 2^64, the number is close to
+// the base 2^256, so 2^256 = c (mod m) and the high half folds back in as high * c instead of a
+// division. This gives c, or 0 when m is not of that shape.
+pub fn nik_c(m: U256) -> u64 {
+    let c = usub(uz(), m)
+    if c.b == 0 && c.c == 0 && c.d == 0 && c.a != 0 { c.a } else { 0 }
+}
+
+@overflow(wrap)
+pub fn nik_reduce(p: Vec<u64>, c: u64, m: U256) -> U256 {
+    // low half + high half * c: fits in 5 words
+    let r: Vec<u64> = Vec.filled(5, 0u64)
+    let carry: u64 = 0
+    for i in 0..4 {
+        let lo = p[4 + i] * c
+        let hi = std.u64.mul_hi(p[4 + i], c)
+        let (s1, k1) = std.u64.add_carry(p[i], lo, 0)
+        let (s2, k2) = std.u64.add_carry(s1, carry, 0)
+        r[i] = s2
+        carry = hi + k1 + k2
+    }
+    r[4] = carry
+    // fold the fifth word the same way until nothing is left above 2^256
+    while r[4] != 0 {
+        let v = r[4]
+        r[4] = 0
+        let lo = v * c
+        let hi = std.u64.mul_hi(v, c)
+        let (a0, k0) = std.u64.add_carry(r[0], lo, 0)
+        let (a1, k1) = std.u64.add_carry(r[1], hi, k0)
+        let (a2, k2) = std.u64.add_carry(r[2], 0, k1)
+        let (a3, k3) = std.u64.add_carry(r[3], 0, k2)
+        r[0] = a0
+        r[1] = a1
+        r[2] = a2
+        r[3] = a3
+        r[4] = k3
+    }
+    let x = U256 { a: r[0], b: r[1], c: r[2], d: r[3] }
+    while ucmp(x, m) >= 0 { x = usub(x, m) }
+    x
+}
+
+// any 8-word product reduced mod m: Nikhilam when m is near 2^256, else bit by bit
+pub fn ureduce(p: Vec<u64>, m: U256) -> U256 {
+    let c = nik_c(m)
+    if c != 0 { return nik_reduce(p, c, m) }
+    ureduce_slow(p, m)
+}
+
+// (x * y) % m, exact
 pub fn umulmod(x: U256, y: U256, m: U256) -> U256 {
-    let p = umul_full(x, y)
+    ureduce(umul_full(x, y), m)
+}
+
+// the 512-bit number p reduced one bit at a time from the top
+pub fn ureduce_slow(p: Vec<u64>, m: U256) -> U256 {
     let r = uz()
     let i: u64 = 512
     while i > 0 {
@@ -203,7 +296,113 @@ pub fn upowmod(x: U256, e: U256, m: U256) -> U256 {
     let n = ublen(e)
     for i in 0..n {
         if (uw(e, i / 64) >> (i % 64)) & 1 == 1 { r = umulmod(r, base, m) }
-        base = umulmod(base, base, m)
+        if i + 1 < n { base = ureduce(usqr_full(base), m) }
+    }
+    r
+}
+
+// ---------------------------------------------------------------- Kuttaka (the pulverizer)
+// Aryabhata's method: break a and m into smaller and smaller remainders, carrying the multipliers.
+
+pub fn ugcd(x: U256, y: U256) -> U256 {
+    let a = x.clone()
+    let b = y.clone()
+    while !uis0(b) {
+        let (_, r) = udivmod(a, b)
+        a = b
+        b = r
+    }
+    a
+}
+
+// (x - y) mod m for x, y < m
+pub fn usubmod(x: U256, y: U256, m: U256) -> U256 {
+    if ucmp(x, y) >= 0 { usub(x, y) } else { usub(m, usub(y, x)) }
+}
+
+// the inverse of a mod m (a * inv = 1 mod m); .None when gcd(a, m) != 1
+pub fn uinv(a: U256, m: U256) -> Option<U256> {
+    if uis0(m) { return .None }
+    let (_, a0) = udivmod(a, m)
+    let r0 = m.clone()
+    let r1 = a0
+    let s0 = uz()
+    let s1 = u64_to(1)
+    while !uis0(r1) {
+        let (q, r2) = udivmod(r0, r1)
+        let s2 = usubmod(s0, umulmod(q, s1, m), m)
+        r0 = r1
+        r1 = r2
+        s0 = s1
+        s1 = s2
+    }
+    if !(r0.a == 1 && r0.b == 0 && r0.c == 0 && r0.d == 0) { return .None }
+    .Some(s0)
+}
+
+// the smallest x with a * x = b (mod m); .None when there is none
+pub fn ukut(a: U256, b: U256, m: U256) -> Option<U256> {
+    let g = ugcd(a, m)
+    if uis0(g) { return .None }
+    let (bg, br) = udivmod(b, g)
+    if !uis0(br) { return .None }
+    let (ag, _) = udivmod(a, g)
+    let (mg, _) = udivmod(m, g)
+    if mg.a == 1 && mg.b == 0 && mg.c == 0 && mg.d == 0 { return .Some(uz()) }
+    let oi: Option<U256> = uinv(ag, mg)
+    let i = oi?
+    let (_, bm) = udivmod(bg, mg)
+    .Some(umulmod(i, bm, mg))
+}
+
+// ---------------------------------------------------------------- Pingala: the triangle (meru)
+// Row by row, each cell the sum of the two above it. meru[n * 257 + k] = ways to choose k of n.
+
+pub fn meru_table() -> Vec<U256> {
+    let t: Vec<U256> = Vec.filled(257 * 257, uz())
+    for n in 0..257 {
+        t[n * 257] = u64_to(1)
+        for k in 1..n + 1 {
+            t[n * 257 + k] = uadd(t[(n - 1) * 257 + k - 1], t[(n - 1) * 257 + k])
+        }
+    }
+    t
+}
+
+pub fn uncr(t: Vec<U256>, n: u64, k: u64) -> U256 {
+    if k > n || n > 256 { return uz() }
+    t[n * 257 + k].clone()
+}
+
+// nashta: the i-th (from 0) pattern of k ones, in the same order pnext walks
+pub fn upat(t: Vec<U256>, n: u64, k: u64, i: U256) -> Option<U256> {
+    if k > n || n > 256 { return .None }
+    if ucmp(i, uncr(t, n, k)) >= 0 { return .None }
+    let x = uz()
+    let left = i.clone()
+    let kk = k
+    let pos = n
+    while pos > 0 && kk > 0 {
+        pos -= 1
+        let c = uncr(t, pos, kk)
+        if ucmp(c, left) <= 0 {
+            x = uor(x, ushl(u64_to(1), pos))
+            left = usub(left, c)
+            kk -= 1
+        }
+    }
+    .Some(x)
+}
+
+// uddishta: where pattern x stands among the patterns with the same count of ones
+pub fn uidx(t: Vec<U256>, x: U256) -> U256 {
+    let r = uz()
+    let j: u64 = 0
+    for pos in 0..256 {
+        if (uw(x, pos / 64) >> (pos % 64)) & 1 == 1 {
+            j += 1
+            r = uadd(r, uncr(t, pos, j))
+        }
     }
     r
 }
@@ -308,6 +507,38 @@ test "u256 pnext walks every 2-of-4 pattern" {
         x = upnext(x)
     }
     assert seen == [3, 5, 6, 9, 10, 12]
+}
+
+test "u256 squaring matches multiplying" {
+    let x = uparse("0xfedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210") ?? uz()
+    assert usqr_full(x) == umul_full(x, x)
+    let m = uparse("1000000000000000000000000000057") ?? uz()
+    assert ucmp(ureduce(umul_full(x, x), m), ureduce_slow(umul_full(x, x), m)) == 0
+}
+
+test "kuttaka" {
+    let m = u64_to(1000000007)
+    let i = uinv(u64_to(12345), m) ?? uz()
+    assert umulmod(i, u64_to(12345), m).a == 1
+    assert uinv(u64_to(6), u64_to(9)) is .None
+    let x = ukut(u64_to(6), u64_to(3), u64_to(9)) ?? u64_to(99)
+    assert x.a == 2
+}
+
+test "pingala meru, nashta, uddishta" {
+    let t = meru_table()
+    assert uncr(t, 20, 3).a == 1140
+    assert udec(uncr(t, 256, 128)) == "5768658823449206338089748357862286887740211701975162032608436567264518750790"
+    let x = u64_to(3)
+    let k: u64 = 0
+    while k < 50 {
+        let p = upat(t, 10, 2, u64_to(k)) ?? uz()
+        assert ucmp(p, x) == 0
+        assert uidx(t, x).a == k
+        x = upnext(x)
+        k += 1
+        if x.a >= 1024 { break }
+    }
 }
 
 test "u256 mulmod and powmod" {

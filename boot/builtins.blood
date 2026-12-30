@@ -9,7 +9,9 @@ namespace xampl
 //               randn(n, seed) (normal samples, Box-Muller over a 64-bit LCG, repeatable by seed)
 // Quality:      mse, maxerr, kl(p, q)
 // Quantization: quant(w, fmt), bits(q), fmt(q)  (formats in quant.blood)
-// u256:         u256(x), band bor bxor bnot shl shr ones tz blen pnext hex mulmod powmod (u256.blood)
+// u256:         u256(x), band bor bxor bnot shl shr ones tz blen pnext hex mulmod powmod,
+//               gcd inv kut (Kuttaka), ncr pat idx (Pingala) (u256.blood)
+// kot:          kot(x), join, meet; constants both, none (kot.blood)
 
 pub fn need(args: Vec<Val>, n: u64, name: str, line: u64) fails { XErr } {
     if args.len() != n {
@@ -282,6 +284,71 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let m = as_big(args[2].clone(), "$name's modulus", line)?
             if uis0(m) { fail err(line, "$name: modulus is zero") }
             Val.Big(if name == "mulmod" { umulmod(x, y, m) } else { upowmod(x, y, m) })
+        },
+        // ---- kot: four-valued truth (kot.blood)
+        "kot" => {
+            need(args, 1, name, line)?
+            match args[0].clone() {
+                .Text(t) => {
+                    let k: u8 = if t == "true" { KOT_TRUE } else if t == "false" { KOT_FALSE } else if t == "both" { KOT_BOTH }
+                        else if t == "none" { KOT_NONE } else { fail err(line, "kot text should be true, false, both or none, not '$t'") }
+                    Val.Kot(k)
+                },
+                v => Val.Kot(kot_bits(v)),
+            }
+        },
+        "join" | "meet" => {
+            need(args, 2, name, line)?
+            let a = kot_bits(args[0].clone())
+            let b = kot_bits(args[1].clone())
+            Val.Kot(if name == "join" { kot_join(a, b) } else { kot_meet(a, b) })
+        },
+        // ---- Kuttaka and Pingala (u256.blood)
+        "gcd" => {
+            need(args, 2, name, line)?
+            Val.Big(ugcd(as_big(args[0].clone(), "gcd's first value", line)?, as_big(args[1].clone(), "gcd's second value", line)?))
+        },
+        "inv" => {
+            need(args, 2, name, line)?
+            let a = as_big(args[0].clone(), "inv's value", line)?
+            let m = as_big(args[1].clone(), "inv's modulus", line)?
+            let o: Option<U256> = uinv(a, m)
+            match o {
+                .Some(x) => Val.Big(x),
+                .None => fail err(line, "inv: ${udec(a)} has no inverse mod ${udec(m)} (they share a factor)"),
+            }
+        },
+        "kut" => {
+            need(args, 3, name, line)?
+            let a = as_big(args[0].clone(), "kut's a", line)?
+            let b = as_big(args[1].clone(), "kut's b", line)?
+            let m = as_big(args[2].clone(), "kut's modulus", line)?
+            let o: Option<U256> = ukut(a, b, m)
+            match o {
+                .Some(x) => Val.Big(x),
+                .None => Val.Nil,
+            }
+        },
+        "ncr" | "pat" | "idx" => {
+            if e.meru.len() == 0 { e.meru = meru_table() }
+            if name == "idx" {
+                need(args, 1, name, line)?
+                return Val.Big(uidx(e.meru, as_big(args[0].clone(), "idx's pattern", line)?))
+            }
+            let nmax = if name == "ncr" { 2u64 } else { 3u64 }
+            need(args, nmax, name, line)?
+            let n = as_num(args[0].clone(), "$name's n", line)?
+            let k = as_num(args[1].clone(), "$name's k", line)?
+            if n < 0.0 || k < 0.0 || n > 256.0 || n != floor(n) || k != floor(k) {
+                fail err(line, "$name: n and k should be whole numbers, n from 0 to 256")
+            }
+            if name == "ncr" { return Val.Big(uncr(e.meru, n.to_u64(), k.to_u64())) }
+            let i = as_big(args[2].clone(), "pat's index", line)?
+            let o: Option<U256> = upat(e.meru, n.to_u64(), k.to_u64(), i)
+            match o {
+                .Some(x) => Val.Big(x),
+                .None => fail err(line, "pat: index ${udec(i)} is not below ncr(${n.to_u64()}, ${k.to_u64()})"),
+            }
         },
         _ => fail err(line, "unknown function '$name'"),
     }

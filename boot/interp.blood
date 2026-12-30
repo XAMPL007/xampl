@@ -23,6 +23,7 @@ pub enum Val {
     Ten(Tensor),
     Fun(u64),
     Big(U256),
+    Kot(u8),
 }
 
 pub enum Flow {
@@ -44,6 +45,7 @@ pub struct Env {
     passed: u64,
     failed: u64,
     depth: u64,
+    meru: Vec<U256>,
 }
 
 pub fn num_text(x: f64) -> str {
@@ -61,6 +63,7 @@ pub fn show(v: Val) -> str {
         .Flag(b) => if b { "true" } else { "false" },
         .Fun(_) => "<fn>",
         .Big(x) => udec(x),
+        .Kot(k) => kot_name(k),
         .Ten(t) => {
             let s = "["
             let n = t.data.len()
@@ -84,6 +87,7 @@ pub fn type_name(v: Val) -> str {
         .Flag(_) => "bool",
         .Fun(_) => "fn",
         .Big(_) => "u256",
+        .Kot(_) => "kot",
         .Ten(_) => "tensor",
     }
 }
@@ -94,6 +98,7 @@ pub fn truthy(v: Val) -> bool {
         .Flag(b) => b,
         .Num(x) => x != 0.0,
         .Big(x) => !uis0(x),
+        .Kot(k) => k == KOT_TRUE,
         _ => true,
     }
 }
@@ -107,7 +112,9 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("PI", Val.Num(PI))
     g.insert("E", Val.Num(E))
     g.insert("EPS", Val.Num(std.f64.EPSILON))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0 }
+    g.insert("both", Val.Kot(KOT_BOTH))
+    g.insert("none", Val.Kot(KOT_NONE))
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [] }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio } {
@@ -155,7 +162,7 @@ pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
     if ty == "" { return }
     let tn = type_name(v)
     let want = if ty.starts_with("tensor") { "tensor" } else { ty.clone() }
-    if want != tn && !(want == "num" && tn == "num") {
+    if want != tn && !(want == "kot" && tn == "bool") {
         fail err(line, "$what should be $want but is $tn")
     }
 }
@@ -269,7 +276,10 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
         },
         "use" => Flow.Next,
         "assert" => {
-            if !truthy(eval(mut e, nd.kids[0])?) { fail err(nd.line, "assertion failed") }
+            let v = eval(mut e, nd.kids[0])?
+            if v is .Kot(KOT_BOTH) { fail err(nd.line, "ok got both: the evidence says yes and no (contradiction)") }
+            if v is .Kot(KOT_NONE) { fail err(nd.line, "ok got none: there is no evidence either way (unknown)") }
+            if !truthy(v) { fail err(nd.line, "assertion failed") }
             Flow.Next
         },
         "expr" => {
@@ -324,7 +334,10 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
         },
         "un" => {
             let v = eval(mut e, nd.kids[0])?
-            if nd.text == "!" { return Val.Flag(!truthy(v)) }
+            if nd.text == "!" {
+                if v is .Kot(k) { return Val.Kot(kot_not(k)) }
+                return Val.Flag(!truthy(v))
+            }
             match v {
                 .Num(x) => Val.Num(0.0 - x),
                 .Ten(t) => {
@@ -351,13 +364,18 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
 
 pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
     let op = nd.text.clone()
-    if op == "&&" {
-        if !truthy(eval(mut e, nd.kids[0])?) { return Val.Flag(false) }
-        return Val.Flag(truthy(eval(mut e, nd.kids[1])?))
-    }
-    if op == "||" {
-        if truthy(eval(mut e, nd.kids[0])?) { return Val.Flag(true) }
-        return Val.Flag(truthy(eval(mut e, nd.kids[1])?))
+    // && and || stop early on a plain false / true: that is also right in four-valued logic
+    if op == "&&" || op == "||" {
+        let a = eval(mut e, nd.kids[0])?
+        let ka = kot_bits(a)
+        if op == "&&" && ka == KOT_FALSE && !(a is .Kot(_)) { return Val.Flag(false) }
+        if op == "||" && ka == KOT_TRUE && !(a is .Kot(_)) { return Val.Flag(true) }
+        let b = eval(mut e, nd.kids[1])?
+        if a is .Kot(_) || b is .Kot(_) {
+            let kb = kot_bits(b)
+            return Val.Kot(if op == "&&" { kot_and(ka, kb) } else { kot_or(ka, kb) })
+        }
+        return Val.Flag(if op == "&&" { truthy(b) } else { truthy(b) })
     }
     let a = eval(mut e, nd.kids[0])?
     let b = eval(mut e, nd.kids[1])?
@@ -448,8 +466,9 @@ pub fn same(a: Val, b: Val) -> bool {
         .Nil => b is .Nil,
         .Num(x) => match b { .Num(y) => x == y, .Big(y) => if ufrom_num(x) is .Some(z) { ucmp(y, z) == 0 } else { false }, _ => false },
         .Text(s) => if b is .Text(t) { s == t } else { false },
-        .Flag(p) => if b is .Flag(q) { p == q } else { false },
+        .Flag(p) => match b { .Flag(q) => p == q, .Kot(j) => j == (if p { KOT_TRUE } else { KOT_FALSE }), _ => false },
         .Fun(f) => if b is .Fun(g) { f == g } else { false },
+        .Kot(k) => match b { .Kot(j) => k == j, .Flag(q) => k == (if q { KOT_TRUE } else { KOT_FALSE }), _ => false },
         .Big(x) => match b { .Big(y) => ucmp(x, y) == 0, .Num(y) => if ufrom_num(y) is .Some(z) { ucmp(x, z) == 0 } else { false }, _ => false },
         .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
     }
