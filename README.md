@@ -108,6 +108,28 @@ fn fact(n: num) -> num {
 print("fact(10) =", fact(10), " e =", exp(1), " ln 10 =", ln(10))
 ```
 
+## Native: Xampl writes its own .exe
+
+```bash
+bin/xampl build fib.xampl            # -> fib.exe, a 3-6 KB native Windows program
+bin/xampl build --test file.xampl    # native build that runs the test blocks
+```
+
+No C compiler, no LLVM, no linker. Xampl turns the program into x86-64 machine code and writes
+the Windows executable itself (`boot/native.blood`, `boot/x64.blood`). Types are worked out
+automatically, so numbers stay raw 64-bit floats in registers.
+
+**Functions that remember.** A pure function (no printing, no globals) that calls itself more
+than once gets an automatic cache keyed by the exact bits of its arguments. Same inputs, same
+output, so answers are bit-for-bit identical (checked: cache on vs off), while repeated work is
+skipped.
+
+| `fib(38)`, whole program incl. start-up | time |
+|---|---|
+| Python 3.13 | 4457 ms |
+| Xampl native, plain machine code | 569 ms |
+| Xampl native, functions that remember | **8-11 ms** |
+
 ---
 
 ## Getting started
@@ -150,6 +172,8 @@ xampl/
 │   ├── interp.blood     interpreter
 │   ├── builtins.blood   built-in functions
 │   ├── xmath.blood      exp, ln, pow, sin, cos, tanh, floor, round
+│   ├── native.blood     native compiler: tree -> x86-64, types, functions that remember
+│   ├── x64.blood        own assembler and Windows .exe writer
 │   └── quant.blood      quantization formats
 └── bin/                 build output (not in git)
 ```
@@ -172,7 +196,9 @@ Every file starts with a header saying what it is and how it fits.
 | Error messages with line numbers | ✅ |
 | Imports, lists of any value, maps | 🔜 |
 | Recall Store (code as memory) | 🔜 |
-| Vivid tier (hot code compiled to native) | 🔜 |
+| Native compile to .exe, no C compiler (`xampl build`) | ✅ numbers, text, functions, loops, tests |
+| Functions that remember (automatic exact caching) | ✅ |
+| Native tensors and quantization | 🔜 |
 | Self-hosting | 🔜 |
 
 ## Roadmap
