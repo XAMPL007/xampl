@@ -1,0 +1,68 @@
+# tests/rules.xampl: memory cases (sutra rules), sut blocks, values by role and `in` sets.
+
+#: fib by cases: the fixed values are more specific, so they win over the general case
+mem fib(0) -> num { ^ 0 }
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+
+#: a guard makes a case more specific than a plain one
+mem sign(x: num) -> str { ^ "zero" }
+mem sign(x: num) on x > 0 -> str { ^ "plus" }
+mem sign(x: num) on x < 0 -> str { ^ "minus" }
+
+#: ranges a..b (b not included), like rep
+mem grade(90..101) -> str { ^ "A" }
+mem grade(75..90) -> str { ^ "B" }
+mem grade(s: num) -> str { ^ "C" }
+
+#: among equally specific cases the later one wins (the later rule overrides)
+mem tag(n: num) on n > 0 -> str { ^ "positive" }
+mem tag(n: num) on n > 10 -> str { ^ "big" }
+
+#: sut: every memory inside carries the condition (anuvrtti)
+sut true {
+    mem half(n: num) on n % 2 == 0 -> num { ^ n / 2 }
+    mem half(n: num) -> num { ^ (n - 1) / 2 }
+}
+
+#: role names say what each value is
+mem area(h: num, w: num) -> num { ^ h * w }
+mem box(w: num, h: num, d: num) -> num { ^ w * h * d }
+
+pro "cases: specific wins" {
+    ok fib(0) == 0
+    ok fib(1) == 1
+    ok fib(20) == 6765
+    ok sign(5) == "plus"
+    ok sign(-2) == "minus"
+    ok sign(0) == "zero"
+    ok grade(95) == "A"
+    ok grade(80) == "B"
+    ok grade(10) == "C"
+}
+
+pro "cases: later wins among equals" {
+    ok tag(50) == "big"
+    ok tag(5) == "positive"
+}
+
+pro "sut block" {
+    ok half(10) == 5
+    ok half(7) == 3
+}
+
+pro "values by role" {
+    ok area(h: 3, w: 2) == 6
+    ok area(w: 2, h: 3) == 6
+    ok box(2, d: 4, h: 3) == 24
+}
+
+pro "in: sets by their ends" {
+    ok 5 in 0..10
+    ok !(10 in 0..10)
+    ok 3 in [1, 2, 3]
+    ok !(4 in [1, 2, 3])
+    ok "ell" in "hello"
+    vowel := "aeiou"
+    ok "e" in vowel
+}
