@@ -215,7 +215,7 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let t = as_ten(args[0].clone(), "quant's tensor", line)?
             let f = as_text(args[1].clone(), "quant's format", line)?
             if !is_format(f) {
-                fail err(line, "unknown format \"$f\" (use q8_0, q4_0, nf4, int3, int2, bf16; add + for a fitted scale, e.g. nf4+)")
+                fail err(line, "unknown format \"$f\" (use dvi/int2, tri/int3, chatur/nf4, sama/q4_0, ashta/q8_0, ardha/bf16; add ~ for a fitted scale, e.g. chatur~)")
             }
             Val.Ten(Tensor { data: quantize(t.data, f), fmt: f })
         },

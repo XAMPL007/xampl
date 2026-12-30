@@ -14,6 +14,17 @@ namespace xampl
 //   int2     32      2.5        4 symmetric levels (-1.5..1.5) * absmax/1.5
 // Bits/weight include the per-block scale.
 //
+// Names: every format has a Xampl name and its common name; both work everywhere and mean the
+// same bits (the common names keep models readable by other tools' users):
+//   dvi    (द्वि  "dvi",     two)        = int2
+//   tri    (त्रि  "tri",     three)      = int3
+//   chatur (चतुर् "cha-tur", four)       = nf4   (4 bits, levels shaped like the bell curve)
+//   sama   (सम   "sa-ma",   even)       = q4_0  (4 bits, evenly spaced levels)
+//   ashta  (अष्ट  "ash-ta",  eight)      = q8_0
+//   ardha  (अर्ध  "ar-dha",  half)       = bf16
+//   rasa   (रस   "ra-sa",   essence)    every block picks its own format (see rasa below)
+//   a "~" after a name (said "yukta", युक्त, fitted) fits the scale: chatur~ = nf4+
+//
 // Our own additions (ideas from the papers, code written here):
 //   FMT+     any format with a "+" (q4_0+, nf4+, int3+, int2+, q8_0+): the same bits, but each
 //            block's scale is fitted: a few smaller scales are tried and the one with the least
@@ -32,7 +43,24 @@ pub fn nf4_levels() -> Vec<f64> {
      0.44070982933044434, 0.5626170039176941, 0.7229568362236023, 1.0]
 }
 
-pub fn format_bits(fmt: str) -> f64 {
+// the common name of a format, for any of its names ("chatur~" -> "nf4+"); others unchanged
+pub fn fmt_std(fmt: str) -> str {
+    let fit = fmt.ends_with("~") || fmt.ends_with("+")
+    let base = if fit { fmt[0..fmt.len() - 1].clone() } else { fmt.clone() }
+    let b = match base {
+        "dvi" => "int2",
+        "tri" => "int3",
+        "chatur" => "nf4",
+        "sama" => "q4_0",
+        "ashta" => "q8_0",
+        "ardha" => "bf16",
+        _ => base.clone(),
+    }
+    if fit { "$b+" } else { b }
+}
+
+pub fn format_bits(fmt0: str) -> f64 {
+    let fmt = fmt_std(fmt0)
     if fmt.starts_with("rasa ") { return std.num.parse_f64(fmt[5..fmt.len()].clone()) ?? 64.0 }
     if fmt.ends_with("+") { return format_bits(fmt[0..fmt.len() - 1].clone()) }
     match fmt {
@@ -47,7 +75,8 @@ pub fn format_bits(fmt: str) -> f64 {
 }
 
 // a format quant() accepts by name (rasa is made only by rasa())
-pub fn is_format(fmt: str) -> bool {
+pub fn is_format(fmt0: str) -> bool {
+    let fmt = fmt_std(fmt0)
     if fmt.starts_with("rasa") || fmt == "bf16+" || fmt == "f16+" { return false }
     format_bits(fmt) < 64.0
 }
@@ -144,7 +173,8 @@ pub fn to_bf16(v: f64) -> f64 {
     std.f32.from_bits(r).to_f64()
 }
 
-pub fn quantize(x: [f64], fmt: str) -> Vec<f64> {
+pub fn quantize(x: [f64], fmt0: str) -> Vec<f64> {
+    let fmt = fmt_std(fmt0)
     let n = x.len()
     let out: Vec<f64> = Vec.with_capacity(n)
     if fmt == "bf16" || fmt == "f16" {
@@ -278,4 +308,8 @@ test "fitted scales and rasa" {
     let er = qerr(x, 0, r, none)
     assert er < qerr(x, 0, quantize(x, "nf4"), none) && er < qerr(x, 0, quantize(x, "q4_0"), none)
     assert format_bits("rasa 4.25") == 4.25 && format_bits("nf4+") == 4.5
+    // both names of a format give the very same values
+    assert fmt_std("chatur~") == "nf4+" && fmt_std("sama") == "q4_0" && fmt_std("ashta") == "q8_0" && fmt_std("q4_0") == "q4_0"
+    assert qerr(x, 0, quantize(x, "chatur~"), none) == qerr(x, 0, quantize(x, "nf4+"), none)
+    assert format_bits("tri") == 3.5 && is_format("dvi~") && !is_format("ardha~")
 }
