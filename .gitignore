@@ -1,0 +1,6 @@
+# .gitignore: build output and temporary files stay out of git.
+bin/
+build/
+*.exe
+*.part
+.blood/

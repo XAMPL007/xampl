@@ -1,0 +1,2 @@
+# .gitattributes: store all text with LF line endings.
+* text=auto eol=lf
