@@ -76,6 +76,9 @@ pub struct Gen {
     epi: u64,
     changed: bool,
     l_n2s: u64,
+    l_inc: u64,
+    l_dec: u64,
+    l_new: u64,
     l_cat: u64,
     l_err: u64,
     c_one: u64,
@@ -107,7 +110,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> 
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
-        cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_cat: 0, l_err: 0,
+        cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_assert: 0,
@@ -161,8 +164,8 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.c_abs = rd_u64(mut g.a, 9223372036854775807)
     g.c_1e15 = rd_f64(mut g.a, 1e15)
     g.c_invln2 = rd_f64(mut g.a, 1.4426950408889634)
-    g.s_true = rd_str(mut g.a, "true")
-    g.s_false = rd_str(mut g.a, "false")
+    g.s_true = rd_rcstr(mut g.a, "true")
+    g.s_false = rd_rcstr(mut g.a, "false")
     g.s_space = rd_str(mut g.a, " ")
     g.f_s = rd_str(mut g.a, "%s")
     g.f_sp = rd_str(mut g.a, " %s")
@@ -181,6 +184,9 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         g.fn_label.insert(nm.clone(), l)
     }
     g.l_n2s = new_label(mut g.a)
+    g.l_inc = new_label(mut g.a)
+    g.l_dec = new_label(mut g.a)
+    g.l_new = new_label(mut g.a)
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
     emit_helpers(mut g)
@@ -258,6 +264,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
         memo_enter(mut g, nm, np, d_e)
     }
     gen_stmt(mut g, f.kids[np])?
+    drop_scope(mut g, 0)
     bs(mut g.a, [0x66, 0x0F, 0x57, 0xC0])
     place(mut g.a, g.epi)
     if memo { memo_leave(mut g, np, d_e) }
@@ -414,7 +421,86 @@ pub fn self_calls(g: Gen, n: u64, me: str) -> u64 {
 }
 
 // ---------------------------------------------------------------- run-time helpers (machine code)
+// ---------------------------------------------------------------- text memory (counted)
+// Every text value has a 16-byte header before its bytes: [count][0]. Literals live in .rdata
+// with count 2^62 and are never changed or freed. Each text expression gives one owned
+// reference; reading a name adds one (inc); a name that changes, a block that ends, a ^ and the
+// end of a memory release their references (dec); at 0 the memory goes back to free.
+
+pub fn emit_rc_helpers(mut g: Gen) {
+    // inc(p in rcx): leaf; changes only rax and flags
+    place(mut g.a, g.l_inc)
+    let i_done = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x85, 0xC9])
+    jcc(mut g.a, 4, i_done)
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E])
+    jcc(mut g.a, 2, i_done)
+    bs(mut g.a, [0x48, 0xFF, 0x41, 0xF0])
+    place(mut g.a, i_done)
+    bs(mut g.a, [0xC3])
+    // dec(p in rcx): frees at 0; keeps xmm0
+    place(mut g.a, g.l_dec)
+    let d_done = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x85, 0xC9])
+    jcc(mut g.a, 4, d_done)
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E])
+    jcc(mut g.a, 2, d_done)
+    bs(mut g.a, [0x48, 0xFF, 0x49, 0xF0])
+    jcc(mut g.a, 5, d_done)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30])
+    bs(mut g.a, [0xF2, 0x0F, 0x11, 0x45, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
+    call_imp(mut g.a, I_FREE)
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x45, 0xF8, 0xC9])
+    place(mut g.a, d_done)
+    bs(mut g.a, [0xC3])
+    // new(size in rcx) -> rax: count 1
+    place(mut g.a, g.l_new)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10])
+    call_imp(mut g.a, I_MALLOC)
+    bs(mut g.a, [0x48, 0xC7, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0x08, 0x00, 0x00, 0x00, 0x00,
+                 0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+}
+
+// release the text in xmm0 (xmm0 is kept)
+pub fn drop_x0(mut g: Gen, t: u8) {
+    if t != TS { return }
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
+    call_label(mut g.a, g.l_dec)
+}
+
+pub fn drop_slot(mut g: Gen, t: u8, d: i64) {
+    if t != TS { return }
+    rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    call_label(mut g.a, g.l_dec)
+}
+
+pub fn drop_global(mut g: Gen, t: u8, off: u64) {
+    if t != TS { return }
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, off)
+    call_label(mut g.a, g.l_dec)
+}
+
+// one more owner for the text in xmm0
+pub fn inc_x0(mut g: Gen, t: u8) {
+    if t != TS { return }
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
+    call_label(mut g.a, g.l_inc)
+}
+
+// release the text names of scope i (emitted where the scope ends, or before a ^)
+pub fn drop_scope(mut g: Gen, i: u64) {
+    let names = g.sc_ty[i].keys()
+    for nm in names {
+        let t = g.sc_ty[i].lookup(nm) ?? TU
+        if t == TS {
+            let d = g.sc_disp[i].lookup(nm) ?? 0
+            drop_slot(mut g, t, d)
+        }
+    }
+}
+
 pub fn emit_helpers(mut g: Gen) {
+    emit_rc_helpers(mut g)
     // num_to_str(x) -> text: whole numbers as integers, others as the shortest exact decimal
     place(mut g.a, g.l_n2s)
     let fp = prologue(mut g.a)
@@ -422,7 +508,7 @@ pub fn emit_helpers(mut g: Gen) {
     movsd_load(mut g.a, 0, 16)
     movsd_store(mut g.a, 0, -8)
     bs(mut g.a, [0xB9, 40, 0, 0, 0])
-    call_imp(mut g.a, I_MALLOC)
+    call_label(mut g.a, g.l_new)
     rbp_op(mut g.a, [0x48, 0x89], 0, -16)
     let l_non = new_label(mut g.a)
     let l_done = new_label(mut g.a)
@@ -514,7 +600,7 @@ pub fn emit_helpers(mut g: Gen) {
     call_imp(mut g.a, I_STRLEN)
     rbp_op(mut g.a, [0x48, 0x03], 0, -8)
     bs(mut g.a, [0x48, 0x8D, 0x48, 0x01])
-    call_imp(mut g.a, I_MALLOC)
+    call_label(mut g.a, g.l_new)
     rbp_op(mut g.a, [0x48, 0x89], 0, -16)
     bs(mut g.a, [0x48, 0x89, 0xC1])
     rbp_op(mut g.a, [0x48, 0x8B], 2, 16)
@@ -651,10 +737,14 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                     o
                 }
                 set_global_type(mut g, nd.text, ty, nd.line)?
+                drop_global(mut g, ty, off)
                 sse_rip(mut g.a, 0xF2, 0x11, 0, SEC_DATA, off)
             } else {
-                let d = new_slot(mut g)
                 let top = g.sc_disp.len() - 1
+                if g.sc_disp[top].lookup(nd.text) is .Some(od) {
+                    drop_slot(mut g, g.sc_ty[top].lookup(nd.text) ?? TU, od)
+                }
+                let d = new_slot(mut g)
                 g.sc_disp[top].insert(nd.text.clone(), d)
                 g.sc_ty[top].insert(nd.text.clone(), ty)
                 movsd_store(mut g.a, 0, d)
@@ -669,9 +759,11 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 } else {
                     want(g, t, vt, "'${nd.text}'", nd.line)?
                 }
+                drop_slot(mut g, t, d)
                 movsd_store(mut g.a, 0, d)
             } else if g.g_off.lookup(nd.text) is .Some(off) {
                 set_global_type(mut g, nd.text, t, nd.line)?
+                drop_global(mut g, t, off)
                 sse_rip(mut g.a, 0xF2, 0x11, 0, SEC_DATA, off)
             } else if g.last {
                 fail err(nd.line, "'${nd.text}' was never kept (use :=)")
@@ -688,6 +780,12 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             } else {
                 gen_expr(mut g, nd.kids[0])?
             }
+            // every text name of the memory lets go (the given value keeps its own reference)
+            let sc = g.sc_disp.len()
+            while sc > 0 {
+                sc -= 1
+                drop_scope(mut g, sc)
+            }
             let cur = g.fn_ret.lookup(g.cur_fn) ?? TU
             if cur == TU && t != TU {
                 g.fn_ret.insert(g.cur_fn.clone(), t)
@@ -699,6 +797,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         },
         "if" => {
             let t = gen_expr(mut g, nd.kids[0])?
+            drop_x0(mut g, t)
             let l_else = new_label(mut g.a)
             jfalsy(mut g, t, l_else)
             gen_stmt(mut g, nd.kids[1])?
@@ -717,6 +816,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let l_end = new_label(mut g.a)
             place(mut g.a, l_top)
             let t = gen_expr(mut g, nd.kids[0])?
+            drop_x0(mut g, t)
             jfalsy(mut g, t, l_end)
             gen_stmt(mut g, nd.kids[1])?
             jmp(mut g.a, l_top)
@@ -782,13 +882,15 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         },
         "assert" => {
             let t = gen_expr(mut g, nd.kids[0])?
+            drop_x0(mut g, t)
             let l_ok = new_label(mut g.a)
             jtruthy(mut g, t, l_ok)
             emit_fail(mut g, nd.line, g.m_assert)
             place(mut g.a, l_ok)
         },
         "expr" => {
-            let _ = gen_expr(mut g, nd.kids[0])?
+            let t = gen_expr(mut g, nd.kids[0])?
+            drop_x0(mut g, t)
         },
         _ => fail err(nd.line, "'${nd.kind}' is not available in native builds yet"),
     }
@@ -818,7 +920,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             TB
         },
         "str" => {
-            let off = rd_str(mut g.a, nd.text)
+            let off = rd_rcstr(mut g.a, nd.text)
             rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, off)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
             TS
@@ -827,6 +929,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             let (d, t, depth) = lookup_local(g, nd.text)
             if depth != NONE {
                 movsd_load(mut g.a, 0, d)
+                inc_x0(mut g, t)
                 return t
             }
             if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" {
@@ -836,7 +939,9 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             }
             if g.g_off.lookup(nd.text) is .Some(off) {
                 sse_rip(mut g.a, 0xF2, 0x10, 0, SEC_DATA, off)
-                return g.g_ty.lookup(nd.text) ?? TU
+                let gt = g.g_ty.lookup(nd.text) ?? TU
+                inc_x0(mut g, gt)
+                return gt
             }
             if g.last { fail err(nd.line, "unknown name '${nd.text}'") }
             TU
@@ -845,6 +950,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             let t = gen_expr(mut g, nd.kids[0])?
             if nd.text == "!" {
                 if t == TS {
+                    drop_x0(mut g, t)
                     movsd_rd(mut g.a, 0, g.c_zero)
                 } else {
                     // 1 when x == 0 (ordered)
@@ -875,8 +981,10 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let l_short = new_label(mut g.a)
         let l_end = new_label(mut g.a)
         let ta = gen_expr(mut g, nd.kids[0])?
+        drop_x0(mut g, ta)
         if op == "&&" { jfalsy(mut g, ta, l_short) } else { jtruthy(mut g, ta, l_short) }
         let tb = gen_expr(mut g, nd.kids[1])?
+        drop_x0(mut g, tb)
         if op == "&&" { jfalsy(mut g, tb, l_short) } else { jtruthy(mut g, tb, l_short) }
         movsd_rd(mut g.a, 0, if op == "&&" { g.c_one } else { g.c_zero })
         jmp(mut g.a, l_end)
@@ -897,11 +1005,16 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         movsd_load(mut g.a, 0, sa)
         to_text(mut g, ta)
         sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        movsd_store(mut g.a, 0, sa)
         movsd_load(mut g.a, 0, sb)
         sse_rsp(mut g.a, 0xF2, 0x11, 0, 8)
         call_label(mut g.a, g.l_cat)
+        drop_slot(mut g, TS, sa)
+        drop_slot(mut g, TS, sb)
         return TS
     }
+    let sb2 = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb2)
     bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
     movsd_load(mut g.a, 0, sa)
     if op == "==" || op == "!=" {
@@ -910,9 +1023,13 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             call_imp(mut g.a, I_STRCMP)
             bs(mut g.a, [0x85, 0xC0, 0x0F, if op == "==" { 0x94 } else { 0x95 }, 0xC0])
             al_to_num(mut g)
+            drop_slot(mut g, TS, sa)
+            drop_slot(mut g, TS, sb2)
             return TB
         }
         if (ta == TS) != (tb == TS) && ta != TU && tb != TU {
+            drop_slot(mut g, ta, sa)
+            drop_slot(mut g, tb, sb2)
             movsd_rd(mut g.a, 0, if op == "==" { g.c_zero } else { g.c_one })
             return TB
         }
@@ -1026,6 +1143,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             }
             rip_op(mut g.a, [0x48, 0x8D], 1, SEC_RDATA, g.f_nl)
             call_imp(mut g.a, I_PRINTF)
+            for sl in slots { drop_slot(mut g, TS, sl) }
             TV
         },
         "str" => {
@@ -1038,9 +1156,12 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
             want(g, t, TS, "len's value", line)?
+            let sl = new_slot(mut g)
+            movsd_store(mut g.a, 0, sl)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
             call_imp(mut g.a, I_STRLEN)
             bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            drop_slot(mut g, t, sl)
             TN
         },
         "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh" | "sigmoid" => {
@@ -1112,6 +1233,7 @@ pub fn need_n(got: u64, n: u64, name: str, line: u64) fails { XErr } {
 }
 
 pub fn pop_scope(mut g: Gen) {
+    drop_scope(mut g, g.sc_disp.len() - 1)
     let d = g.sc_disp.pop() ?? Map.new()
     let t = g.sc_ty.pop() ?? Map.new()
 }
