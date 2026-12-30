@@ -121,7 +121,7 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 | Text | `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t)` |
 | Lists | `["a", 1]` any values; `push(xs, v) sort(xs) glue(xs, sep) len xs[i] in`, `rep x in xs {}`; `seed(n) rand(n)` |
 | System (`.rite` only, else X0303) | `cmd(argv)` → `[code, out, err, ms]`, `cmdin(dir, argv)`, `cmds(list)` (parallel), `xcheck(p) xrun(p) xtest(p)` (inside, no new program), `fread fwrite files(dir, ending) exists env now() args() bye(code)` |
-| Quantization | `quant(t, fmt)` with fmt `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"`, `bits(q)`, `fmt(q)` |
+| Quantization | `quant(t, fmt)` with fmt `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"` (add `+` for a fitted scale: `"nf4+"`), `rasa(t, bits, imp)` mixed formats per block to a bit budget (`imp` a tensor of importance or `1`), `bits(q)`, `fmt(q)` |
 
 `round` is half away from zero. `randn(n, seed)` is repeatable for the same seed.
 `quant` returns the dequantized values, so `mse(w, quant(w, "q4_0"))` is the error of that format.

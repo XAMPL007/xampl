@@ -293,6 +293,20 @@ on join(a, b) == both { say("check the sources") }
 
 *Why "kot":* from koṭi, a corner: four corners of truth.
 
+## Quantization: quant, fitted scales, rasa
+
+| Word | Meaning |
+|---|---|
+| `quant(t, "nf4")` | the values after 4-bit NormalFloat quantization (also q8_0 q4_0 int3 int2 bf16) |
+| `quant(t, "nf4+")` | the same bits, each block's scale fitted to the least error instead of its largest value |
+| `rasa(t, 4.5, 1)` | a soup of formats: each block of 32 picks int2, int3, nf4 or q8_0 so the whole meets 4.5 bits per weight with the least error |
+| `rasa(t, 4.5, imp)` | the same, weighing each value's error by `imp` (how much it matters), so important weights get more bits |
+| `bits(q)`, `fmt(q)` | bits per weight really used (scales and tags included), the format's name |
+
+*Why "rasa":* Sanskrit for essence, and for juice or soup: many formats mixed into one.
+Measured on 65,536 heavy-tailed weights at 4.5 bits: nf4 19.5 dB, nf4+ 19.85 dB, rasa 20.87 dB
+(27% less error); with importance weights the weighted error is 41% below nf4.
+
 ## Text, lists and .rite scripts
 
 | Word | Meaning |
