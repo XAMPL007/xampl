@@ -181,7 +181,11 @@ bin/xampl test std/nn.xampl         # run a file's proofs
 bin/xampl speed big.xampl           # lines per second, one core and all cores
 bin/xampl check examples/modules.xampl --json   # every mistake at once, as JSON
 bin/xampl guide                     # the whole language on one page
-bash tools/test.sh                  # run every test in the repo
+bash tools/test.sh                  # every test, the docs proofs and the conformance suite
+bash tools/conform.sh               # the conformance suite alone (interpreter vs native too)
+python tools/fuzz.py diff 300       # random programs: interpreter and native must agree
+python tools/fuzz.py read 600       # damaged files: the checker must never crash
+bash tools/gate.sh                  # speed gate: fails if anything got slower
 ```
 
 ---
@@ -193,6 +197,8 @@ xampl/
 ├── README.md            you are here
 ├── AGENTS.md            the whole language on one page, for AI coding agents
 ├── docs/
+│   ├── core.lore        the core rules of Xampl, each with a proof that runs (core.md is its copy)
+│   ├── lore.lore        .lore, Xampl's own document files
 │   ├── WORDS.md         the word library: every word, its meaning and why
 │   ├── VAIDIK.md        ideas from Vedic logic and mathematics, and their sources
 │   ├── SPEC.md          the language specification (v0 draft)
@@ -210,9 +216,13 @@ xampl/
 │   ├── u256.xampl       proofs for u256 (checked against Python)
 │   ├── vaidik.xampl     proofs for kot, Nikhilam, Kuṭṭaka, Piṅgala
 │   └── rules.xampl      proofs for memory cases, sut, roles and in
+├── conformance/         the tests every Xampl implementation must pass (*.halo, README.lore)
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
 │   ├── test.sh          runs every test in the repo
+│   ├── conform.sh       runs conformance/ (check errors, output, stops, native = run)
+│   ├── fuzz.py          random programs and damaged files
+│   ├── gate.sh          the speed gate (gate.base holds the numbers to beat)
 │   └── dist.sh          packages the release zip
 ├── boot/                the bootstrap engine (Blood), to be replaced by Xampl itself
 │   ├── README.md        what each boot file does
@@ -233,6 +243,7 @@ xampl/
 │   ├── x64.blood        own assembler and Windows .exe writer
 │   ├── u256.blood       exact 256-bit numbers: math, bit tools, pnext, Nikhilam, Kuṭṭaka, Piṅgala
 │   ├── kot.blood        four-valued truth: true, false, both, none
+│   ├── lore.blood       .lore documents: one-pass reader, code blocks run as Xampl
 │   └── quant.blood      quantization formats
 └── bin/                 build output (not in git)
 ```

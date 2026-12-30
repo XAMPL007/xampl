@@ -25,7 +25,10 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Imports (`rem "std/nn"`) | ✅ done |
 | Vedic ideas (docs/VAIDIK.md): `kot` four-valued truth, Nikhilam powmod (41x), Kuṭṭaka `gcd inv kut`, Piṅgala `ncr pat idx` | ✅ done |
 | Sūtra rules: memory cases (specific wins, later wins among equals), `sut` blocks, values by role, `in` | ✅ done (interpreter) |
-| Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ next |
+| Foundation: `docs/core.lore` (the rules, each with a running proof), `conformance/` (21 files, err/out/stop/native expectations), `tools/fuzz.py` (random programs: interpreter vs native; damaged files: the reader never crashes), `tools/gate.sh` (speed gate) | ✅ done |
+| `.lore` documents, `.xa` and `.halo` file names | ✅ done |
+| Foundation next: red-green query engine, one middle form (XIR), memory model, types | ❌ next |
+| Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ later |
 | Lists of any value, maps, text functions | ❌ |
 | Recall Store (code as memory) | ❌ designed in `docs/SPEC.md` |
 | GPU | ❌ |

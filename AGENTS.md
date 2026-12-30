@@ -49,6 +49,13 @@ test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok
 | X0200 | unknown name | X0402 | `ok` failed |
 | X0500 | not available in native builds yet | X0403 / X0404 | loop / recursion limit |
 
+## Files
+
+`.xa` source (short name), `.xampl` source (always accepted), `.halo` proof files, `.lore` docs.
+A `.lore` is strict Markdown whose ```` ```xampl ```` blocks are real code: `xampl test x.lore`
+runs them (```` ```xampl sketch ```` blocks are shown only). `xampl lore check|toc|md FILE.lore`.
+The core rules: `docs/core.lore`. The tests every implementation must pass: `conformance/`.
+
 ## Syntax
 
 ```xampl
