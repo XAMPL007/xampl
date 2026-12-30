@@ -303,6 +303,8 @@ on join(a, b) == both { say("check the sources") }
 | `push sort glue seed rand` | list words (every file); `xs <- push(xs, v)` adds in place |
 | `.rite` | a script file: the only kind that may use system words |
 | `cmd cmdin cmds` | run a program, run it in a folder, run many at once |
+| `xcheck xrun xtest` | check, run or test a file inside the script: no program start |
+| `--grip` | prints each junction barrier's friction f = μN after a script |
 | `fread fwrite files exists env now args bye` | files, environment, time, the script's words, the exit code |
 
 Every word with an example: [rite.lore](rite.lore). A system word outside a `.rite` is X0303.

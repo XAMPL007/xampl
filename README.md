@@ -187,6 +187,7 @@ bin/xampl tools/conform.rite        # the conformance suite alone (interpreter v
 bin/xampl tools/fuzz.rite diff 300  # random programs: interpreter and native must agree
 bin/xampl tools/fuzz.rite read 800  # damaged files: the checker must never crash
 bin/xampl tools/gate.rite           # speed and memory gate: fails if anything got slower
+bin/xampl --grip tools/test.rite    # friction at every junction barrier (f = μN), costliest first
 ```
 
 ---

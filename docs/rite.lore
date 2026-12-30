@@ -27,6 +27,7 @@ bin/xampl tools/fuzz.rite read 800 5   words after the file are the script's arg
 | `cmd(argv)` | runs a program: `[exit code, output, error output, milliseconds]` |
 | `cmdin(dir, argv)` | the same, run inside folder `dir` |
 | `cmds(list)` | runs many programs at once (one argv each): a list of results like `cmd`'s |
+| `xcheck(p)`, `xrun(p)`, `xtest(p)` | `xampl check`, `run` or `test` done inside this program, with no new program started: a result like `cmd`'s (the program run gets no system words) |
 | `fread(p)`, `fwrite(p, t)` | a file's text; writes text to a file |
 | `files(dir, ending)` | the files in `dir` whose names end with `ending`, sorted |
 | `exists(p)` | is there a readable file at `p` |
@@ -36,6 +37,31 @@ bin/xampl tools/fuzz.rite read 800 5   words after the file are the script's arg
 | `bye(code)` | ends the script with this exit code |
 
 A system word in any other file stops with X0303.
+
+## Grip: friction at junction barriers (f = μN)
+
+Every system word crosses a junction barrier: from the script into a new program, into a file,
+into a folder. Like friction between two surfaces, each crossing costs f = μN: μ is how rough the
+barrier is (ms per crossing) and N is how many crossings press through it. `--grip` prints the
+table after the script ends, the costliest barrier first:
+
+```text
+bin/xampl --grip tools/conform.rite
+grip (f = μN)        N     μs cold ms   μk warm ms   f ms     bad
+  program batch      10         12.0         17.6    170.6      0%
+  inside check       26          0.5          0.4     10.3      0%
+  inside run         26          0.2          0.1      3.1      0%
+```
+
+- μs (cold, static friction) is the first crossing; μk (warm, moving friction) is the mean of the
+  rest. Starting costs more than keeping going: a cold program start is ~47 ms on Windows.
+- Lower N: cross fewer times. `cmds` starts many programs side by side (~7 ms each).
+- Lower μ: smooth the barrier. `xcheck`, `xrun` and `xtest` stay inside: 0.1 to 0.5 ms each.
+- Grip also holds: a barrier is where bad input is stopped (`bad` counts failed crossings). A
+  separate program is the strongest barrier, since a crash stays inside it, so the tools take
+  `--apart` to run every file in its own program again when that matters more than speed.
+
+The repo's tools went from 8.8 s (bash) to 0.9 s (`.rite` with `cmds`) to 0.5 s (inside).
 
 ## Text and list words (every file)
 

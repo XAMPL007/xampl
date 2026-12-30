@@ -52,7 +52,8 @@ test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok
 ## Files
 
 `.xa` source (short name), `.xampl` source (always accepted), `.halo` proof files, `.lore` docs,
-`.rite` scripts (the only files that may use system words; run with `xampl FILE.rite args...`).
+`.rite` scripts (the only files that may use system words; run with `xampl FILE.rite args...`;
+`xampl --grip FILE.rite` prints each junction's friction, f = μN, see docs/rite.lore).
 A `.lore` is strict Markdown whose ```` ```xampl ```` blocks are real code: `xampl test x.lore`
 runs them (```` ```xampl sketch ```` blocks are shown only). `xampl lore check|toc|md FILE.lore`.
 The core rules: `docs/core.lore`. The tests every implementation must pass: `conformance/`.
@@ -119,7 +120,7 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 | kot | `kot(x)`, `join(a, b)`, `meet(a, b)`, constants `both none` |
 | Text | `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t)` |
 | Lists | `["a", 1]` any values; `push(xs, v) sort(xs) glue(xs, sep) len xs[i] in`, `rep x in xs {}`; `seed(n) rand(n)` |
-| System (`.rite` only, else X0303) | `cmd(argv)` → `[code, out, err, ms]`, `cmdin(dir, argv)`, `cmds(list)` (parallel), `fread fwrite files(dir, ending) exists env now() args() bye(code)` |
+| System (`.rite` only, else X0303) | `cmd(argv)` → `[code, out, err, ms]`, `cmdin(dir, argv)`, `cmds(list)` (parallel), `xcheck(p) xrun(p) xtest(p)` (inside, no new program), `fread fwrite files(dir, ending) exists env now() args() bye(code)` |
 | Quantization | `quant(t, fmt)` with fmt `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"`, `bits(q)`, `fmt(q)` |
 
 `round` is half away from zero. `randn(n, seed)` is repeatable for the same seed.
