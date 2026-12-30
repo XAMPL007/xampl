@@ -34,7 +34,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Foundation next: red-green query engine, one middle form (XIR), memory model, types | ❌ next |
 | Vedic ideas next: five-member proofs, pramāṇa tags, limited types, krama cache hashes | ❌ later |
 | Lists of any value, maps, text functions | ❌ |
-| Recall Store (code as memory) | ❌ designed in `docs/SPEC.md` |
+| Recall Store (code as memory) | ❌ designed in `docs/vision.lore` |
 | GPU | ❌ |
 | Self-hosting | ❌ |
 

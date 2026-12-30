@@ -30,7 +30,8 @@ bin/xampl tools/fuzz.rite read 800 5   words after the file are the script's arg
 | `xcheck(p)`, `xrun(p)`, `xtest(p)` | `xampl check`, `run` or `test` done inside this program, with no new program started: a result like `cmd`'s (the program run gets no system words) |
 | `fread(p)`, `fwrite(p, t)` | a file's text; writes text to a file |
 | `files(dir, ending)` | the files in `dir` whose names end with `ending`, sorted |
-| `exists(p)` | is there a readable file at `p` |
+| `exists(p)` | is there a file or folder at `p` |
+| `nest(p)` | makes folder `p` and any missing folders above it; true when it is there |
 | `env(name)` | an environment value, or `""` |
 | `now()` | milliseconds (for timing) |
 | `args()` | the words after the script's name on the command line |

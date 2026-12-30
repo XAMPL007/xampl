@@ -204,7 +204,7 @@ xampl/
 │   ├── rite.lore        .rite, Xampl's own script files, and the text, list and system words
 │   ├── WORDS.md         the word library: every word, its meaning and why
 │   ├── VAIDIK.md        ideas from Vedic logic and mathematics, and their sources
-│   ├── SPEC.md          the language specification (v0 draft)
+│   ├── vision.lore      the first idea: code as memory, the Recall Store (not built yet)
 │   └── STATUS.md        what works, measured numbers, what needs to be done
 ├── examples/            small programs that show the language
 │   ├── hello.xampl      a first tour: memories, recursion, math, loops, proofs

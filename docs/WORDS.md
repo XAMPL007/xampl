@@ -331,7 +331,7 @@ Measured on 65,536 heavy-tailed weights at 4.5 bits: chatur 19.5 dB, chatur~ 19.
 | `cmd cmdin cmds` | run a program, run it in a folder, run many at once |
 | `xcheck xrun xtest` | check, run or test a file inside the script: no program start |
 | `--grip` | prints each junction barrier's friction f = μN after a script |
-| `fread fwrite files exists env now args bye` | files, environment, time, the script's words, the exit code |
+| `fread fwrite files exists nest env now args bye` | files, environment, time, the script's words, the exit code |
 
 Every word with an example: [rite.lore](rite.lore). A system word outside a `.rite` is X0303.
 
