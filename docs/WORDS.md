@@ -295,17 +295,29 @@ on join(a, b) == both { say("check the sources") }
 
 ## Quantization: quant, fitted scales, rasa
 
+Every format has a Sanskrit name (said as written) and its common name; both work everywhere and
+give the very same values, so models stay readable for people who know the common names.
+
+| Name | Sanskrit | Said | Meaning | Common name | Bits |
+|---|---|---|---|---|---|
+| `dvi` | द्वि | dvi | two | int2 | 2.5 |
+| `tri` | त्रि | tri | three | int3 | 3.5 |
+| `chatur` | चतुर् | cha-tur | four: levels shaped like the bell curve | nf4 | 4.5 |
+| `sama` | सम | sa-ma | even: evenly spaced 4-bit levels | q4_0 | 4.5 |
+| `ashta` | अष्ट | ash-ta | eight | q8_0 | 8.5 |
+| `ardha` | अर्ध | ar-dha | half (half-size floats) | bf16 | 16 |
+| `~` after a name | युक्त | yuk-ta | fitted: each block's scale fitted to the least error | `+` | same |
+| `rasa` | रस | ra-sa | essence, soup: each block picks its own format | (ours) | your budget |
+
 | Word | Meaning |
 |---|---|
-| `quant(t, "nf4")` | the values after 4-bit NormalFloat quantization (also q8_0 q4_0 int3 int2 bf16) |
-| `quant(t, "nf4+")` | the same bits, each block's scale fitted to the least error instead of its largest value |
-| `rasa(t, 4.5, 1)` | a soup of formats: each block of 32 picks int2, int3, nf4 or q8_0 so the whole meets 4.5 bits per weight with the least error |
+| `quant(t, "chatur")` | the values after quantization in that format |
+| `rasa(t, 4.5, 1)` | each block of 32 picks dvi, tri, chatur or ashta so the whole meets 4.5 bits per weight with the least error |
 | `rasa(t, 4.5, imp)` | the same, weighing each value's error by `imp` (how much it matters), so important weights get more bits |
 | `bits(q)`, `fmt(q)` | bits per weight really used (scales and tags included), the format's name |
 
-*Why "rasa":* Sanskrit for essence, and for juice or soup: many formats mixed into one.
-Measured on 65,536 heavy-tailed weights at 4.5 bits: nf4 19.5 dB, nf4+ 19.85 dB, rasa 20.87 dB
-(27% less error); with importance weights the weighted error is 41% below nf4.
+Measured on 65,536 heavy-tailed weights at 4.5 bits: chatur 19.5 dB, chatur~ 19.85 dB, rasa
+20.87 dB (27% less error); with importance weights the weighted error is 41% below chatur.
 
 ## Text, lists and .rite scripts
 
