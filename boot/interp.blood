@@ -24,6 +24,7 @@ pub enum Val {
     Fun(u64),
     Big(U256),
     Kot(u8),
+    List(Vec<Val>),
 }
 
 pub enum Flow {
@@ -47,6 +48,9 @@ pub struct Env {
     depth: u64,
     meru: Vec<U256>,
     cases: Map<str, Vec<u64>>,
+    rite: bool,
+    args: Vec<str>,
+    rng: u64,
 }
 
 pub fn num_text(x: f64) -> str {
@@ -65,6 +69,15 @@ pub fn show(v: Val) -> str {
         .Fun(_) => "<fn>",
         .Big(x) => udec(x),
         .Kot(k) => kot_name(k),
+        .List(xs) => {
+            let s = "["
+            for i in 0..xs.len() {
+                if i > 0 { s.push(", ") }
+                if xs[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(xs[i].clone())) }
+            }
+            s.push("]")
+            s
+        },
         .Ten(t) => {
             let s = "["
             let n = t.data.len()
@@ -89,6 +102,7 @@ pub fn type_name(v: Val) -> str {
         .Fun(_) => "fn",
         .Big(_) => "u256",
         .Kot(_) => "kot",
+        .List(_) => "list",
         .Ten(_) => "tensor",
     }
 }
@@ -115,10 +129,10 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("EPS", Val.Num(std.f64.EPSILON))
     g.insert("both", Val.Kot(KOT_BOTH))
     g.insert("none", Val.Kot(KOT_NONE))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new() }
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1 }
 }
 
-pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio } {
+pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } {
     if e.json {
         e.lines.push(s.clone())
         return
@@ -140,6 +154,45 @@ pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
     }
     if e.fns.lookup(name) is .Some(f) { return Val.Fun(f) }
     fail err(line, "unknown name '$name'")
+}
+
+pub fn push_self(e: Env, nd: Node) -> bool {
+    let c = e.nodes[nd.kids[0]].clone()
+    if c.kind != "call" || c.kids.len() != 3 { return false }
+    let f = e.nodes[c.kids[0]].clone()
+    let a = e.nodes[c.kids[1]].clone()
+    f.kind == "var" && f.text == "push" && !e.fns.contains("push") && a.kind == "var" && a.text == nd.text
+}
+
+// the scope that holds name, as set_var finds it
+pub fn scope_of(e: Env, name: str) -> Option<u64> {
+    let base = e.frames[e.frames.len() - 1]
+    let i = e.scopes.len()
+    while i > base {
+        i -= 1
+        if e.scopes[i].contains(name) { return .Some(i) }
+    }
+    if base > 0 && e.scopes[0].contains(name) { return .Some(0) }
+    .None
+}
+
+pub fn push_in_place(mut e: Env, name: str, move v: Val) -> bool {
+    let so: Option<u64> = scope_of(e, name)
+    let i = so ?? 9999999
+    if i == 9999999 { return false }
+    let cur = e.scopes[i].remove(name) ?? Val.Nil
+    match cur {
+        .List(xs) => {
+            let ys = xs
+            ys.push(v)
+            e.scopes[i].insert(name.clone(), Val.List(ys))
+            true
+        },
+        other => {
+            e.scopes[i].insert(name.clone(), other)
+            false
+        },
+    }
 }
 
 pub fn set_var(mut e: Env, name: str, move v: Val, line: u64) fails { XErr } {
@@ -169,7 +222,7 @@ pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
 }
 
 // ------------------------------------------------------------ statements
-pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
+pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let kids = e.nodes[n].kids.clone()
     e.scopes.push(Map.new())
     for k in kids {
@@ -188,7 +241,7 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XEr
     Flow.Next
 }
 
-pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
+pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "block" => run_block(mut e, n)?,
@@ -200,6 +253,15 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
             Flow.Next
         },
         "assign" => {
+            // x <- push(x, v) adds to x in place (x is not shared, so its storage is reused)
+            if push_self(e, nd) {
+                let v = eval(mut e, e.nodes[nd.kids[0]].kids[2])?
+                if push_in_place(mut e, nd.text, v.clone()) { return Flow.Next }
+                let base = eval(mut e, e.nodes[nd.kids[0]].kids[1])?
+                let r = rite_word(mut e, "push", [base, v], nd.line)?
+                set_var(mut e, nd.text, r, nd.line)?
+                return Flow.Next
+            }
             let v = eval(mut e, nd.kids[0])?
             set_var(mut e, nd.text, v, nd.line)?
             Flow.Next
@@ -230,6 +292,49 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
                 guard += 1
                 if guard > 100_000_000 { fail err(nd.line, "loop ran 100 million times; stopped") }
             }
+        },
+        "each" => {
+            let items: Vec<Val> = match eval(mut e, nd.kids[0])? {
+                .List(xs) => xs,
+                .Ten(t) => {
+                    let v: Vec<Val> = []
+                    for x in t.data { v.push(Val.Num(x)) }
+                    v
+                },
+                .Text(t) => {
+                    let v: Vec<Val> = []
+                    // one item per character (UTF-8 aware)
+                    let bs = std.bytes.of_str(t)
+                    let i: u64 = 0
+                    while i < bs.len() {
+                        let c = bs[i]
+                        let n: u64 = if c < 0x80 { 1 } else if c < 0xE0 { 2 } else if c < 0xF0 { 3 } else { 4 }
+                        let j = std.num.min(i + n, bs.len())
+                        v.push(Val.Text(t[i..j].clone()))
+                        i = j
+                    }
+                    v
+                },
+                other => fail err(nd.line, "rep x in needs a list, tensor or text, not ${type_name(other)}"),
+            }
+            e.scopes.push(Map.new())
+            let top = e.scopes.len() - 1
+            let res = Flow.Next
+            for it in items {
+                e.scopes[top].insert(nd.text.clone(), it.clone())
+                let f = exec(mut e, nd.kids[1]) catch {
+                    XErr { msg, line, code, hint } => {
+                        e.scopes.pop() ?? Map.new()
+                        fail XErr { msg, line, code, hint }
+                    },
+                }
+                if f is .Ret(v) {
+                    res = Flow.Ret(v)
+                    break
+                }
+            }
+            e.scopes.pop() ?? Map.new()
+            res
         },
         "for" => {
             let a = as_num(eval(mut e, nd.kids[0])?, "for start", nd.line)?
@@ -318,7 +423,7 @@ pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
     }
 }
 
-pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
+pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "num" => Val.Num(nd.num),
@@ -327,10 +432,17 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
         "nil" => Val.Nil,
         "var" => get_var(e, nd.text, nd.line)?,
         "arr" => {
-            let d: Vec<f64> = []
+            // all numbers: a tensor; anything else: a list of any values
+            let vs: Vec<Val> = []
+            let nums = true
             for k in nd.kids {
-                d.push(as_num(eval(mut e, k)?, "list item", nd.line)?)
+                let v = eval(mut e, k)?
+                if !(v is .Num(_)) { nums = false }
+                vs.push(v)
             }
+            if !nums { return Val.List(vs) }
+            let d: Vec<f64> = []
+            for v in vs { d.push(as_num(v, "list item", nd.line)?) }
             Val.Ten(Tensor { data: d, fmt: "f64" })
         },
         "un" => {
@@ -351,8 +463,15 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
         },
         "bin" => binop(mut e, nd)?,
         "index" => {
-            let t = as_ten(eval(mut e, nd.kids[0])?, "indexed value", nd.line)?
+            let base = eval(mut e, nd.kids[0])?
             let i = as_num(eval(mut e, nd.kids[1])?, "index", nd.line)?
+            if base is .List(xs) {
+                if i < 0.0 || !is_int(i) || i.to_u64() >= xs.len() {
+                    fail err(nd.line, "index ${num_text(i)} is outside 0..${xs.len()}")
+                }
+                return xs[i.to_u64()].clone()
+            }
+            let t = as_ten(base, "indexed value", nd.line)?
             if i < 0.0 || !is_int(i) || i.to_u64() >= t.data.len() {
                 fail err(nd.line, "index ${num_text(i)} is outside 0..${t.data.len()}")
             }
@@ -363,7 +482,7 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
     }
 }
 
-pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
+pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let op = nd.text.clone()
     // && and || stop early on a plain false / true: that is also right in four-valued logic
     if op == "&&" || op == "||" {
@@ -391,7 +510,12 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr }
                 hit
             },
             .Text(t) => std.text.contains(t, show(v)),
-            _ => fail err(nd.line, "in needs a range a..b, a tensor or a text on its right, not ${type_name(set)}"),
+            .List(xs) => {
+                let hit = false
+                for y in xs { if same(v.clone(), y) { hit = true } }
+                hit
+            },
+            _ => fail err(nd.line, "in needs a range a..b, a list, a tensor or a text on its right, not ${type_name(set)}"),
         })
     }
     let a = eval(mut e, nd.kids[0])?
@@ -491,6 +615,14 @@ pub fn same(a: Val, b: Val) -> bool {
         .Kot(k) => match b { .Kot(j) => k == j, .Flag(q) => k == (if q { KOT_TRUE } else { KOT_FALSE }), _ => false },
         .Big(x) => match b { .Big(y) => ucmp(x, y) == 0, .Num(y) => if ufrom_num(y) is .Some(z) { ucmp(x, z) == 0 } else { false }, _ => false },
         .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
+        .List(xs) => match b {
+            .List(ys) => {
+                if xs.len() != ys.len() { return false }
+                for i in 0..xs.len() { if !same(xs[i].clone(), ys[i].clone()) { return false } }
+                true
+            },
+            _ => false,
+        },
     }
 }
 
@@ -532,7 +664,7 @@ pub fn case_score(e: Env, f: u64) -> u64 {
 }
 
 // does value v fit the fixed value or range at node p?
-pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio } fails { XErr } {
+pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let nd = e.nodes[p].clone()
     if nd.kind == "range" {
         let a = eval(mut e, nd.kids[0])?
@@ -544,7 +676,7 @@ pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio } fails { 
 }
 
 // put values given by role in their places (vibhakti: the role says what a value is)
-pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Stdio } fails { XErr } {
+pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let ps: Vec<u64> = []
     for k in e.nodes[f].kids { if e.nodes[k].kind == "param" { ps.push(k) } }
     let out: Vec<Option<Val>> = []
@@ -611,7 +743,7 @@ pub fn has_roles(e: Env, nd: Node) -> bool {
     false
 }
 
-pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
+pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
     let line = nd.line
     let callee = e.nodes[nd.kids[0]].clone()
     let roles = has_roles(e, nd)

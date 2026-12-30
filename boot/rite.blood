@@ -1,0 +1,313 @@
+namespace xampl
+
+// boot/rite.blood: words for text, lists and the system, and the .rite script files that use them.
+//
+// Text and list words work in every file:
+//   split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t)
+//   push(xs, v) sort(xs) glue(xs, sep) seed(n) rand(n) (0..n-1, the same for the same seed)
+// System words work only in .rite files (a script: the steps of a task, in order), so an ordinary
+// program can never run commands or write files:
+//   cmd(argv)    run a program: [exit code, output, error output, milliseconds]
+//   cmdin(dir, argv)  the same, run inside folder dir
+//   cmds(list)   run many programs at once (one argv per item): a list of results like cmd's
+//   fread(p) fwrite(p, t) files(dir, ext) exists(p) env(name) now() args() bye(code)
+// Positions in text count bytes, from 0. *Why "rite":* a rite is a set of steps done in order.
+
+pub fn is_sys_word(name: str) -> bool {
+    match name {
+        "cmd" | "cmdin" | "cmds" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" => true,
+        _ => false,
+    }
+}
+
+pub fn texts_of(v: Val, what: str, line: u64) -> Vec<str> fails { XErr } {
+    let out: Vec<str> = []
+    match v {
+        .List(xs) => { for x in xs { out.push(as_text(x, what, line)?) } },
+        .Text(t) => out.push(t.clone()),
+        other => fail err(line, "$what should be a list of text, not ${type_name(other)}"),
+    }
+    out
+}
+
+pub fn text_list(xs: Vec<str>) -> Val {
+    let v: Vec<Val> = []
+    for x in xs { v.push(Val.Text(x.clone())) }
+    Val.List(v)
+}
+
+pub fn exit_num(s: std.sys.Exit) -> f64 {
+    match s {
+        .Code { code } => code.to_f64(),
+        .Signal { number } => 128.0 + number.to_f64(),
+        .Unknown => 255.0,
+    }
+}
+
+pub fn out_val(o: std.sys.Output) -> Val {
+    Val.List([Val.Num(exit_num(o.status)), Val.Text(o.stdout.clone()), Val.Text(o.stderr.clone()), Val.Num(o.elapsed_ms.to_f64())])
+}
+
+pub fn make_cmd(argv: Vec<str>, line: u64) -> std.sys.Command fails { XErr } {
+    if argv.len() == 0 { fail err(line, "cmd needs a program name") }
+    let c = std.sys.command(argv[0].clone())
+    for i in 1..argv.len() { std.sys.arg(mut c, argv[i].clone()) }
+    c
+}
+
+pub fn cmp_vals(a: Val, b: Val) -> std.Ordering {
+    match a {
+        .Num(x) => if b is .Num(y) { if x < y { .Less } else if x > y { .Greater } else { .Equal } } else { .Less },
+        .Text(s) => if b is .Text(t) { if s < t { .Less } else if s > t { .Greater } else { .Equal } } else { .Greater },
+        _ => .Equal,
+    }
+}
+
+pub fn trim_text(t: str) -> str {
+    let b = std.bytes.of_str(t)
+    let s: u64 = 0
+    let e = b.len()
+    while s < e && (b[s] == 32 || b[s] == 9 || b[s] == 10 || b[s] == 13) { s += 1 }
+    while e > s && (b[e - 1] == 32 || b[e - 1] == 9 || b[e - 1] == 10 || b[e - 1] == 13) { e -= 1 }
+    t[s..e].clone()
+}
+
+pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+    if is_sys_word(name) && !e.rite {
+        let x = err(line, "'$name' is a system word: it works only in .rite files")
+        x.code = "X0303"
+        fail x
+    }
+    match name {
+        // ---- text
+        "split" => {
+            need(args, 2, name, line)?
+            let t = as_text(args[0].clone(), "split's text", line)?
+            let sep = as_text(args[1].clone(), "split's separator", line)?
+            if sep == " " {
+                // by runs of spaces, no empty pieces
+                let out: Vec<str> = []
+                for p in std.text.split(t, " ") { if p != "" { out.push(p.clone()) } }
+                return text_list(out)
+            }
+            text_list(std.text.split(t, sep))
+        },
+        "lines" => {
+            need(args, 1, name, line)?
+            let t = as_text(args[0].clone(), "lines' text", line)?
+            let out: Vec<str> = []
+            for l in std.text.lines(t) { out.push(if l.ends_with("\r") { l[0..l.len() - 1].clone() } else { l.clone() }) }
+            text_list(out)
+        },
+        "trim" => {
+            need(args, 1, name, line)?
+            Val.Text(trim_text(as_text(args[0].clone(), "trim's text", line)?))
+        },
+        "find" => {
+            need(args, 2, name, line)?
+            let t = as_text(args[0].clone(), "find's text", line)?
+            let s = as_text(args[1].clone(), "find's text to look for", line)?
+            let r: Option<u64> = try std.text.find(t, s)
+            match r { .Some(i) => Val.Num(i.to_f64()), .None => Val.Num(-1.0) }
+        },
+        "cut" => {
+            need(args, 3, name, line)?
+            let t = as_text(args[0].clone(), "cut's text", line)?
+            let a = as_num(args[1].clone(), "cut's start", line)?
+            let b = as_num(args[2].clone(), "cut's end", line)?
+            let n = t.len().to_f64()
+            let s = std.num.max(0.0, std.num.min(a, n))
+            let f = std.num.max(s, std.num.min(b, n))
+            Val.Text(t[s.to_u64()..f.to_u64()].clone())
+        },
+        "starts" | "ends" => {
+            need(args, 2, name, line)?
+            let t = as_text(args[0].clone(), "$name's text", line)?
+            let p = as_text(args[1].clone(), "$name's part", line)?
+            Val.Flag(if name == "starts" { t.starts_with(p) } else { t.ends_with(p) })
+        },
+        "val" => {
+            need(args, 1, name, line)?
+            let t = trim_text(as_text(args[0].clone(), "val's text", line)?)
+            let r: Option<f64> = try std.num.parse_f64(t)
+            match r { .Some(x) => Val.Num(x), .None => Val.Nil }
+        },
+        // ---- lists
+        "push" => {
+            need(args, 2, name, line)?
+            match args[0].clone() {
+                .List(xs) => {
+                    let v = xs.clone()
+                    v.push(args[1].clone())
+                    Val.List(v)
+                },
+                .Ten(t) => {
+                    if args[1] is .Num(x) {
+                        let d = t.data.clone()
+                        d.push(x)
+                        Val.Ten(Tensor { data: d, fmt: t.fmt.clone() })
+                    } else {
+                        let v: Vec<Val> = []
+                        for x in t.data { v.push(Val.Num(x)) }
+                        v.push(args[1].clone())
+                        Val.List(v)
+                    }
+                },
+                other => fail err(line, "push needs a list or tensor, not ${type_name(other)}"),
+            }
+        },
+        "sort" => {
+            need(args, 1, name, line)?
+            match args[0].clone() {
+                .List(xs) => {
+                    let v = xs.clone()
+                    std.Vec.sort_by(mut v, |a: Val, b: Val| -> std.Ordering { cmp_vals(a, b) })
+                    Val.List(v)
+                },
+                .Ten(t) => {
+                    let v: Vec<Val> = []
+                    for x in t.data { v.push(Val.Num(x)) }
+                    std.Vec.sort_by(mut v, |a: Val, b: Val| -> std.Ordering { cmp_vals(a, b) })
+                    let d: Vec<f64> = []
+                    for x in v { if x is .Num(y) { d.push(y) } }
+                    Val.Ten(Tensor { data: d, fmt: t.fmt.clone() })
+                },
+                other => fail err(line, "sort needs a list or tensor, not ${type_name(other)}"),
+            }
+        },
+        "glue" => {
+            need(args, 2, name, line)?
+            let sep = as_text(args[1].clone(), "glue's separator", line)?
+            let s = ""
+            let items: Vec<Val> = match args[0].clone() {
+                .List(xs) => xs,
+                .Ten(t) => {
+                    let v: Vec<Val> = []
+                    for x in t.data { v.push(Val.Num(x)) }
+                    v
+                },
+                other => fail err(line, "glue needs a list or tensor, not ${type_name(other)}"),
+            }
+            for i in 0..items.len() {
+                if i > 0 { s.push(sep) }
+                s.push(show(items[i].clone()))
+            }
+            Val.Text(s)
+        },
+        // ---- system (.rite only)
+        "cmd" => {
+            need(args, 1, name, line)?
+            let c = make_cmd(texts_of(args[0].clone(), "cmd's argv", line)?, line)?
+            let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+            match r {
+                .Some(o) => out_val(o),
+                .None => Val.List([Val.Num(127.0), Val.Text(""), Val.Text("cannot start the program"), Val.Num(0.0)]),
+            }
+        },
+        "cmdin" => {
+            need(args, 2, name, line)?
+            let c = make_cmd(texts_of(args[1].clone(), "cmdin's argv", line)?, line)?
+            c.cwd = as_text(args[0].clone(), "cmdin's folder", line)?
+            let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+            match r {
+                .Some(o) => out_val(o),
+                .None => Val.List([Val.Num(127.0), Val.Text(""), Val.Text("cannot start the program"), Val.Num(0.0)]),
+            }
+        },
+        "seed" => {
+            need(args, 1, name, line)?
+            e.rng = as_num(args[0].clone(), "seed's number", line)?.to_u64() * 2 + 1
+            Val.Nil
+        },
+        "rand" => {
+            need(args, 1, name, line)?
+            let n = as_num(args[0].clone(), "rand's limit", line)?
+            if n < 1.0 { fail err(line, "rand needs a limit of 1 or more") }
+            // splitmix64: the same seed always gives the same numbers
+            e.rng = std.u64.wrapping_add(e.rng, 0x9E3779B97F4A7C15)
+            let z = e.rng
+            z = std.u64.wrapping_mul(z ^ (z >> 30), 0xBF58476D1CE4E5B9)
+            z = std.u64.wrapping_mul(z ^ (z >> 27), 0x94D049BB133111EB)
+            z = z ^ (z >> 31)
+            Val.Num((z % n.to_u64()).to_f64())
+        },
+        "cmds" => {
+            need(args, 1, name, line)?
+            let cs: Vec<std.sys.Command> = []
+            match args[0].clone() {
+                .List(xs) => { for x in xs { cs.push(make_cmd(texts_of(x, "cmds' argv", line)?, line)?) } },
+                other => fail err(line, "cmds needs a list of argv lists, not ${type_name(other)}"),
+            }
+            let r: Option<Vec<std.sys.Output>> = try std.sys.run_batch(cs, 16)
+            match r {
+                .Some(os) => {
+                    let v: Vec<Val> = []
+                    for o in os { v.push(out_val(o)) }
+                    Val.List(v)
+                },
+                .None => fail err(line, "cmds: the programs could not be started"),
+            }
+        },
+        "fread" => {
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "fread's path", line)?
+            let r: Option<Vec<u8>> = try std.sys.Fs.read(p)
+            match r {
+                .Some(b) => Val.Text(std.bytes.to_str(b) ?? ""),
+                .None => fail err(line, "fread: cannot read $p"),
+            }
+        },
+        "fwrite" => {
+            need(args, 2, name, line)?
+            let p = as_text(args[0].clone(), "fwrite's path", line)?
+            let t = as_text(args[1].clone(), "fwrite's text", line)?
+            let r: Option<()> = try std.sys.Fs.write(p, std.bytes.of_str(t))
+            if r is .None { fail err(line, "fwrite: cannot write $p") }
+            Val.Nil
+        },
+        "files" => {
+            need(args, 2, name, line)?
+            let d = as_text(args[0].clone(), "files' folder", line)?
+            let ext = as_text(args[1].clone(), "files' ending", line)?
+            let r: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(d)
+            let out: Vec<str> = []
+            if r is .Some(es) {
+                for x in es { if x.name.ends_with(ext) { out.push("$d/${x.name}") } }
+            }
+            std.Vec.sort(mut out)
+            text_list(out)
+        },
+        "exists" => {
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "exists' path", line)?
+            let r: Option<Vec<u8>> = try std.sys.Fs.read(p)
+            Val.Flag(r is .Some(_))
+        },
+        "env" => {
+            need(args, 1, name, line)?
+            Val.Text(std.os.env(as_text(args[0].clone(), "env's name", line)?) ?? "")
+        },
+        "now" => {
+            need(args, 0, name, line)?
+            Val.Num((std.perf.now_ns() / 1000).to_f64() / 1000.0)
+        },
+        "args" => {
+            need(args, 0, name, line)?
+            text_list(e.args.clone())
+        },
+        "bye" => {
+            need(args, 1, name, line)?
+            let c = as_num(args[0].clone(), "bye's code", line)?
+            fail XErr { msg: "bye", line: std.num.max(0.0, c).to_u64(), code: "XBYE", hint: "" }
+        },
+        _ => fail err(line, "unknown function '$name'"),
+    }
+}
+
+pub fn is_rite_word(name: str) -> bool {
+    if is_sys_word(name) { return true }
+    match name {
+        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" => true,
+        _ => false,
+    }
+}

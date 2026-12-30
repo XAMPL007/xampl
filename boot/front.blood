@@ -727,7 +727,12 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
             let name = f.tid[f.pos].to_u64()
             f.pos += 2
             let a = expr_f(mut f, 0)?
-            expect_k(mut f, K_DOTS)?
+            if cur(f) != K_DOTS {
+                // rep x in xs: every item of a list, tensor or text
+                let body1 = block_f(mut f)?
+                return node2(mut f, N_EACH, name, 1, a, body1, line)
+            }
+            f.pos += 1
             let b = expr_f(mut f, 0)?
             let body = block_f(mut f)?
             return node3(mut f, N_EACH, name, 0, a, b, body, line)

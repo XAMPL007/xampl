@@ -17,35 +17,38 @@ namespace xampl
 pub fn builtin_names() -> Vec<str> {
     ["say",
      "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh", "sigmoid",
-     "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt",
-     "u256", "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx",
-     "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at",
-     "band", "bor", "bxor", "shl", "shr", "join", "meet", "inv", "gcd", "ncr",
-     "mulmod", "powmod", "kut", "pat",
-     "PI", "E", "EPS", "both", "none", "num", "bool", "tensor"]
+     "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt", "u256",
+     "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim", "val", "sort",
+     "cmd", "cmds", "fread", "exists", "env", "bye", "seed", "rand", "pow", "min", "max", "dot",
+     "mse", "maxerr", "kl", "randn", "quant", "at", "band", "bor", "bxor", "shl", "shr", "join",
+     "meet", "inv", "gcd", "ncr", "split", "find", "starts", "ends", "push", "glue", "fwrite", "files",
+     "cmdin", "mulmod", "powmod", "kut", "pat", "cut", "now", "args", "PI", "E", "EPS", "both",
+     "none", "num", "bool", "tensor"]
 }
-pub const N_ARITY1_END: u64 = 33
-pub const N_ARITY2_END: u64 = 53
-pub const N_BUILTIN_FNS: u64 = 57
-pub const ID_PI: u64 = 57
-pub const ID_E: u64 = 58
-pub const ID_EPS: u64 = 59
-pub const ID_BOTH: u64 = 60
-pub const ID_NONE: u64 = 61
+pub const N_ARITY1_END: u64 = 45
+pub const N_ARITY2_END: u64 = 74
+pub const N_ARITY3_END: u64 = 79
+pub const N_BUILTIN_FNS: u64 = 81
+pub const ID_PI: u64 = 81
+pub const ID_E: u64 = 82
+pub const ID_EPS: u64 = 83
+pub const ID_BOTH: u64 = 84
+pub const ID_NONE: u64 = 85
 pub const N_CONSTS: u64 = 5
 pub const ID_STR: u64 = 1
 pub const ID_U256: u64 = 24
 pub const ID_KOT: u64 = 31
-pub const ID_NUM: u64 = 62
-pub const ID_BOOL: u64 = 63
-pub const ID_TENSOR: u64 = 64
+pub const ID_NUM: u64 = 86
+pub const ID_BOOL: u64 = 87
+pub const ID_TENSOR: u64 = 88
 
-// number of values a built-in takes (255 = any number, 0 = not a built-in function)
+// number of values a built-in takes (255 = any number, 100 = none, 0 = not a built-in function)
 pub fn builtin_arity_id(id: u64) -> u64 {
     if id == 0 { return 255 }
     if id < N_ARITY1_END { return 1 }
     if id < N_ARITY2_END { return 2 }
-    if id < N_BUILTIN_FNS { return 3 }
+    if id < N_ARITY3_END { return 3 }
+    if id < N_BUILTIN_FNS { return 100 }
     0
 }
 
@@ -53,7 +56,7 @@ pub fn builtin_arity_id(id: u64) -> u64 {
 // SHARDS), so every core fills one table at the same time. Global id of a name:
 // built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
 pub const SHARDS: u64 = 16
-pub const N_NAMES_BI: u64 = 65
+pub const N_NAMES_BI: u64 = 89
 pub const G0: u64 = 128
 
 pub struct Sym {
@@ -239,11 +242,11 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         c.in_mem = false
         c.locals = saved
     } else if k == N_EACH {
-        ck_expr(f, r, s, mut c, kid(f, n, 0))
-        ck_expr(f, r, s, mut c, kid(f, n, 1))
+        let nb = f.nb[n].to_u64()
+        for i in 0..nb - 1 { ck_expr(f, r, s, mut c, kid(f, n, i)) }
         let mark = c.locals.len()
         c.locals.push(r[f.nc[n].to_u64()])
-        ck_stmt(f, r, s, mut c, kid(f, n, 2))
+        ck_stmt(f, r, s, mut c, kid(f, n, nb - 1))
         c.locals.truncate(mark)
     } else if k == N_ON || k == N_WHILE {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
@@ -312,8 +315,9 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
                     let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown function '${sym_name(s, g)}'")
                     x.hint = suggest(s, c, g)
                     c.errs.push(x)
-                } else if ar != 255 && ar != nargs {
-                    c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "${sym_name(s, g)} takes $ar value(s) but got $nargs"))
+                } else if ar != 255 && (if ar == 100 { 0 } else { ar }) != nargs {
+                    let want = if ar == 100 { 0 } else { ar }
+                    c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "${sym_name(s, g)} takes $want value(s) but got $nargs"))
                 }
             }
         } else {

@@ -46,7 +46,7 @@ pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str(s))?
 }
 
-pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
     let a = std.os.args()
     if a.len() == 0 || a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
         out(usage())?
@@ -74,12 +74,14 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tas
     let use_cache = true
     let timing = false
     let path = ""
+    let rargs: Vec<str> = []
     let start: u64 = if mode == a[0] { 1 } else { 0 }
     for i in start..a.len() {
         if a[i] == "--json" { json = true }
         else if a[i] == "--no-cache" { use_cache = false }
         else if a[i] == "--time" { timing = true }
-        else { path = a[i].clone() }
+        else if path == "" { path = a[i].clone() }
+        else { rargs.push(a[i].clone()) }
     }
     if path == "" {
         out(usage())?
@@ -91,7 +93,7 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tas
         report_errors(pr.errs, pr.files, json, "")?
         return 1
     }
-    run_program(pr, mode == "test", json)?
+    run_program(pr, mode == "test", json, rargs)?
 }
 
 pub fn report_errors(errs: Vec<XErr>, files: Vec<str>, json: bool, extra: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -123,9 +125,11 @@ pub fn check_cmd(path: str, json: bool, use_cache: bool, timing: bool) -> u8 nee
     1
 }
 
-pub fn run_program(pr: Prog, tests: bool, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let files = pr.files.clone()
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
+    e.rite = files.len() > 0 && files[0].ends_with(".rite")
+    e.args = rargs.clone()
     let top = e.nodes[pr.root].kids.clone()
     for k in top {
         if e.nodes[k].kind == "fn" { add_case(mut e, k) }
@@ -156,6 +160,7 @@ pub fn run_program(pr: Prog, tests: bool, json: bool) -> u8 needs { std.sys.Stdi
         return if ok { 0 } else { 1 }
     }
     if failure is .Some(x) {
+        if x.code == "XBYE" { return (x.line % 256).to_u8() }
         std.sys.Stdio.eprintln("error ${x.code}: ${err_text(x, files)}")
         return 1
     }

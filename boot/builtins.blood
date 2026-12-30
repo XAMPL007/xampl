@@ -75,7 +75,8 @@ pub fn two_ten(args: Vec<Val>, name: str, line: u64) -> (Tensor, Tensor) fails {
     (a, b)
 }
 
-pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
+pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process } fails { XErr } {
+    if is_rite_word(name) { return rite_word(mut e, name, args, line)? }
     match name {
         "say" => {
             let s = ""
@@ -116,7 +117,8 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             match args[0].clone() {
                 .Ten(t) => Val.Num(t.data.len().to_f64()),
                 .Text(s) => Val.Num(s.len().to_f64()),
-                v => fail err(line, "len needs a tensor or text, not ${type_name(v)}"),
+                .List(xs) => Val.Num(xs.len().to_f64()),
+                v => fail err(line, "len needs a list, tensor or text, not ${type_name(v)}"),
             }
         },
         "sum" | "mean" | "var" | "std" | "norm" | "argmax" => {

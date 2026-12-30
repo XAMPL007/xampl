@@ -55,6 +55,7 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("take different numbers of values") { return "X0207" }
     if msg.contains("sut block") { return "X0105" }
     if msg.contains("not native yet") { return "X0500" }
+    if msg.contains("is a system word") { return "X0303" }
     if msg.contains("no case of") { return "X0406" }
     if msg.contains("ok got") { return "X0402" }
     if msg.contains("not available in native") || msg.contains("not in native") || msg.contains("must be defined at the top") || msg.contains("must be at the top") { return "X0500" }

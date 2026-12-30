@@ -142,7 +142,7 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     else if k == N_GIVE { nd.kind = "ret" }
     else if k == N_ON { nd.kind = "if" }
     else if k == N_WHILE { nd.kind = "while" }
-    else if k == N_EACH { nd.kind = "for"; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_EACH { nd.kind = if f.nx[n].to_u64() == 1 { "each" } else { "for" }; nd.text = name_of(f, f.nc[n].to_u64()) }
     else if k == N_PRO { nd.kind = "test"; nd.text = str_value(f, b, f.nc[n].to_u64()) }
     else if k == N_OK { nd.kind = "assert" }
     else if k == N_EXPR { nd.kind = "expr" }
