@@ -1,0 +1,42 @@
+// std/nn: neural-network building blocks, written in Xampl itself.
+
+fn relu(x: num) -> num {
+    if x > 0 { return x }
+    return 0
+}
+
+// GELU, tanh form (used by many transformers)
+fn gelu(x: num) -> num {
+    return 0.5 * x * (1 + tanh(sqrt(2 / PI) * (x + 0.044715 * x * x * x)))
+}
+
+// SiLU / swish (used by Qwen, Llama)
+fn silu(x: num) -> num {
+    return x * sigmoid(x)
+}
+
+fn cosine(a: tensor, b: tensor) -> num {
+    return dot(a, b) / (norm(a) * norm(b) + EPS)
+}
+
+// RMS norm of a vector (the scale Qwen/Llama layers divide by)
+fn rms(a: tensor) -> num {
+    return sqrt(dot(a, a) / len(a) + 1e-6)
+}
+
+test "relu" {
+    assert relu(-2) == 0
+    assert relu(3) == 3
+}
+test "gelu and silu known values" {
+    assert abs(gelu(1) - 0.8411919906082768) < 1e-12
+    assert abs(silu(1) - 0.7310585786300049) < 1e-12
+    assert gelu(0) == 0
+}
+test "cosine" {
+    assert abs(cosine([1, 0], [1, 0]) - 1) < 1e-9
+    assert abs(cosine([1, 0], [0, 1])) < 1e-9
+}
+test "rms" {
+    assert abs(rms([3, 4]) - sqrt(12.5 + 1e-6)) < 1e-12
+}
