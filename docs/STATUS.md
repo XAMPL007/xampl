@@ -18,7 +18,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Standard library written in Xampl (`std/nn`, `std/quality`) | 🟡 started |
 | `xampl check`: every mistake at once, fixed error codes, did-you-mean hints | ✅ done |
 | Fast reader: flat u32 columns, all CPU cores, 13.5M lines/s (`xampl speed`) | ✅ done |
-| Edit cache: re-check only the memories that changed | ❌ next |
+| Edit cache: re-check only the units that changed (25 ms for an edit in 1M lines, 16 ms unchanged) | ✅ done |
 | `u256` numbers tuned for fast permutation work | ❌ next |
 | `--json` for check, run and test | ✅ done |
 | `xampl guide` (language card inside the binary) | ✅ done |
@@ -37,7 +37,8 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `fib(38)` Python 3.13 | 4457 ms |
 | `fib(38)` Xampl native, plain machine code | 569 ms |
 | `fib(38)` Xampl native, functions that remember | 8-11 ms |
-| Reading + checking 1M lines (20 MB) | 3.6M lines/s one core, 13.5M lines/s 16 threads (74 ms) |
+| Reading + checking 1M lines (20 MB) | 3.3M lines/s one core, 13M lines/s 16 threads (77 ms) |
+| `xampl check` 1M lines with the edit cache | 16 ms unchanged, 25 ms after editing one `mem` |
 | Tests | 24 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
 | Code | about 4,500 lines (boot engine + std + tests + examples) |
 
@@ -52,7 +53,7 @@ Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI mode
 - [x] Imports (`rem "std/nn"`) so `std/` works from any file.
 - [x] Own short words, documented in `docs/WORDS.md`.
 - [x] Reading at millions of lines per second, on every core.
-- [ ] Edit cache: keep each memory's check result by content hash; a one-line edit re-checks one memory.
+- [x] Edit cache: each unit's check result kept by content hash; a one-line edit re-checks one unit.
 - [ ] Column numbers in errors; deeper type checking in `check` (types of expressions, not only literals).
 - [ ] Lists of any value, maps, text functions (split, find, slice).
 - [ ] Interpreter uses the same math library as native, so both give identical last digits.

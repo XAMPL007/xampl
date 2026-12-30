@@ -13,7 +13,7 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 
 | Command | What it does |
 |---|---|
-| `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes |
+| `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes. Re-checks only the parts that changed since the last check (`--no-cache` reads everything, `--time` shows how long) |
 | `xampl run FILE.xampl [--json]` | run with the interpreter (every feature) |
 | `xampl test FILE.xampl [--json]` | run and execute `pro` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
 | `xampl build FILE.xampl [-o OUT.exe]` | compile to a native Windows program (subset, see below) |

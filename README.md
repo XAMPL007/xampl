@@ -129,6 +129,18 @@ the name tables are joined in parallel. Measured with `xampl speed` on a 1,000,0
 Errors are the same either way: if a cut lands somewhere awkward, the file is read again on one
 core.
 
+**Edit cache.** After the first check, Xampl remembers every top-level unit (a `mem` with its body,
+a kept value, a `rem`) by a hash of its text. The next check re-reads only the units that changed and
+reuses everything else, patching its cache files in place. If an edit changes what other code
+depends on (a `mem` name or its number of values, a kept name, a module), it reads everything again.
+Same 1M-line file:
+
+| `xampl check` after... | time |
+|---|---|
+| no change | 16 ms |
+| editing one `mem` body | 25 ms |
+| the first check (full read + saving the cache) | 145 ms |
+
 ## Native: Xampl writes its own .exe
 
 ```bash
@@ -205,6 +217,8 @@ xampl/
 │   ├── lang.blood       errors with fixed codes, the run tree, JSON helpers
 │   ├── front.blood      fast lexer + parser for the short words (flat u32 columns)
 │   ├── par.blood        reads big files on every core at once
+│   ├── units.blood      a file as units with hashes, reading-order keys
+│   ├── cache.blood      the edit cache: re-check only what changed
 │   ├── interp.blood     interpreter
 │   ├── builtins.blood   built-in functions
 │   ├── xmath.blood      exp, ln, pow, sin, cos, tanh, floor, round
@@ -235,7 +249,7 @@ Every file starts with a header saying what it is and how it fits.
 | Error messages with line numbers and fixed codes | ✅ |
 | `xampl check`: every mistake at once, did-you-mean hints | ✅ |
 | Reading + checking at 13.5 million lines/s (all cores) | ✅ |
-| Re-checking only what changed (edit cache) | 🔜 |
+| Re-checking only what changed (edit cache): 25 ms for an edit in 1M lines | ✅ |
 | `u256` numbers for fast permutation work | 🔜 |
 | `--json` output (check, run, test) for tools and AI agents | ✅ |
 | Imports: `rem "std/nn"` | ✅ |
