@@ -17,6 +17,14 @@ report("q4_0")
 report("nf4")
 report("int3")
 report("int2")
+report("nf4+")
+
+# rasa: every block of 32 picks its own format to meet a bit budget with the least error;
+# with importance weights (how strongly each weight's input is used) the important ones get more
+imp := abs(randn(4096, 9)) + 0.05
+r := rasa(w, 4.5, 1)
+ri := rasa(w, 4.5, imp)
+say("rasa  bits", bits(r), " mse", mse(w, r), "   with importance: bits", bits(ri))
 
 # a softmax "layer output" before and after quantizing its inputs
 logits := randn(32, 3)
@@ -29,6 +37,18 @@ pro "4-bit formats within 25% of each other" {
     a := mse(w, quant(w, "nf4"))
     b := mse(w, quant(w, "q4_0"))
     ok max(a, b) / min(a, b) < 1.25
+}
+pro "rasa beats nf4 at the same bits" {
+    ok bits(r) <= 4.5 && mse(w, r) < mse(w, quant(w, "nf4"))
+}
+pro "a fitted scale never loses" {
+    ok mse(w, quant(w, "nf4+")) <= mse(w, quant(w, "nf4"))
+    ok mse(w, quant(w, "int3+")) <= mse(w, quant(w, "int3"))
+}
+pro "importance moves the error away from important weights" {
+    a := w - ri
+    b := w - r
+    ok sum(imp * a * a) < sum(imp * b * b)
 }
 pro "more bits, less error" {
     ok mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))
