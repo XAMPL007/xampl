@@ -54,7 +54,7 @@ test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok
 ```xampl
 # comment
 x := 1.5                    # keep a new value (required before use)
-name: str := "Cking"        # optional type: num, str, bool, tensor
+name: str := "Cking"        # optional type: num, str, bool, tensor, u256
 x <- x + 1                  # change a kept value
 
 #: area of a rectangle      (the meaning of the next memory)
@@ -71,7 +71,8 @@ pro "area works" {
 }
 ```
 
-- Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`.
+- Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`,
+  `u256` exact 256-bit whole numbers (`u256("0xff")`; `+ - *` wrap at 2^256, `/ %` exact).
 - Operators, low to high: `||` `&&` `== !=` `< <= > >=` `+ -` `* / %` then unary `-` `!`.
 - `+` joins text when either side is text: `"n=" + 5` gives `"n=5"`.
 - `%` is floored modulo: `-7 % 3 == 2`. Division or `%` by zero is an error.
@@ -93,6 +94,7 @@ pro "area works" {
 | Tensors | `len sum mean var std norm dot argmax softmax zeros(n) at(t, i) randn(n, seed)` |
 | Quality | `mse(a, b) maxerr(a, b) kl(p, q)` |
 | Standard library | `rem "std/nn"`: relu gelu silu cosine rms · `rem "std/quality"`: snr_db effective_bits wasted_bits |
+| u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr` (2 values), `bnot ones tz blen pnext hex` (1 value), `mulmod powmod` (3 values) |
 | Quantization | `quant(t, fmt)` with fmt `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"`, `bits(q)`, `fmt(q)` |
 
 `round` is half away from zero. `randn(n, seed)` is repeatable for the same seed.
@@ -102,7 +104,7 @@ pro "area works" {
 
 Supported: numbers, bools, text, `:=`/`<-`, memories, recursion, top-level values, `on/or/el`,
 `rep`, the math built-ins, `say str len`, `ok`, `pro`.
-Not yet native (use `xampl run`): tensors, quantization, `nil`.
+Not yet native (use `xampl run`): tensors, quantization, `nil`, `u256`.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
 than once is remembered automatically: identical results, repeated work skipped.

@@ -19,7 +19,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `xampl check`: every mistake at once, fixed error codes, did-you-mean hints | ✅ done |
 | Fast reader: flat u32 columns, all CPU cores, 13.5M lines/s (`xampl speed`) | ✅ done |
 | Edit cache: re-check only the units that changed (25 ms for an edit in 1M lines, 16 ms unchanged) | ✅ done |
-| `u256` numbers tuned for fast permutation work | ❌ next |
+| `u256` exact 256-bit numbers: wrap-around math, exact / %, bit tools, `pnext`, `mulmod`/`powmod` | ✅ interpreter (1.6M `pnext` steps/s); native next |
 | `--json` for check, run and test | ✅ done |
 | `xampl guide` (language card inside the binary) | ✅ done |
 | Imports (`rem "std/nn"`) | ✅ done |
@@ -39,7 +39,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `fib(38)` Xampl native, functions that remember | 8-11 ms |
 | Reading + checking 1M lines (20 MB) | 3.3M lines/s one core, 13M lines/s 16 threads (77 ms) |
 | `xampl check` 1M lines with the edit cache | 16 ms unchanged, 25 ms after editing one `mem` |
-| Tests | 24 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
+| Tests | 30 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
 | Code | about 4,500 lines (boot engine + std + tests + examples) |
 
 ## What needs to be done
@@ -62,7 +62,8 @@ Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI mode
 - [ ] Native tensors: flat arrays, SIMD (AVX2, 4 floats per instruction), all CPU cores.
 - [ ] Native quantization and dequantization kernels, matmul on 4-bit data without unpacking.
 - [ ] GGUF reader: load real model weights (`load("model.gguf")`).
-- [ ] `u256` type: four 64-bit words, add/mul/mod/bit ops in native code, for key and permutation spaces.
+- [x] `u256` type in the interpreter: four 64-bit words, add/mul/mod/bit ops, `pnext`, `mulmod`/`powmod`.
+- [ ] `u256` in native builds: emit ADC/MUL/BSF directly, for ~100x faster permutation loops.
 - [ ] Faster plain code: values in registers, compare fused with the branch, inlining.
 - [ ] GPU: write CUDA kernels (PTX) directly, the same way the CPU path writes x86-64.
 - [ ] Sub-expert "manager" for MoE models, if the per-word activation test shows enough idle neurons.

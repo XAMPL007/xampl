@@ -205,7 +205,8 @@ xampl/
 │   ├── nn.xampl         relu, gelu, silu, cosine, rms
 │   └── quality.xampl    snr_db, effective_bits, wasted_bits
 ├── tests/
-│   └── lang.xampl       proofs for every language feature
+│   ├── lang.xampl       proofs for every language feature
+│   └── u256.xampl       proofs for u256 (checked against Python)
 ├── tools/
 │   ├── build.sh         builds bin/xampl from boot/
 │   ├── test.sh          runs every test in the repo
@@ -227,6 +228,7 @@ xampl/
 │   ├── guide.blood      AGENTS.md embedded for `xampl guide` (generated)
 │   ├── native.blood     native compiler: tree -> x86-64, types, functions that remember
 │   ├── x64.blood        own assembler and Windows .exe writer
+│   ├── u256.blood       exact 256-bit numbers: math, bit tools, pnext, mulmod/powmod
 │   └── quant.blood      quantization formats
 └── bin/                 build output (not in git)
 ```
@@ -250,7 +252,7 @@ Every file starts with a header saying what it is and how it fits.
 | `xampl check`: every mistake at once, did-you-mean hints | ✅ |
 | Reading + checking at 13.5 million lines/s (all cores) | ✅ |
 | Re-checking only what changed (edit cache): 25 ms for an edit in 1M lines | ✅ |
-| `u256` numbers for fast permutation work | 🔜 |
+| `u256` exact 256-bit numbers, `pnext` permutation stepping, `mulmod`/`powmod` | ✅ interpreter, native 🔜 |
 | `--json` output (check, run, test) for tools and AI agents | ✅ |
 | Imports: `rem "std/nn"` | ✅ |
 | Lists of any value, maps, text functions | 🔜 |
@@ -262,7 +264,7 @@ Every file starts with a header saying what it is and how it fits.
 
 ## Roadmap
 
-1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 24 proofs pass.
+1. **v0: it runs.** ✅ Xampl runs on the boot engine with its own short words, 30 proofs pass.
 2. **Standard library in Xampl.** Started: `std/nn`, `std/quality`, brought in with `rem`.
 3. **Recall Store.** An append-only memory log with an intent index and strength counters: its own storage instead
    of SQLite, linked to git so every memory has a history.

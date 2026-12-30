@@ -174,6 +174,8 @@ then in `XAMPL_HOME`, then in the current folder. A missing file is **X0006**.
 | `->` | the type a memory gives back |
 | `[ ]` | a tensor `[1, 2]`, or an index `t[0]` (counting from 0) |
 
+Types after `:` are `num`, `str`, `bool`, `tensor` and `u256`.
+
 From low to high priority: `||`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* / %`, then `-x` and `!x`.
 
 ## Built-in memories
@@ -187,6 +189,38 @@ From low to high priority: `||`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* / %`, the
 | Tensors | `len sum mean var std norm dot argmax softmax zeros(n) at(t, i) randn(n, seed)` |
 | Quality | `mse(a, b) maxerr(a, b) kl(p, q)` |
 | Quantization | `quant(t, fmt)` with `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"`, `bits(q)`, `fmt(q)` |
+| u256 | `u256(x)`, `band bor bxor bnot shl shr`, `ones tz blen`, `pnext`, `hex`, `mulmod powmod` (below) |
+
+## u256: exact 256-bit whole numbers
+
+`u256` is a whole number from 0 to 2^256 - 1, exact in every digit. It is made for stepping through
+big key and permutation spaces.
+
+```xampl
+k := u256("0xff")                    # from text: decimal, 0x hex or 0b binary (_ allowed)
+n: u256 := u256(1000)                # from a whole num (0 to 2^64)
+x := shl(u256(1), 10) - 1            # the 10 lowest bits set
+x <- pnext(x)                        # next number with the same count of 1 bits
+say(hex(x), ones(x))                 # 0x5ff 10
+p := shl(u256(1), 255) * 2 - shl(u256(1), 32) - 977
+ok powmod(u256(7), p - 1, p) == 1    # Fermat's test on the secp256k1 prime
+```
+
+| Word | Gives | Meaning |
+|---|---|---|
+| `+ - *` | u256 | wrap around at 2^256, like machine words (`bnot(u256(0)) + 1 == 0`) |
+| `/ %` | u256 | exact whole division and remainder (`/ 0` is an error) |
+| `== != < <= > >=` | bool | compare; a whole `num` mixes in (`x == 5`) |
+| `band bor bxor (a, b)`, `bnot(a)` | u256 | bit and, or, xor, not |
+| `shl shr (a, n)` | u256 | shift left / right by `n` bits |
+| `ones(a)`, `tz(a)`, `blen(a)` | num | count of 1 bits, trailing zero bits, bits needed |
+| `pnext(a)` | u256 | next larger number with the same count of 1 bits; from `shl(u256(1), k) - 1` it visits every way to choose k bits, in order (0 when none is left) |
+| `hex(a)`, `str(a)` | str | `0x...` text, decimal text |
+| `mulmod(a, b, m)`, `powmod(a, e, m)` | u256 | `a * b % m` and `a^e % m`, exact for any 256-bit modulus |
+
+*Why:* "u256" says exactly what it is: unsigned, 256 bits. The bit words are short (`band`,
+`shl`, `ones`, `tz`) because they are used in tight loops. `pnext` means "next permutation" of the
+bits.
 
 ## A whole file
 
