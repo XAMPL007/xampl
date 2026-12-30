@@ -1,0 +1,3 @@
+# 24: system words work only in .rite files
+#! stop X0303
+say(fread("README.md"))

@@ -1,0 +1,23 @@
+# 23: lists of any value, rep over lists, tensors and text, text words
+#! out ["a", 1, true] 3 1
+#! out a|1|true
+#! out x y
+#! out 6
+#! out [0, 1, 4]
+xs := ["a", 1, true]
+say(xs, len(xs), xs[1])
+say(glue(xs, "|"))
+say(glue(split(" x   y ", " "), " "))
+n := 0
+rep c in "abc" { n <- n + 2 }
+say(n)
+sq := []
+rep i in 0..3 { sq <- push(sq, i * i) }
+say(sq)
+pro "list words" {
+    ok "a" in xs && !("b" in xs)
+    ok sort(["b", "c", "a"]) == ["a", "b", "c"]
+    ok lines("p\nq") == ["p", "q"] && trim("  z ") == "z"
+    ok find("abc", "c") == 2 && find("abc", "d") == -1 && cut("abc", 1, 9) == "bc"
+    ok val("12") == 12 && val("no") == nil
+}

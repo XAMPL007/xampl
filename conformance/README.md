@@ -5,7 +5,7 @@
 
 Every rule of [core.lore](../docs/core.lore) has at least one file here. An implementation of
 Xampl (the boot engine, the native compiler, later the self-hosted compiler and the C output) is
-correct when `bash tools/conform.sh` passes on all of them.
+correct when `bin/xampl tools/conform.rite` passes on all of them.
 
 A file says what it expects in lines that start with `#!`:
 

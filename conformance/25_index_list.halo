@@ -1,0 +1,4 @@
+# 25: an index outside a list stops
+#! stop X0401
+xs := ["a", "b"]
+say(xs[2])
