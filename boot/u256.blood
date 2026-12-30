@@ -1,0 +1,320 @@
+namespace xampl
+
+// boot/u256.blood: exact 256-bit whole numbers (Xampl's `u256`), tuned for stepping through big
+// key and permutation spaces.
+//
+// A U256 is four 64-bit words, lowest first. + - * wrap around at 2^256 like machine words; / and %
+// are exact (a 64-bit divisor uses one hardware division per word). Bit tools: and, or, xor, not,
+// shifts, ones (popcount), tz (trailing zeros), blen (bit length) and pnext, the next number with
+// the same count of 1 bits: starting from (1 << k) - 1, repeated pnext visits every way of
+// choosing k bits, in increasing order. mulmod/powmod work modulo any u256 (exact, via a 512-bit
+// product).
+
+pub struct U256 {
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+}
+
+pub fn uz() -> U256 { U256 { a: 0, b: 0, c: 0, d: 0 } }
+pub fn u64_to(x: u64) -> U256 { U256 { a: x, b: 0, c: 0, d: 0 } }
+pub fn uw(x: U256, i: u64) -> u64 { if i == 0 { x.a } else if i == 1 { x.b } else if i == 2 { x.c } else { x.d } }
+pub fn ufrom(w: [u64]) -> U256 { U256 { a: w[0], b: w[1], c: w[2], d: w[3] } }
+pub fn uwords(x: U256) -> Vec<u64> { [x.a, x.b, x.c, x.d] }
+pub fn uis0(x: U256) -> bool { (x.a | x.b | x.c | x.d) == 0 }
+
+pub fn uadd(x: U256, y: U256) -> U256 {
+    let (a, c1) = std.u64.add_carry(x.a, y.a, 0)
+    let (b, c2) = std.u64.add_carry(x.b, y.b, c1)
+    let (c, c3) = std.u64.add_carry(x.c, y.c, c2)
+    let (d, _) = std.u64.add_carry(x.d, y.d, c3)
+    U256 { a, b, c, d }
+}
+
+pub fn usub(x: U256, y: U256) -> U256 {
+    let (a, b1) = std.u64.sub_borrow(x.a, y.a, 0)
+    let (b, b2) = std.u64.sub_borrow(x.b, y.b, b1)
+    let (c, b3) = std.u64.sub_borrow(x.c, y.c, b2)
+    let (d, _) = std.u64.sub_borrow(x.d, y.d, b3)
+    U256 { a, b, c, d }
+}
+
+// x * y, all 8 words (lowest first)
+@overflow(wrap)
+pub fn umul_full(x: U256, y: U256) -> Vec<u64> {
+    let xs = uwords(x)
+    let ys = uwords(y)
+    let r: Vec<u64> = Vec.filled(8, 0u64)
+    for i in 0..4 {
+        let carry: u64 = 0
+        for j in 0..4 {
+            let lo = xs[i] * ys[j]
+            let hi = std.u64.mul_hi(xs[i], ys[j])
+            let (s1, k1) = std.u64.add_carry(r[i + j], lo, 0)
+            let (s2, k2) = std.u64.add_carry(s1, carry, 0)
+            r[i + j] = s2
+            carry = hi + k1 + k2
+        }
+        r[i + 4] = carry
+    }
+    r
+}
+
+pub fn umul(x: U256, y: U256) -> U256 {
+    let r = umul_full(x, y)
+    U256 { a: r[0], b: r[1], c: r[2], d: r[3] }
+}
+
+pub fn ucmp(x: U256, y: U256) -> i64 {
+    let i: u64 = 4
+    while i > 0 {
+        i -= 1
+        let p = uw(x, i)
+        let q = uw(y, i)
+        if p != q { return if p < q { -1 } else { 1 } }
+    }
+    0
+}
+
+pub fn uand(x: U256, y: U256) -> U256 { U256 { a: x.a & y.a, b: x.b & y.b, c: x.c & y.c, d: x.d & y.d } }
+pub fn uor(x: U256, y: U256) -> U256 { U256 { a: x.a | y.a, b: x.b | y.b, c: x.c | y.c, d: x.d | y.d } }
+pub fn uxor(x: U256, y: U256) -> U256 { U256 { a: x.a ^ y.a, b: x.b ^ y.b, c: x.c ^ y.c, d: x.d ^ y.d } }
+pub fn unot(x: U256) -> U256 { U256 { a: ~x.a, b: ~x.b, c: ~x.c, d: ~x.d } }
+
+pub fn ushl(x: U256, n: u64) -> U256 {
+    if n >= 256 { return uz() }
+    let ws = uwords(x)
+    let r: Vec<u64> = Vec.filled(4, 0u64)
+    let q = n / 64
+    let s = n % 64
+    for i in q..4 {
+        let v = ws[i - q] << s
+        let lowpart = if s > 0 && i > q { ws[i - q - 1] >> (64 - s) } else { 0 }
+        r[i] = v | lowpart
+    }
+    ufrom(r)
+}
+
+pub fn ushr(x: U256, n: u64) -> U256 {
+    if n >= 256 { return uz() }
+    let ws = uwords(x)
+    let r: Vec<u64> = Vec.filled(4, 0u64)
+    let q = n / 64
+    let s = n % 64
+    for i in 0..4 - q {
+        let v = ws[i + q] >> s
+        let highpart = if s > 0 && i + q + 1 < 4 { ws[i + q + 1] << (64 - s) } else { 0 }
+        r[i] = v | highpart
+    }
+    ufrom(r)
+}
+
+pub fn uones(x: U256) -> u64 {
+    std.u64.popcount(x.a) + std.u64.popcount(x.b) + std.u64.popcount(x.c) + std.u64.popcount(x.d)
+}
+
+// trailing zero bits (256 for zero)
+pub fn utz(x: U256) -> u64 {
+    for i in 0..4 {
+        let w = uw(x, i)
+        if w != 0 { return i * 64 + std.u64.trailing_zeros(w) }
+    }
+    256
+}
+
+// number of bits needed (0 for zero)
+pub fn ublen(x: U256) -> u64 {
+    let i: u64 = 4
+    while i > 0 {
+        i -= 1
+        let w = uw(x, i)
+        if w != 0 { return i * 64 + 64 - std.u64.leading_zeros(w) }
+    }
+    0
+}
+
+// next larger number with the same count of 1 bits (0 when there is none below 2^256)
+pub fn upnext(x: U256) -> U256 {
+    if uis0(x) { return uz() }
+    let t = uor(x, usub(x, u64_to(1)))
+    let t1 = uadd(t, u64_to(1))
+    if uis0(t1) { return uz() }
+    // (~t & (t + 1)) is the lowest 0 bit of t; minus 1, shifted right by tz(x) + 1
+    let low = usub(uand(unot(t), t1), u64_to(1))
+    uor(t1, ushr(low, utz(x) + 1))
+}
+
+// x / m and x % m; m must not be 0
+pub fn udivmod(x: U256, m: U256) -> (U256, U256) {
+    if m.b == 0 && m.c == 0 && m.d == 0 {
+        // one hardware division per word
+        let ws = uwords(x)
+        let q: Vec<u64> = Vec.filled(4, 0u64)
+        let rem: u64 = 0
+        let i: u64 = 4
+        while i > 0 {
+            i -= 1
+            let w = std.u64.Wide { hi: rem, lo: ws[i] }
+            let r: Option<(u64, u64)> = try std.u64.div_rem_wide(w, m.a)
+            let (qq, rr) = r ?? (0u64, 0u64)
+            q[i] = qq
+            rem = rr
+        }
+        return (ufrom(q), u64_to(rem))
+    }
+    if ucmp(x, m) < 0 { return (uz(), x.clone()) }
+    let shift = ublen(x) - ublen(m)
+    let d = ushl(m, shift)
+    let q = uz()
+    let r = x.clone()
+    let k: u64 = shift + 1
+    while k > 0 {
+        k -= 1
+        q = ushl(q, 1)
+        if ucmp(r, d) >= 0 {
+            r = usub(r, d)
+            q.a = q.a | 1
+        }
+        d = ushr(d, 1)
+    }
+    (q, r)
+}
+
+// (x * y) % m, exact: the 512-bit product reduced one bit at a time from the top
+pub fn umulmod(x: U256, y: U256, m: U256) -> U256 {
+    let p = umul_full(x, y)
+    let r = uz()
+    let i: u64 = 512
+    while i > 0 {
+        i -= 1
+        let top = r.d >> 63
+        r = ushl(r, 1)
+        r.a = r.a | ((p[i / 64] >> (i % 64)) & 1)
+        if top == 1 || ucmp(r, m) >= 0 { r = usub(r, m) }
+    }
+    r
+}
+
+pub fn upowmod(x: U256, e: U256, m: U256) -> U256 {
+    let (_, base0) = udivmod(x, m)
+    let base = base0
+    let r = if m.a == 1 && m.b == 0 && m.c == 0 && m.d == 0 { uz() } else { u64_to(1) }
+    let n = ublen(e)
+    for i in 0..n {
+        if (uw(e, i / 64) >> (i % 64)) & 1 == 1 { r = umulmod(r, base, m) }
+        base = umulmod(base, base, m)
+    }
+    r
+}
+
+// ---------------------------------------------------------------- text
+
+pub fn udec(x: U256) -> str {
+    if uis0(x) { return "0" }
+    let parts: Vec<u64> = []
+    let v = x.clone()
+    let big = u64_to(10_000_000_000_000_000_000)
+    while !uis0(v) {
+        let (q, r) = udivmod(v, big)
+        parts.push(r.a)
+        v = q
+    }
+    let s = "${parts[parts.len() - 1]}"
+    let i = parts.len() - 1
+    while i > 0 {
+        i -= 1
+        let t = "${parts[i]}"
+        for _ in t.len()..19 { s.push("0") }
+        s.push(t)
+    }
+    s
+}
+
+pub fn uhex(x: U256) -> str {
+    if uis0(x) { return "0x0" }
+    let digits = "0123456789abcdef"
+    let s = "0x"
+    let started = false
+    let i: u64 = 64
+    while i > 0 {
+        i -= 1
+        let nib = (uw(x, i / 16) >> ((i % 16) * 4)) & 15
+        if nib != 0 { started = true }
+        if started { s.push(digits[nib..nib + 1].clone()) }
+    }
+    s
+}
+
+// "123", "0xff" or "0b101" -> U256; .None if it is not a whole number or does not fit
+pub fn uparse(t: str) -> Option<U256> {
+    let b = std.bytes.of_str(t)
+    if b.len() == 0 { return .None }
+    let v = uz()
+    if b.len() > 2 && b[0] == 48 && (b[1] == 120 || b[1] == 88 || b[1] == 98 || b[1] == 66) {
+        let hexa = b[1] == 120 || b[1] == 88
+        let bits: u64 = if hexa { 4 } else { 1 }
+        for i in 2..b.len() {
+            let c = b[i]
+            if c == 95 { continue }
+            let dg: u64 = if c >= 48 && c <= 57 { (c - 48).to_u64() } else if c >= 97 && c <= 102 { (c - 87).to_u64() }
+                else if c >= 65 && c <= 70 { (c - 55).to_u64() } else { 99 }
+            if dg >= (1 << bits) { return .None }
+            if ublen(v) + bits > 256 { return .None }
+            v = uor(ushl(v, bits), u64_to(dg))
+        }
+        return .Some(v)
+    }
+    let ten = u64_to(10)
+    for c in b {
+        if c == 95 { continue }
+        if c < 48 || c > 57 { return .None }
+        let p = umul_full(v, ten)
+        if (p[4] | p[5] | p[6] | p[7]) != 0 { return .None }
+        let low = U256 { a: p[0], b: p[1], c: p[2], d: p[3] }
+        let nv = uadd(low, u64_to((c - 48).to_u64()))
+        if ucmp(nv, low) < 0 { return .None }
+        v = nv
+    }
+    .Some(v)
+}
+
+// a whole number 0 <= x < 2^64 from a num
+pub fn ufrom_num(x: f64) -> Option<U256> {
+    if x < 0.0 || x != floor(x) || x >= 18446744073709551616.0 { return .None }
+    .Some(u64_to(x.to_u64()))
+}
+
+pub fn uto_num(x: U256) -> f64 {
+    x.a.to_f64() + x.b.to_f64() * 18446744073709551616.0 + x.c.to_f64() * 3.402823669209385e38 + x.d.to_f64() * 6.277101735386681e57
+}
+
+test "u256 arithmetic" {
+    let a = uparse("115792089237316195423570985008687907853269984665640564039457584007913129639935") ?? uz()
+    assert uones(a) == 256
+    assert uis0(uadd(a, u64_to(1)))
+    assert udec(umul(u64_to(4294967296), u64_to(4294967296))) == "18446744073709551616"
+    let (q, r) = udivmod(uparse("1000000000000000000000000000007") ?? uz(), u64_to(1000))
+    assert udec(q) == "1000000000000000000000000000" && r.a == 7
+    assert uhex(ushl(u64_to(1), 255)) == "0x8000000000000000000000000000000000000000000000000000000000000000"
+    assert udec(ushr(ushl(u64_to(5), 200), 200)) == "5"
+}
+
+test "u256 pnext walks every 2-of-4 pattern" {
+    let x = u64_to(3)
+    let seen: Vec<u64> = []
+    while x.a < 16 {
+        seen.push(x.a)
+        x = upnext(x)
+    }
+    assert seen == [3, 5, 6, 9, 10, 12]
+}
+
+test "u256 mulmod and powmod" {
+    let p = uparse("115792089237316195423570985008687907853269984665640564039457584007908834671663") ?? uz()
+    // Fermat: 7^(p-1) mod p == 1 for prime p (the secp256k1 field prime)
+    assert udec(upowmod(u64_to(7), usub(p, u64_to(1)), p)) == "1"
+    assert udec(umulmod(u64_to(12345678901234567890), u64_to(9876543210987654321), u64_to(1000000007))) == "77470638"
+    let e = uadd(ushl(u64_to(1), 200), u64_to(12345))
+    assert udec(upowmod(u64_to(3), e, p)) == "97847550874532619544195824669769484503070614934770128454042869317724003407123"
+}

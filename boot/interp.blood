@@ -22,6 +22,7 @@ pub enum Val {
     Flag(bool),
     Ten(Tensor),
     Fun(u64),
+    Big(U256),
 }
 
 pub enum Flow {
@@ -59,6 +60,7 @@ pub fn show(v: Val) -> str {
         .Text(s) => s.clone(),
         .Flag(b) => if b { "true" } else { "false" },
         .Fun(_) => "<fn>",
+        .Big(x) => udec(x),
         .Ten(t) => {
             let s = "["
             let n = t.data.len()
@@ -81,6 +83,7 @@ pub fn type_name(v: Val) -> str {
         .Text(_) => "str",
         .Flag(_) => "bool",
         .Fun(_) => "fn",
+        .Big(_) => "u256",
         .Ten(_) => "tensor",
     }
 }
@@ -90,6 +93,7 @@ pub fn truthy(v: Val) -> bool {
         .Nil => false,
         .Flag(b) => b,
         .Num(x) => x != 0.0,
+        .Big(x) => !uis0(x),
         _ => true,
     }
 }
@@ -360,6 +364,9 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr }
     let line = nd.line
     if op == "==" { return Val.Flag(same(a, b)) }
     if op == "!=" { return Val.Flag(!same(a, b)) }
+    if a is .Big(_) || b is .Big(_) {
+        if !(op == "+" && (a is .Text(_) || b is .Text(_))) { return big_op(op, a, b, line)? }
+    }
     if op == "<" || op == "<=" || op == ">" || op == ">=" {
         let x = as_num(a, "left side of $op", line)?
         let y = as_num(b, "right side of $op", line)?
@@ -401,13 +408,49 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr }
     }
 }
 
+// u256 with u256 (or with a whole num): + - * wrap at 2^256, / % exact, comparisons
+pub fn as_big(v: Val, what: str, line: u64) -> U256 fails { XErr } {
+    match v {
+        .Big(x) => x,
+        .Num(x) => {
+            let o: Option<U256> = ufrom_num(x)
+            match o {
+                .Some(u) => u,
+                .None => fail err(line, "$what should be a whole number from 0 to 2^64 to mix with u256"),
+            }
+        },
+        _ => fail err(line, "$what should be u256 but is ${type_name(v)}"),
+    }
+}
+
+pub fn big_op(op: str, a: Val, b: Val, line: u64) -> Val fails { XErr } {
+    let x = as_big(a, "left side of $op", line)?
+    let y = as_big(b, "right side of $op", line)?
+    match op {
+        "+" => Val.Big(uadd(x, y)),
+        "-" => Val.Big(usub(x, y)),
+        "*" => Val.Big(umul(x, y)),
+        "/" | "%" => {
+            if uis0(y) { fail err(line, "division by zero") }
+            let (q, r) = udivmod(x, y)
+            Val.Big(if op == "/" { q } else { r })
+        },
+        "<" => Val.Flag(ucmp(x, y) < 0),
+        "<=" => Val.Flag(ucmp(x, y) <= 0),
+        ">" => Val.Flag(ucmp(x, y) > 0),
+        ">=" => Val.Flag(ucmp(x, y) >= 0),
+        _ => fail err(line, "cannot use $op on u256"),
+    }
+}
+
 pub fn same(a: Val, b: Val) -> bool {
     match a {
         .Nil => b is .Nil,
-        .Num(x) => if b is .Num(y) { x == y } else { false },
+        .Num(x) => match b { .Num(y) => x == y, .Big(y) => if ufrom_num(x) is .Some(z) { ucmp(y, z) == 0 } else { false }, _ => false },
         .Text(s) => if b is .Text(t) { s == t } else { false },
         .Flag(p) => if b is .Flag(q) { p == q } else { false },
         .Fun(f) => if b is .Fun(g) { f == g } else { false },
+        .Big(x) => match b { .Big(y) => ucmp(x, y) == 0, .Num(y) => if ufrom_num(y) is .Some(z) { ucmp(x, z) == 0 } else { false }, _ => false },
         .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
     }
 }

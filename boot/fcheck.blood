@@ -12,27 +12,36 @@ namespace xampl
 // Scope rules match the interpreter: top-level code sees a value only after its `:=`; a memory
 // sees every top-level value and every memory.
 
-// built-in names get the first ids in every name table, in this order
+// built-in names get the first ids in every name table, in this order:
+// say (any number of values), then 1-value, 2-value and 3-value built-ins, constants, type names
 pub fn builtin_names() -> Vec<str> {
-    ["say", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
-     "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
-     "fmt", "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at",
+    ["say",
+     "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh", "sigmoid",
+     "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt",
+     "u256", "bnot", "pnext", "ones", "tz", "blen", "hex",
+     "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at",
+     "band", "bor", "bxor", "shl", "shr",
+     "mulmod", "powmod",
      "PI", "E", "EPS", "num", "bool", "tensor"]
 }
-pub const N_BUILTIN_FNS: u64 = 34
-pub const ID_PI: u64 = 34
-pub const ID_E: u64 = 35
-pub const ID_EPS: u64 = 36
+pub const N_ARITY1_END: u64 = 31
+pub const N_ARITY2_END: u64 = 46
+pub const N_BUILTIN_FNS: u64 = 48
+pub const ID_PI: u64 = 48
+pub const ID_E: u64 = 49
+pub const ID_EPS: u64 = 50
 pub const ID_STR: u64 = 1
-pub const ID_NUM: u64 = 37
-pub const ID_BOOL: u64 = 38
-pub const ID_TENSOR: u64 = 39
+pub const ID_U256: u64 = 24
+pub const ID_NUM: u64 = 51
+pub const ID_BOOL: u64 = 52
+pub const ID_TENSOR: u64 = 53
 
 // number of values a built-in takes (255 = any number, 0 = not a built-in function)
 pub fn builtin_arity_id(id: u64) -> u64 {
     if id == 0 { return 255 }
-    if id < 24 { return 1 }
-    if id < N_BUILTIN_FNS { return 2 }
+    if id < N_ARITY1_END { return 1 }
+    if id < N_ARITY2_END { return 2 }
+    if id < N_BUILTIN_FNS { return 3 }
     0
 }
 
@@ -40,7 +49,7 @@ pub fn builtin_arity_id(id: u64) -> u64 {
 // SHARDS), so every core fills one table at the same time. Global id of a name:
 // built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
 pub const SHARDS: u64 = 16
-pub const N_NAMES_BI: u64 = 40
+pub const N_NAMES_BI: u64 = 54
 pub const G0: u64 = 64
 
 pub struct Sym {
@@ -217,10 +226,10 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
 pub fn ck_type(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, ty: u64, line: u64) {
     if ty == 0 { return }
     let g = r[ty - 1]
-    if g == ID_NUM || g == ID_STR || g == ID_BOOL || g == ID_TENSOR { return }
+    if g == ID_NUM || g == ID_STR || g == ID_BOOL || g == ID_TENSOR || g == ID_U256 { return }
     let x = err(line, "unknown type '${sym_name(s, g)}'")
     x.code = "X0300"
-    x.hint = "types are num, str, bool, tensor"
+    x.hint = "types are num, str, bool, tensor, u256"
     c.errs.push(x)
 }
 

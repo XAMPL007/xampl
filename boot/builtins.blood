@@ -9,6 +9,7 @@ namespace xampl
 //               randn(n, seed) (normal samples, Box-Muller over a 64-bit LCG, repeatable by seed)
 // Quality:      mse, maxerr, kl(p, q)
 // Quantization: quant(w, fmt), bits(q), fmt(q)  (formats in quant.blood)
+// u256:         u256(x), band bor bxor bnot shl shr ones tz blen pnext hex mulmod powmod (u256.blood)
 
 pub fn need(args: Vec<Val>, n: u64, name: str, line: u64) fails { XErr } {
     if args.len() != n {
@@ -229,6 +230,58 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let i = as_num(args[1].clone(), "at's index", line)?
             if i < 0.0 || i.to_u64() >= t.data.len() { fail err(line, "index outside tensor") }
             Val.Num(t.data[i.to_u64()])
+        },
+        // ---- u256: exact 256-bit whole numbers (u256.blood)
+        "u256" => {
+            need(args, 1, name, line)?
+            match args[0].clone() {
+                .Big(x) => Val.Big(x),
+                .Num(x) => Val.Big(as_big(Val.Num(x), "u256's value", line)?),
+                .Text(t) => {
+                    let o: Option<U256> = uparse(t)
+                    match o {
+                        .Some(u) => Val.Big(u),
+                        .None => fail err(line, "'$t' is not a whole number that fits in 256 bits (decimal, 0x hex or 0b binary)"),
+                    }
+                },
+                v => fail err(line, "u256 needs a number or text, not ${type_name(v)}"),
+            }
+        },
+        "band" | "bor" | "bxor" => {
+            need(args, 2, name, line)?
+            let x = as_big(args[0].clone(), "$name's first value", line)?
+            let y = as_big(args[1].clone(), "$name's second value", line)?
+            Val.Big(if name == "band" { uand(x, y) } else if name == "bor" { uor(x, y) } else { uxor(x, y) })
+        },
+        "shl" | "shr" => {
+            need(args, 2, name, line)?
+            let x = as_big(args[0].clone(), "$name's value", line)?
+            let n = as_num(args[1].clone(), "$name's bit count", line)?
+            if n < 0.0 || n != floor(n) { fail err(line, "$name's bit count should be a whole number >= 0") }
+            let k = if n > 256.0 { 256u64 } else { n.to_u64() }
+            Val.Big(if name == "shl" { ushl(x, k) } else { ushr(x, k) })
+        },
+        "bnot" | "pnext" => {
+            need(args, 1, name, line)?
+            let x = as_big(args[0].clone(), "$name's value", line)?
+            Val.Big(if name == "bnot" { unot(x) } else { upnext(x) })
+        },
+        "ones" | "tz" | "blen" => {
+            need(args, 1, name, line)?
+            let x = as_big(args[0].clone(), "$name's value", line)?
+            Val.Num((if name == "ones" { uones(x) } else if name == "tz" { utz(x) } else { ublen(x) }).to_f64())
+        },
+        "hex" => {
+            need(args, 1, name, line)?
+            Val.Text(uhex(as_big(args[0].clone(), "hex's value", line)?))
+        },
+        "mulmod" | "powmod" => {
+            need(args, 3, name, line)?
+            let x = as_big(args[0].clone(), "$name's first value", line)?
+            let y = as_big(args[1].clone(), "$name's second value", line)?
+            let m = as_big(args[2].clone(), "$name's modulus", line)?
+            if uis0(m) { fail err(line, "$name: modulus is zero") }
+            Val.Big(if name == "mulmod" { umulmod(x, y, m) } else { upowmod(x, y, m) })
         },
         _ => fail err(line, "unknown function '$name'"),
     }
