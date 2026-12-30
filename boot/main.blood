@@ -1,0 +1,75 @@
+namespace xampl
+
+// boot/main.blood: the `xampl` command line.
+//
+//   xampl run  FILE.xampl   run a program
+//   xampl test FILE.xampl   run a program and its `test` blocks, report pass/fail (exit 1 on failure)
+//   xampl FILE.xampl        same as `run`
+//
+// Reads the file, then: lex (lang.blood) -> parse (lang.blood) -> run (interp.blood).
+// Top-level statements run in the global scope, and all functions are declared before anything
+// runs, so a function may be used above the line that defines it.
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let code = cli() catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("xampl: cannot read $path")
+                return 2
+            },
+        }
+        return code
+    }
+}
+
+pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let a = std.os.args()
+    if a.len() == 0 {
+        std.sys.Stdio.eprintln("usage: xampl run FILE.xampl | xampl test FILE.xampl")
+        return 2
+    }
+    let mode = if a.len() >= 2 { a[0].clone() } else { "run" }
+    let path = if a.len() >= 2 { a[1].clone() } else { a[0].clone() }
+    let src = std.sys.Fs.read_text(path) catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("xampl: $path is not UTF-8 text")
+            return 2
+        },
+        _ => ?,
+    }
+    run_source(src, mode == "test")
+}
+
+pub fn run_source(src: str, tests: bool) -> u8 needs { std.sys.Stdio } {
+    let r = try run_inner(src, tests)
+    match r {
+        .Ok(code) => code,
+        .Err(x) => {
+            std.sys.Stdio.eprintln("error: ${x.msg}")
+            1
+        },
+    }
+}
+
+pub fn run_inner(src: str, tests: bool) -> u8 needs { std.sys.Stdio } fails { XErr } {
+    let toks = lex(src)?
+    let (nodes, root) = parse(toks)?
+    let e = new_env(nodes, tests)
+    // declare all functions first, so order in the file does not matter
+    let top = e.nodes[root].kids.clone()
+    for k in top {
+        if e.nodes[k].kind == "fn" { e.fns.insert(e.nodes[k].text.clone(), k) }
+    }
+    // top-level statements live in the global scope, so functions can see them
+    let body = e.nodes[root].kids.clone()
+    for k in body {
+        exec(mut e, k)?
+    }
+    if tests {
+        let p = e.passed
+        let f = e.failed
+        emit(mut e, "tests: $p passed, $f failed")
+        if f > 0 { return 1 }
+    }
+    0
+}

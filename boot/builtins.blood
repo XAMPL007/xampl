@@ -1,0 +1,235 @@
+namespace xampl
+
+// boot/builtins.blood: Xampl's built-in functions.
+//
+// Output:       print, str
+// Math:         sqrt abs exp ln log2 floor round sin cos tanh sigmoid (work on numbers and tensors),
+//               pow, min, max
+// Tensors:      len sum mean var std norm dot argmax softmax zeros at,
+//               randn(n, seed) (normal samples, Box-Muller over a 64-bit LCG, repeatable by seed)
+// Quality:      mse, maxerr, kl(p, q)
+// Quantization: quant(w, fmt), bits(q), fmt(q)  (formats in quant.blood)
+
+pub fn need(args: Vec<Val>, n: u64, name: str, line: u64) fails { XErr } {
+    if args.len() != n {
+        fail err(line, "$name takes $n value(s) but got ${args.len()}")
+    }
+}
+
+pub fn ten(d: Vec<f64>) -> Val {
+    Val.Ten(Tensor { data: d.clone(), fmt: "f64" })
+}
+
+pub fn mean_of(d: [f64]) -> f64 {
+    if d.len() == 0 { return 0.0 }
+    let s: f64 = 0.0
+    for x in d { s += x }
+    s / d.len().to_f64()
+}
+
+pub fn var_of(d: [f64]) -> f64 {
+    if d.len() == 0 { return 0.0 }
+    let m = mean_of(d)
+    let s: f64 = 0.0
+    for x in d { s += (x - m) * (x - m) }
+    s / d.len().to_f64()
+}
+
+@overflow(wrap)
+pub fn lcg(s: u64) -> u64 {
+    s * 6364136223846793005 + 1442695040888963407
+}
+
+pub fn unit(s: u64) -> f64 {
+    ((s >> 11).to_f64() + 0.5) / 9_007_199_254_740_992.0
+}
+
+pub fn one_num(args: Vec<Val>, name: str, line: u64) -> f64 fails { XErr } {
+    need(args, 1, name, line)?
+    as_num(args[0].clone(), "$name's value", line)?
+}
+
+pub fn map_num(args: Vec<Val>, name: str, line: u64, f: f64 -> f64) -> Val fails { XErr } {
+    need(args, 1, name, line)?
+    match args[0].clone() {
+        .Num(x) => Val.Num(f(x)),
+        .Ten(t) => {
+            let d: Vec<f64> = []
+            for x in t.data { d.push(f(x)) }
+            ten(d)
+        },
+        v => fail err(line, "$name needs a number or tensor, not ${type_name(v)}"),
+    }
+}
+
+pub fn two_ten(args: Vec<Val>, name: str, line: u64) -> (Tensor, Tensor) fails { XErr } {
+    need(args, 2, name, line)?
+    let a = as_ten(args[0].clone(), "$name's first value", line)?
+    let b = as_ten(args[1].clone(), "$name's second value", line)?
+    if a.data.len() != b.data.len() {
+        fail err(line, "$name: tensor sizes differ (${a.data.len()} vs ${b.data.len()})")
+    }
+    (a, b)
+}
+
+pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
+    match name {
+        "print" => {
+            let s = ""
+            for i in 0..args.len() {
+                if i > 0 { s.push(" ") }
+                s.push(show(args[i].clone()))
+            }
+            emit(mut e, s)
+            Val.Nil
+        },
+        "str" => {
+            need(args, 1, name, line)?
+            Val.Text(show(args[0].clone()))
+        },
+        "sqrt" => map_num(args, name, line) { x => x.sqrt() }?,
+        "abs" => map_num(args, name, line) { x => x.abs() }?,
+        "exp" => map_num(args, name, line) { x => exp(x) }?,
+        "ln" => map_num(args, name, line) { x => ln(x) }?,
+        "log2" => map_num(args, name, line) { x => log2(x) }?,
+        "floor" => map_num(args, name, line) { x => floor(x) }?,
+        "round" => map_num(args, name, line) { x => round(x) }?,
+        "sin" => map_num(args, name, line) { x => sin(x) }?,
+        "cos" => map_num(args, name, line) { x => cos(x) }?,
+        "tanh" => map_num(args, name, line) { x => tanh(x) }?,
+        "sigmoid" => map_num(args, name, line) { x => sigmoid(x) }?,
+        "pow" => {
+            need(args, 2, name, line)?
+            Val.Num(pow(as_num(args[0].clone(), "pow base", line)?, as_num(args[1].clone(), "pow power", line)?))
+        },
+        "min" | "max" => {
+            need(args, 2, name, line)?
+            let a = as_num(args[0].clone(), name, line)?
+            let b = as_num(args[1].clone(), name, line)?
+            Val.Num(if name == "min" { std.f64.min(a, b) } else { std.f64.max(a, b) })
+        },
+        "len" => {
+            need(args, 1, name, line)?
+            match args[0].clone() {
+                .Ten(t) => Val.Num(t.data.len().to_f64()),
+                .Text(s) => Val.Num(s.len().to_f64()),
+                v => fail err(line, "len needs a tensor or text, not ${type_name(v)}"),
+            }
+        },
+        "sum" | "mean" | "var" | "std" | "norm" | "argmax" => {
+            need(args, 1, name, line)?
+            let t = as_ten(args[0].clone(), "$name's value", line)?
+            let d = t.data
+            match name {
+                "sum" => {
+                    let s: f64 = 0.0
+                    for x in d { s += x }
+                    Val.Num(s)
+                },
+                "mean" => Val.Num(mean_of(d)),
+                "var" => Val.Num(var_of(d)),
+                "std" => Val.Num(var_of(d).sqrt()),
+                "norm" => {
+                    let s: f64 = 0.0
+                    for x in d { s += x * x }
+                    Val.Num(s.sqrt())
+                },
+                _ => {
+                    let bi: u64 = 0
+                    for i in 0..d.len() { if d[i] > d[bi] { bi = i } }
+                    Val.Num(bi.to_f64())
+                },
+            }
+        },
+        "dot" => {
+            let (a, b) = two_ten(args, name, line)?
+            let s: f64 = 0.0
+            for i in 0..a.data.len() { s += a.data[i] * b.data[i] }
+            Val.Num(s)
+        },
+        "softmax" => {
+            need(args, 1, name, line)?
+            let t = as_ten(args[0].clone(), "softmax's value", line)?
+            let m: f64 = std.f64.NEG_INFINITY
+            for x in t.data { m = std.f64.max(m, x) }
+            let d: Vec<f64> = []
+            let s: f64 = 0.0
+            for x in t.data {
+                let v = exp(x - m)
+                s += v
+                d.push(v)
+            }
+            let o: Vec<f64> = []
+            for v in d { o.push(v / s) }
+            ten(o)
+        },
+        "mse" | "maxerr" => {
+            let (a, b) = two_ten(args, name, line)?
+            let s: f64 = 0.0
+            let mx: f64 = 0.0
+            for i in 0..a.data.len() {
+                let dlt = a.data[i] - b.data[i]
+                s += dlt * dlt
+                mx = std.f64.max(mx, dlt.abs())
+            }
+            Val.Num(if name == "mse" { s / std.f64.max(1.0, a.data.len().to_f64()) } else { mx })
+        },
+        "kl" => {
+            // KL(p || q) of two probability tensors
+            let (p, q) = two_ten(args, name, line)?
+            let s: f64 = 0.0
+            for i in 0..p.data.len() {
+                if p.data[i] > 0.0 {
+                    s += p.data[i] * ln(p.data[i] / std.f64.max(q.data[i], 1e-300))
+                }
+            }
+            Val.Num(s)
+        },
+        "zeros" => {
+            let n = one_num(args, name, line)?
+            ten(Vec.filled(n.to_u64(), 0.0))
+        },
+        "randn" => {
+            // randn(n, seed): normal(0,1) samples, Box-Muller over a 64-bit LCG
+            need(args, 2, name, line)?
+            let n = as_num(args[0].clone(), "randn count", line)?.to_u64()
+            let st = lcg(as_num(args[1].clone(), "randn seed", line)?.to_u64() + 1)
+            let d: Vec<f64> = []
+            while d.len() < n {
+                let s1 = lcg(st)
+                let s2 = lcg(s1)
+                st = s2
+                let r = (0.0 - 2.0 * ln(unit(s1))).sqrt()
+                d.push(r * cos(TAU * unit(s2)))
+                if d.len() < n { d.push(r * sin(TAU * unit(s2))) }
+            }
+            ten(d)
+        },
+        "quant" => {
+            need(args, 2, name, line)?
+            let t = as_ten(args[0].clone(), "quant's tensor", line)?
+            let f = as_text(args[1].clone(), "quant's format", line)?
+            if !is_format(f) {
+                fail err(line, "unknown format \"$f\" (use q8_0, q4_0, nf4, int3, int2, bf16)")
+            }
+            Val.Ten(Tensor { data: quantize(t.data, f), fmt: f })
+        },
+        "bits" => {
+            need(args, 1, name, line)?
+            let t = as_ten(args[0].clone(), "bits' tensor", line)?
+            Val.Num(format_bits(t.fmt))
+        },
+        "fmt" => {
+            need(args, 1, name, line)?
+            Val.Text(as_ten(args[0].clone(), "fmt's tensor", line)?.fmt)
+        },
+        "at" => {
+            need(args, 2, name, line)?
+            let t = as_ten(args[0].clone(), "at's tensor", line)?
+            let i = as_num(args[1].clone(), "at's index", line)?
+            if i < 0.0 || i.to_u64() >= t.data.len() { fail err(line, "index outside tensor") }
+            Val.Num(t.data[i.to_u64()])
+        },
+        _ => fail err(line, "unknown function '$name'"),
+    }
+}

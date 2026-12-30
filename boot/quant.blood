@@ -1,0 +1,152 @@
+namespace xampl
+
+// boot/quant.blood: quantization formats built into Xampl.
+//
+// quantize(x, fmt) returns the *dequantized* values (what a model really computes with), so the
+// error of a format can be measured directly with mse/kl.
+//
+//   format  block  bits/weight  rule
+//   bf16      -      16         keep the top 16 bits of the float32 (round to nearest even)
+//   q8_0     32      8.5        scale = absmax/127, round                   (ggml, MIT)
+//   q4_0     32      4.5        scale = signed max/-8, 16 levels             (ggml, MIT)
+//   nf4      64      4.5        scale = absmax, nearest NormalFloat4 level   (QLoRA, 2023)
+//   int3     32      3.5        8 symmetric levels (-3.5..3.5) * absmax/3.5
+//   int2     32      2.5        4 symmetric levels (-1.5..1.5) * absmax/1.5
+// Bits/weight include the per-block scale.
+
+// The 16 NormalFloat4 levels (QLoRA appendix / bitsandbytes).
+pub fn nf4_levels() -> Vec<f64> {
+    [-1.0, -0.6961928009986877, -0.5250730514526367, -0.39491748809814453,
+     -0.28444138169288635, -0.18477343022823334, -0.09105003625154495, 0.0,
+     0.07958029955625534, 0.16093020141124725, 0.24611230194568634, 0.33791524171829224,
+     0.44070982933044434, 0.5626170039176941, 0.7229568362236023, 1.0]
+}
+
+pub fn format_bits(fmt: str) -> f64 {
+    match fmt {
+        "q8_0" => 8.5,
+        "q4_0" => 4.5,
+        "nf4" => 4.5,
+        "int3" => 3.5,
+        "int2" => 2.5,
+        "f16" | "bf16" => 16.0,
+        _ => 64.0,
+    }
+}
+
+pub fn is_format(fmt: str) -> bool {
+    format_bits(fmt) < 64.0
+}
+
+pub fn block_of(fmt: str) -> u64 {
+    if fmt == "nf4" { 64 } else { 32 }
+}
+
+pub fn absmax(x: [f64], a: u64, b: u64) -> f64 {
+    let m: f64 = 0.0
+    for i in a..b {
+        m = std.f64.max(m, x[i].abs())
+    }
+    m
+}
+
+// bf16: keep the top 16 bits of the float32 bit pattern (round to nearest even)
+pub fn to_bf16(v: f64) -> f64 {
+    let f = v.to_f32()
+    let u = f.to_bits()
+    let lsb = (u >> 16) & 1
+    let r = (u + 32767 + lsb) & 4294901760
+    std.f32.from_bits(r).to_f64()
+}
+
+pub fn quantize(x: [f64], fmt: str) -> Vec<f64> {
+    let n = x.len()
+    let out: Vec<f64> = Vec.with_capacity(n)
+    if fmt == "bf16" || fmt == "f16" {
+        for i in 0..n { out.push(to_bf16(x[i])) }
+        return out
+    }
+    let bs = block_of(fmt)
+    let levels = nf4_levels()
+    let start: u64 = 0
+    loop (start: u64 = 0) {
+        if start >= n { break }
+        let end = std.num.min(start + bs, n)
+        if fmt == "q8_0" {
+            let d = absmax(x, start, end) / 127.0
+            for i in start..end {
+                out.push(if d == 0.0 { 0.0 } else { round(x[i] / d) * d })
+            }
+        } else if fmt == "q4_0" {
+            // signed max: the value with the largest magnitude keeps its sign
+            let mx: f64 = 0.0
+            for i in start..end {
+                if x[i].abs() > mx.abs() { mx = x[i] }
+            }
+            let d = mx / -8.0
+            for i in start..end {
+                if d == 0.0 {
+                    out.push(0.0)
+                } else {
+                    let q = std.f64.clamp(floor(x[i] / d + 8.5), 0.0, 15.0)
+                    out.push((q - 8.0) * d)
+                }
+            }
+        } else if fmt == "nf4" {
+            let m = absmax(x, start, end)
+            for i in start..end {
+                if m == 0.0 {
+                    out.push(0.0)
+                } else {
+                    let v = x[i] / m
+                    let best: f64 = levels[0]
+                    for l in levels {
+                        if (v - l).abs() < (v - best).abs() { best = l }
+                    }
+                    out.push(best * m)
+                }
+            }
+        } else {
+            // int3: 8 levels (-3.5..3.5)*d, int2: 4 levels (-1.5..1.5)*d
+            let top = if fmt == "int3" { 3.5 } else { 1.5 }
+            let d = absmax(x, start, end) / top
+            for i in start..end {
+                if d == 0.0 {
+                    out.push(0.0)
+                } else {
+                    let q = std.f64.clamp(floor(x[i] / d) + 0.5, 0.0 - top, top)
+                    out.push(q * d)
+                }
+            }
+        }
+        continue(end)
+    }
+    out
+}
+
+test "quant formats" {
+    let x: Vec<f64> = []
+    for i in 0..64 {
+        x.push(sin(i.to_f64() * 0.37) * 2.0)
+    }
+    let q8 = quantize(x, "q8_0")
+    let q4 = quantize(x, "q4_0")
+    let n4 = quantize(x, "nf4")
+    let i2 = quantize(x, "int2")
+    assert q8.len() == 64
+    let e8: f64 = 0.0
+    let e4: f64 = 0.0
+    let e2: f64 = 0.0
+    for i in 0..64 {
+        e8 += (x[i] - q8[i]) * (x[i] - q8[i])
+        e4 += (x[i] - q4[i]) * (x[i] - q4[i])
+        e2 += (x[i] - i2[i]) * (x[i] - i2[i])
+    }
+    // more bits, less error
+    assert e8 < e4
+    assert e4 < e2
+    // nf4 maps the block max exactly
+    assert close(absmax(n4, 0, 64), absmax(x, 0, 64), 1e-12)
+    assert format_bits("nf4") == 4.5
+    assert close(to_bf16(1.0), 1.0, 0.0)
+}

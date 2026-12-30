@@ -1,0 +1,429 @@
+namespace xampl
+
+// boot/interp.blood: the Xampl interpreter (tree-walking).
+//
+// Values (Val): Nil, Num (f64), Text, Flag (bool), Ten (tensor: f64 data + format tag), Fun.
+// Env holds the tree, a stack of scopes (scope 0 = globals), call frames, declared functions
+// and the pass/fail counters for `test` blocks.
+//
+// exec() runs statements, eval() computes expressions, call() runs user functions with
+// optional type checks on parameters. Unknown function names fall through to builtins.blood.
+// Safety rails: loops stop after 100 million turns, recursion stops at depth 2000.
+
+pub struct Tensor {
+    data: Vec<f64>,
+    fmt: str,
+}
+
+pub enum Val {
+    Nil,
+    Num(f64),
+    Text(str),
+    Flag(bool),
+    Ten(Tensor),
+    Fun(u64),
+}
+
+pub enum Flow {
+    Next,
+    Ret(Val),
+}
+
+pub struct Env {
+    nodes: Vec<Node>,
+    scopes: Vec<Map<str, Val>>,
+    frames: Vec<u64>,
+    fns: Map<str, u64>,
+    out: str,
+    run_tests: bool,
+    passed: u64,
+    failed: u64,
+    depth: u64,
+}
+
+pub fn num_text(x: f64) -> str {
+    if is_int(x) && x.abs() < 1e15 {
+        return "${x.to_i64()}"
+    }
+    "$x"
+}
+
+pub fn show(v: Val) -> str {
+    match v {
+        .Nil => "nil",
+        .Num(x) => num_text(x),
+        .Text(s) => s.clone(),
+        .Flag(b) => if b { "true" } else { "false" },
+        .Fun(_) => "<fn>",
+        .Ten(t) => {
+            let s = "["
+            let n = t.data.len()
+            for i in 0..std.num.min(n, 8) {
+                if i > 0 { s.push(", ") }
+                s.push(num_text(t.data[i]))
+            }
+            if n > 8 { s.push(", ... ($n values)") }
+            s.push("]")
+            if t.fmt != "f64" { s.push(" <${t.fmt}>") }
+            s
+        },
+    }
+}
+
+pub fn type_name(v: Val) -> str {
+    match v {
+        .Nil => "nil",
+        .Num(_) => "num",
+        .Text(_) => "str",
+        .Flag(_) => "bool",
+        .Fun(_) => "fn",
+        .Ten(_) => "tensor",
+    }
+}
+
+pub fn truthy(v: Val) -> bool {
+    match v {
+        .Nil => false,
+        .Flag(b) => b,
+        .Num(x) => x != 0.0,
+        _ => true,
+    }
+}
+
+pub fn new_env(move nodes: Vec<Node>, run_tests: bool) -> Env {
+    let g: Map<str, Val> = Map.new()
+    g.insert("PI", Val.Num(PI))
+    g.insert("E", Val.Num(E))
+    g.insert("EPS", Val.Num(std.f64.EPSILON))
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", run_tests, passed: 0, failed: 0, depth: 0 }
+}
+
+pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) catch {
+        std.sys.IoError { .. } => e.out.push(s),
+    }
+}
+
+pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
+    let base = e.frames[e.frames.len() - 1]
+    let i = e.scopes.len()
+    while i > base {
+        i -= 1
+        if e.scopes[i].lookup(name) is .Some(v) { return v }
+    }
+    if base > 0 {
+        if e.scopes[0].lookup(name) is .Some(v) { return v }
+    }
+    if e.fns.lookup(name) is .Some(f) { return Val.Fun(f) }
+    fail err(line, "unknown name '$name'")
+}
+
+pub fn set_var(mut e: Env, name: str, move v: Val, line: u64) fails { XErr } {
+    let base = e.frames[e.frames.len() - 1]
+    let i = e.scopes.len()
+    while i > base {
+        i -= 1
+        if e.scopes[i].contains(name) {
+            e.scopes[i].insert(name.clone(), v)
+            return
+        }
+    }
+    if base > 0 && e.scopes[0].contains(name) {
+        e.scopes[0].insert(name.clone(), v)
+        return
+    }
+    fail err(line, "'$name' was never declared (use let)")
+}
+
+pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
+    if ty == "" { return }
+    let tn = type_name(v)
+    let want = if ty.starts_with("tensor") { "tensor" } else { ty.clone() }
+    if want != tn && !(want == "num" && tn == "num") {
+        fail err(line, "$what should be $want but is $tn")
+    }
+}
+
+// ------------------------------------------------------------ statements
+pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
+    let kids = e.nodes[n].kids.clone()
+    e.scopes.push(Map.new())
+    for k in kids {
+        let f = exec(mut e, k) catch {
+            XErr { msg } => {
+                e.scopes.pop() ?? Map.new()
+                fail XErr { msg }
+            },
+        }
+        if f is .Ret(v) {
+            e.scopes.pop() ?? Map.new()
+            return Flow.Ret(v)
+        }
+    }
+    e.scopes.pop() ?? Map.new()
+    Flow.Next
+}
+
+pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
+    let nd = e.nodes[n].clone()
+    match nd.kind {
+        "block" => run_block(mut e, n)?,
+        "let" => {
+            let v = eval(mut e, nd.kids[0])?
+            check_type(nd.ty, v.clone(), "'${nd.text}'", nd.line)?
+            let top = e.scopes.len() - 1
+            e.scopes[top].insert(nd.text.clone(), v)
+            Flow.Next
+        },
+        "assign" => {
+            let v = eval(mut e, nd.kids[0])?
+            set_var(mut e, nd.text, v, nd.line)?
+            Flow.Next
+        },
+        "fn" => {
+            e.fns.insert(nd.text.clone(), n)
+            Flow.Next
+        },
+        "ret" => {
+            if nd.kids.len() == 0 { return Flow.Ret(Val.Nil) }
+            Flow.Ret(eval(mut e, nd.kids[0])?)
+        },
+        "if" => {
+            if truthy(eval(mut e, nd.kids[0])?) {
+                exec(mut e, nd.kids[1])?
+            } else if nd.kids.len() > 2 {
+                exec(mut e, nd.kids[2])?
+            } else {
+                Flow.Next
+            }
+        },
+        "while" => {
+            let guard: u64 = 0
+            loop {
+                if !truthy(eval(mut e, nd.kids[0])?) { break Flow.Next }
+                let f = exec(mut e, nd.kids[1])?
+                if f is .Ret(v) { break Flow.Ret(v) }
+                guard += 1
+                if guard > 100_000_000 { fail err(nd.line, "loop ran 100 million times; stopped") }
+            }
+        },
+        "for" => {
+            let a = as_num(eval(mut e, nd.kids[0])?, "for start", nd.line)?
+            let b = as_num(eval(mut e, nd.kids[1])?, "for end", nd.line)?
+            e.scopes.push(Map.new())
+            let top = e.scopes.len() - 1
+            let i = a
+            let res = loop (i: f64 = a) {
+                if i >= b { break Flow.Next }
+                e.scopes[top].insert(nd.text.clone(), Val.Num(i))
+                let f = exec(mut e, nd.kids[2]) catch {
+                    XErr { msg } => {
+                        e.scopes.pop() ?? Map.new()
+                        fail XErr { msg }
+                    },
+                }
+                if f is .Ret(v) { break Flow.Ret(v) }
+                continue(i + 1.0)
+            }
+            e.scopes.pop() ?? Map.new()
+            res
+        },
+        "test" => {
+            if !e.run_tests { return Flow.Next }
+            let r = try exec(mut e, nd.kids[0])
+            match r {
+                .Ok(_) => {
+                    e.passed += 1
+                    emit(mut e, "  pass  ${nd.text}")
+                },
+                .Err(x) => {
+                    e.failed += 1
+                    emit(mut e, "  FAIL  ${nd.text}: ${x.msg}")
+                },
+            }
+            Flow.Next
+        },
+        "assert" => {
+            if !truthy(eval(mut e, nd.kids[0])?) { fail err(nd.line, "assertion failed") }
+            Flow.Next
+        },
+        "expr" => {
+            eval(mut e, nd.kids[0])?
+            Flow.Next
+        },
+        _ => fail err(nd.line, "cannot run '${nd.kind}' here"),
+    }
+}
+
+// ------------------------------------------------------------ expressions
+pub fn as_num(v: Val, what: str, line: u64) -> f64 fails { XErr } {
+    if v is .Num(x) { return x }
+    fail err(line, "$what should be a number but is ${type_name(v)}")
+}
+
+pub fn as_ten(v: Val, what: str, line: u64) -> Tensor fails { XErr } {
+    if v is .Ten(t) { return t.clone() }
+    fail err(line, "$what should be a tensor but is ${type_name(v)}")
+}
+
+pub fn as_text(v: Val, what: str, line: u64) -> str fails { XErr } {
+    if v is .Text(s) { return s.clone() }
+    fail err(line, "$what should be text but is ${type_name(v)}")
+}
+
+pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
+    match op {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => a * b,
+        "/" => if b == 0.0 { fail err(line, "division by zero") } else { a / b },
+        "%" => if b == 0.0 { fail err(line, "division by zero") } else { a - b * floor(a / b) },
+        _ => fail err(line, "unknown operator $op"),
+    }
+}
+
+pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio } fails { XErr } {
+    let nd = e.nodes[n].clone()
+    match nd.kind {
+        "num" => Val.Num(nd.num),
+        "str" => Val.Text(nd.text),
+        "bool" => Val.Flag(nd.num != 0.0),
+        "nil" => Val.Nil,
+        "var" => get_var(e, nd.text, nd.line)?,
+        "arr" => {
+            let d: Vec<f64> = []
+            for k in nd.kids {
+                d.push(as_num(eval(mut e, k)?, "list item", nd.line)?)
+            }
+            Val.Ten(Tensor { data: d, fmt: "f64" })
+        },
+        "un" => {
+            let v = eval(mut e, nd.kids[0])?
+            if nd.text == "!" { return Val.Flag(!truthy(v)) }
+            match v {
+                .Num(x) => Val.Num(0.0 - x),
+                .Ten(t) => {
+                    let d: Vec<f64> = []
+                    for x in t.data { d.push(0.0 - x) }
+                    Val.Ten(Tensor { data: d, fmt: "f64" })
+                },
+                _ => fail err(nd.line, "cannot negate ${type_name(v)}"),
+            }
+        },
+        "bin" => binop(mut e, nd)?,
+        "index" => {
+            let t = as_ten(eval(mut e, nd.kids[0])?, "indexed value", nd.line)?
+            let i = as_num(eval(mut e, nd.kids[1])?, "index", nd.line)?
+            if i < 0.0 || !is_int(i) || i.to_u64() >= t.data.len() {
+                fail err(nd.line, "index ${num_text(i)} is outside 0..${t.data.len()}")
+            }
+            Val.Num(t.data[i.to_u64()])
+        },
+        "call" => call(mut e, nd)?,
+        _ => fail err(nd.line, "cannot evaluate '${nd.kind}'"),
+    }
+}
+
+pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
+    let op = nd.text.clone()
+    if op == "&&" {
+        if !truthy(eval(mut e, nd.kids[0])?) { return Val.Flag(false) }
+        return Val.Flag(truthy(eval(mut e, nd.kids[1])?))
+    }
+    if op == "||" {
+        if truthy(eval(mut e, nd.kids[0])?) { return Val.Flag(true) }
+        return Val.Flag(truthy(eval(mut e, nd.kids[1])?))
+    }
+    let a = eval(mut e, nd.kids[0])?
+    let b = eval(mut e, nd.kids[1])?
+    let line = nd.line
+    if op == "==" { return Val.Flag(same(a, b)) }
+    if op == "!=" { return Val.Flag(!same(a, b)) }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" {
+        let x = as_num(a, "left side of $op", line)?
+        let y = as_num(b, "right side of $op", line)?
+        return Val.Flag(match op { "<" => x < y, "<=" => x <= y, ">" => x > y, _ => x >= y })
+    }
+    // text joins
+    if op == "+" && (a is .Text(_) || b is .Text(_)) {
+        let s = show(a)
+        s.push(show(b))
+        return Val.Text(s)
+    }
+    match a {
+        .Num(x) => match b {
+            .Num(y) => Val.Num(arith(op, x, y, line)?),
+            .Ten(t) => {
+                let d: Vec<f64> = []
+                for v in t.data { d.push(arith(op, x, v, line)?) }
+                Val.Ten(Tensor { data: d, fmt: "f64" })
+            },
+            _ => fail err(line, "cannot use $op on num and ${type_name(b)}"),
+        },
+        .Ten(t) => match b {
+            .Num(y) => {
+                let d: Vec<f64> = []
+                for v in t.data { d.push(arith(op, v, y, line)?) }
+                Val.Ten(Tensor { data: d, fmt: "f64" })
+            },
+            .Ten(u) => {
+                if t.data.len() != u.data.len() {
+                    fail err(line, "tensor sizes differ: ${t.data.len()} vs ${u.data.len()}")
+                }
+                let d: Vec<f64> = []
+                for i in 0..t.data.len() { d.push(arith(op, t.data[i], u.data[i], line)?) }
+                Val.Ten(Tensor { data: d, fmt: "f64" })
+            },
+            _ => fail err(line, "cannot use $op on tensor and ${type_name(b)}"),
+        },
+        _ => fail err(line, "cannot use $op on ${type_name(a)}"),
+    }
+}
+
+pub fn same(a: Val, b: Val) -> bool {
+    match a {
+        .Nil => b is .Nil,
+        .Num(x) => if b is .Num(y) { x == y } else { false },
+        .Text(s) => if b is .Text(t) { s == t } else { false },
+        .Flag(p) => if b is .Flag(q) { p == q } else { false },
+        .Fun(f) => if b is .Fun(g) { f == g } else { false },
+        .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
+    }
+}
+
+pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio } fails { XErr } {
+    let line = nd.line
+    let args: Vec<Val> = []
+    for i in 1..nd.kids.len() {
+        args.push(eval(mut e, nd.kids[i])?)
+    }
+    let callee = e.nodes[nd.kids[0]].clone()
+    if callee.kind == "var" && !e.fns.contains(callee.text) && !e.scopes[0].contains(callee.text) {
+        return builtin(mut e, callee.text, args, line)?
+    }
+    let fv = eval(mut e, nd.kids[0])?
+    let .Fun(fnode) = fv else { fail err(line, "${type_name(fv)} is not a function") }
+    let f = e.nodes[fnode].clone()
+    let np = f.kids.len() - 1
+    if args.len() != np {
+        fail err(line, "'${f.text}' takes $np values but got ${args.len()}")
+    }
+    e.depth += 1
+    if e.depth > 2000 { fail err(line, "too much recursion in '${f.text}'") }
+    let frame: Map<str, Val> = Map.new()
+    for i in 0..np {
+        let pn = e.nodes[f.kids[i]].clone()
+        check_type(pn.ty, args[i].clone(), "'${pn.text}' in ${f.text}", line)?
+        frame.insert(pn.text.clone(), args[i].clone())
+    }
+    e.scopes.push(frame)
+    e.frames.push(e.scopes.len() - 1)
+    let r = try run_block(mut e, f.kids[np])
+    e.frames.pop() ?? 0
+    e.scopes.pop() ?? Map.new()
+    e.depth -= 1
+    match r {
+        .Ok(fl) => if fl is .Ret(v) { v } else { Val.Nil },
+        .Err(x) => fail x,
+    }
+}

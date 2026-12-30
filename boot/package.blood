@@ -1,0 +1,8 @@
+// boot/package.blood: Blood package manifest for the Xampl boot engine.
+// Build from this folder: blood build xampl.main -o ../bin/xampl.exe (or run tools/build.sh).
+
+Package {
+    name: "xampl"
+    version: "0.0.1"
+    entry: "xampl.main"
+}
