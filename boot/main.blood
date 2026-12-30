@@ -6,7 +6,9 @@ namespace xampl
 //   xampl test  FILE.xampl [--json]   run a program and its `test` blocks (exit 1 on failure)
 //   xampl check FILE.xampl [--json] [--no-cache] [--time]   every mistake without running (fcheck.blood, cache.blood)
 //   xampl build FILE.xampl [-o OUT.exe] [--test]   native program (native.blood, x64.blood)
+//   xampl lore check|toc|md FILE.lore  docs files (lore.blood)
 //   xampl guide | version             language card for AI agents | version
+//   FILE may be .xa, .xampl, .halo (proofs) or .lore (docs: only its ```xampl blocks run)
 //   xampl FILE.xampl                  same as `run`
 //
 // Loads the file and its `use` modules (load.blood: lex + parse), then runs (interp.blood).
@@ -22,6 +24,7 @@ pub fn usage() -> str {
     s.push("  xampl check FILE.xampl [--json]     find every mistake without running (re-checks only what changed;\n")
     s.push("                                      --no-cache: always read everything, --time: show how long)\n")
     s.push("  xampl build FILE.xampl [-o OUT.exe] [--test]   native Windows program, no C compiler\n")
+    s.push("  xampl lore check|toc|md FILE.lore    Xampl's own docs: strict Markdown with checked code\n")
     s.push("  xampl guide                          the whole language on one page (for AI agents)\n")
     s.push("  xampl version\n")
     s
@@ -59,6 +62,9 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tas
     }
     if a[0] == "build" {
         return build_cmd(a)?
+    }
+    if a[0] == "lore" {
+        return lore_cmd(a)?
     }
     if a[0] == "speed" && a.len() >= 2 {
         return speed_cmd(a[1])?
@@ -185,7 +191,8 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         return 2
     }
     if out == "" {
-        let base = if src_path.ends_with(".xampl") { src_path[0..src_path.len() - 6].clone() } else { src_path.clone() }
+        let dot = src_path.rfind(".") ?? src_path.len()
+        let base = if has_src_ext(src_path) { src_path[0..dot].clone() } else { src_path.clone() }
         out = if tests { "$base.test.exe" } else { "$base.exe" }
     }
     let pr = load_program(src_path, false)
@@ -212,7 +219,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
 
 // xampl speed FILE: how fast Xampl reads code (read file, tokens, tree, check), in lines per second
 pub fn speed_cmd(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
-    let text = std.sys.Fs.read(path)?
+    let text = read_src(path)?
     let lines: u64 = std.bytes.count_byte(text, 10) + 1
     let t0 = std.perf.now_ns()
     let f = new_front([], 0)

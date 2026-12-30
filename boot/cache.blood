@@ -313,7 +313,7 @@ pub struct CacheRun {
 }
 
 pub fn file_hash(path: str) -> u64 needs { std.sys.Fs } {
-    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let rb: Option<Vec<u8>> = try read_src(path)
     match rb {
         .Some(b) => text_hash(b, 0, b.len()),
         .None => NO,
@@ -375,7 +375,7 @@ pub fn cached_check(path: str, use_cache: bool) -> CacheRun needs { std.sys.Fs, 
     let z0 = std.perf.now_ns()
     let base = cache_base(path)
     if !use_cache { return full_check(path, base, false, "cache off") }
-    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let rb: Option<Vec<u8>> = try read_src(path)
     let b = match rb {
         .Some(x) => x,
         .None => return full_check(path, base, true, "cannot read file"),

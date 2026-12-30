@@ -38,7 +38,7 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
     let i: u64 = 0
     while i < ld.files.len() {
         let p = ld.files[i].clone()
-        let r: Option<Vec<u8>> = try std.sys.Fs.read(p)
+        let r: Option<Vec<u8>> = try read_src(p)
         let text = match r {
             .Some(t) => t,
             .None => {
@@ -177,8 +177,19 @@ pub fn exists(path: str) -> bool needs { std.sys.Fs } {
     r is .Some(_)
 }
 
+// Xampl source names: .xa (short), .xampl (the first name, kept forever), .halo (proofs), .lore (docs)
+pub fn has_src_ext(name: str) -> bool {
+    name.ends_with(".xa") || name.ends_with(".xampl") || name.ends_with(".halo") || name.ends_with(".lore")
+}
+
 pub fn find_module(name: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    let file = if name.ends_with(".xampl") { name.clone() } else { "$name.xampl" }
+    if has_src_ext(name) { return find_file(name, dir) }
+    let a = find_file("$name.xa", dir)
+    if a != "" { return a }
+    find_file("$name.xampl", dir)
+}
+
+pub fn find_file(file: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
     let up = ""
     for i in 0..5 {
         let c = "$dir/$up$file"
@@ -187,6 +198,6 @@ pub fn find_module(name: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env }
     }
     let home = std.os.env("XAMPL_HOME") ?? ""
     if home != "" && exists("$home/$file") { return "$home/$file" }
-    if exists(file) { return file }
+    if exists(file) { return file.clone() }
     ""
 }

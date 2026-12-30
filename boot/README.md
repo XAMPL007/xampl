@@ -19,6 +19,7 @@ It is written in [Blood](https://github.com/anomalyco/blood) (MIT) and compiles 
 | `builtins.blood` | built-in memories: say, math, tensors, quality, quantization |
 | `xmath.blood` | exp, ln, pow, sin, cos, tanh, floor, round, written from scratch |
 | `u256.blood` | exact 256-bit whole numbers: wrap-around math, exact division, bit tools, pnext, Nikhilam mulmod/powmod, Kuttaka gcd/inv/kut, Pingala ncr/pat/idx |
+| `lore.blood` | `.lore` documents: strict one-pass Markdown, code blocks run as Xampl; `xampl lore` |
 | `kot.blood` | kot, four-valued truth (true, false, both, none) as two bits |
 | `quant.blood` | the quantization formats q8_0, q4_0, nf4, int3, int2, bf16 |
 | `native.blood` | native compiler: tree to x86-64 machine code, type inference, functions that remember |

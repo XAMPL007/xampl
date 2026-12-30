@@ -1,0 +1,236 @@
+namespace xampl
+
+// boot/lore.blood: .lore, Xampl's own document files.
+//
+// A .lore file is a strict form of Markdown: every .lore is also a valid .md and shows the same in
+// any Markdown viewer, but a .lore can be read in one pass, because each line's kind is known from
+// its first bytes (no lazy lines, no underlined headings, no tabs, no raw HTML). Its ```xampl code
+// blocks are real Xampl: `xampl check`, `xampl test` and `xampl run` read a .lore by keeping
+// only those blocks (every other line becomes empty, so line numbers stay the same). Blocks marked
+// ```xampl sketch are shown but not run.
+//
+// The rules (docs/LORE.lore):
+//   line 1          <!-- lore 1 -->
+//   # .. ####       a heading: 1 to 4 #, a space, then text
+//   - text          a list item ("  - " nested, two spaces per level); 1. text for numbered
+//   > text          a note
+//   | a | b |       a table row (starts and ends with |)
+//   ```word         a code block, always with a word saying what it holds; ends with ```
+//   <!-- ... -->    a comment on one line
+//   ---             a rule line, only after an empty line
+//   anything else   text; indented lines continue a list item
+
+pub const LORE_MAGIC: str = "<!-- lore 1 -->"
+
+pub fn is_lore(path: str) -> bool { path.ends_with(".lore") }
+
+// a source file as bytes; a .lore gives only its runnable code, line numbers kept
+pub fn read_src(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path)?
+    if !is_lore(path) { return b }
+    lore_code(b)
+}
+
+pub fn lore_code(b: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.reserve_u8(b.len())
+    let n = b.len()
+    let i: u64 = 0
+    let code = false
+    while i < n {
+        let e = i
+        while e < n && b[e] != 10 { e += 1 }
+        let fence = e - i >= 3 && b[i] == 96 && b[i + 1] == 96 && b[i + 2] == 96
+        if fence {
+            if code { code = false } else { code = fence_is_code(b, i + 3, e) }
+        } else if code {
+            for k in i..e { out.push(b[k]) }
+        }
+        if e < n { out.push(10) }
+        i = e + 1
+    }
+    out
+}
+
+// ```xampl opens runnable code; ```xampl sketch (or any other word) does not
+pub fn fence_is_code(b: Vec<u8>, s: u64, e: u64) -> bool {
+    let t = e
+    while t > s && (b[t - 1] == 13 || b[t - 1] == 32) { t -= 1 }
+    if t - s != 5 { return false }
+    b[s] == 120 && b[s + 1] == 97 && b[s + 2] == 109 && b[s + 3] == 112 && b[s + 4] == 108
+}
+
+pub struct LoreErr {
+    line: u64,
+    msg: str,
+}
+
+pub struct LoreHead {
+    line: u64,
+    level: u64,
+    text: str,
+}
+
+pub struct LoreRead {
+    errs: Vec<LoreErr>,
+    heads: Vec<LoreHead>,
+    lines: u64,
+    code_lines: u64,
+}
+
+pub fn starts(b: Vec<u8>, s: u64, e: u64, t: str) -> bool {
+    let tb = std.bytes.of_str(t)
+    if e - s < tb.len() { return false }
+    for k in 0..tb.len() { if b[s + k] != tb[k] { return false } }
+    true
+}
+
+pub fn line_text(b: Vec<u8>, s: u64, e: u64) -> str {
+    let v: Vec<u8> = []
+    for k in s..e { v.push(b[k]) }
+    std.bytes.to_str(v) ?? "?"
+}
+
+// one pass over the bytes: every line's kind from its first bytes
+pub fn lore_read(b: Vec<u8>) -> LoreRead {
+    let r = LoreRead { errs: [], heads: [], lines: 0, code_lines: 0 }
+    let n = b.len()
+    let i: u64 = 0
+    let ln: u64 = 0
+    let code = false
+    let code_start: u64 = 0
+    let prev_blank = true
+    let in_list = false
+    while i < n {
+        let e = i
+        while e < n && b[e] != 10 { e += 1 }
+        let next = e + 1
+        if e > i && b[e - 1] == 13 { e -= 1 }
+        ln += 1
+        let bad = ""
+        for k in i..e { if b[k] == 9 { bad = "a tab: use spaces" } }
+        let fence = e - i >= 3 && b[i] == 96 && b[i + 1] == 96 && b[i + 2] == 96
+        if code {
+            if fence {
+                if e - i != 3 { bad = "a code block ends with ``` alone on its line" }
+                code = false
+            } else {
+                r.code_lines += 1
+                bad = ""
+            }
+            prev_blank = false
+        } else if ln == 1 {
+            if line_text(b, i, e) != LORE_MAGIC { bad = "line 1 must be $LORE_MAGIC" }
+        } else if e == i {
+            prev_blank = true
+            if bad == "" { i = next; continue }
+        } else if fence {
+            if e - i == 3 { bad = "a code block needs a word after ``` saying what it holds, like ```xampl" }
+            code = true
+            code_start = ln
+            in_list = false
+        } else {
+            let c = b[i]
+            if c == 35 {
+                let lv: u64 = 0
+                while i + lv < e && b[i + lv] == 35 { lv += 1 }
+                if lv > 4 { bad = "headings go from # to ####" }
+                else if i + lv >= e || b[i + lv] != 32 { bad = "a heading needs a space after its #" }
+                else if b[e - 1] == 35 { bad = "a heading does not end with #" }
+                else { r.heads.push(LoreHead { line: ln, level: lv, text: line_text(b, i + lv + 1, e) }) }
+                in_list = false
+            } else if c == 45 {
+                if starts(b, i, e, "- ") { in_list = true }
+                else if line_text(b, i, e) == "---" {
+                    if !prev_blank { bad = "--- under a text line makes an underlined heading: use # instead, or put an empty line above" }
+                    in_list = false
+                } else { bad = "a list item starts with '- ' (dash and space)" }
+            } else if c == 42 || c == 43 {
+                if e - i >= 2 && b[i + 1] == 32 { bad = "list items start with '- ', not '${line_text(b, i, i + 1)} '" }
+            } else if c == 61 {
+                bad = "=== under a line makes an underlined heading: use # instead"
+            } else if c == 62 {
+                if !(starts(b, i, e, "> ") || e - i == 1) { bad = "a note starts with '> '" }
+            } else if c == 124 {
+                if b[e - 1] != 124 { bad = "a table row ends with |" }
+            } else if c == 60 {
+                if !starts(b, i, e, "<!--") { bad = "no raw HTML in .lore" }
+                else if !(e - i >= 7 && b[e - 1] == 62 && b[e - 2] == 45 && b[e - 3] == 45) { bad = "a comment opens and closes on one line" }
+            } else if c == 32 {
+                if !in_list { bad = "an indented line only continues a list item (indented code is written with ```)" }
+            } else if c >= 48 && c <= 57 {
+                let d = i
+                while d < e && b[d] >= 48 && b[d] <= 57 { d += 1 }
+                if d < e && (b[d] == 46 || b[d] == 41) {
+                    if d + 1 >= e || b[d + 1] != 32 { bad = "a numbered item is '1. text'" }
+                    else if b[d] == 41 { bad = "a numbered item is '1. text', not '1) text'" }
+                    else { in_list = true }
+                }
+            }
+            prev_blank = false
+        }
+        if bad != "" { r.errs.push(LoreErr { line: ln, msg: bad }) }
+        i = next
+    }
+    if code { r.errs.push(LoreErr { line: code_start, msg: "code block never closed (missing ```)" }) }
+    if ln == 0 { r.errs.push(LoreErr { line: 1, msg: "empty: line 1 must be $LORE_MAGIC" }) }
+    r.lines = ln
+    r
+}
+
+// xampl lore check|toc|md FILE [-o OUT]
+pub fn lore_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+    if a.len() < 3 {
+        std.sys.Stdio.eprintln("usage: xampl lore check FILE.lore | lore toc FILE.lore | lore md FILE.lore [-o OUT.md]")
+        return 2
+    }
+    let what = a[1].clone()
+    let path = a[2].clone()
+    let b = std.sys.Fs.read(path)?
+    let t0 = std.perf.now_ns()
+    let r = lore_read(b.clone())
+    let us = (std.perf.now_ns() - t0) / 1000
+    if what == "toc" {
+        for h in r.heads {
+            let pad = ""
+            for _ in 1..h.level { pad.push("  ") }
+            out("${h.line}\t$pad${h.text}\n")?
+        }
+        return 0
+    }
+    for x in r.errs { std.sys.Stdio.eprintln("error X0600: $path line ${x.line}: ${x.msg}") }
+    if r.errs.len() > 0 { return 1 }
+    if what == "md" {
+        let o = if a.len() >= 5 && a[3] == "-o" { a[4].clone() } else { "${path[0..path.len() - 5]}.md" }
+        std.sys.Fs.write(o, b)?
+        out("lore: wrote $o\n")?
+        return 0
+    }
+    if what == "check" {
+        out("lore: ok, ${r.lines} lines, ${r.heads.len()} headings, ${r.code_lines} code lines, read in $us us\n")?
+        if r.code_lines == 0 { return 0 }
+        let run = cached_check(path, true)
+        if run.errs.len() > 0 {
+            report_errors(run.errs, run.files, false, "")?
+            return 1
+        }
+        out("check: ok (code blocks)\n")?
+        return 0
+    }
+    std.sys.Stdio.eprintln("xampl lore: unknown '$what' (check, toc, md)")
+    2
+}
+
+test "lore: code blocks keep their lines" {
+    let src = std.bytes.of_str("<!-- lore 1 -->\n# T\n```xampl\nx := 1\n```\ntext\n```xampl sketch\ny\n```\n```xampl\nsay(x)\n```\n")
+    let c = std.bytes.to_str(lore_code(src)) ?? ""
+    assert c == "\n\n\nx := 1\n\n\n\n\n\n\nsay(x)\n\n"
+}
+
+test "lore: strict lines" {
+    let ok = lore_read(std.bytes.of_str("<!-- lore 1 -->\n# A\n\n- one\n  more\n1. two\n> note\n| a | b |\n\n---\n```xampl\nx\n```\n"))
+    assert ok.errs.len() == 0
+    assert ok.heads.len() == 1
+    let bad = lore_read(std.bytes.of_str("# A\n* x\nTitle\n===\n\tx\n<b>\n```\n"))
+    assert bad.errs.len() == 7
+}
