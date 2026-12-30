@@ -1,27 +1,27 @@
-// std/quality: how much a compressed tensor lost, written in Xampl itself.
+# std/quality: how much a compressed tensor lost, written in Xampl itself.
 
-// signal-to-noise ratio in decibels: higher is better, +6 dB = one more bit
-fn snr_db(w: tensor, q: tensor) -> num {
-    return 10 * log2(var(w) / (mse(w, q) + 1e-300)) / log2(10)
+# signal-to-noise ratio in decibels: higher is better, +6 dB = one more bit
+mem snr_db(w: tensor, q: tensor) -> num {
+    ^ 10 * log2(var(w) / (mse(w, q) + 1e-300)) / log2(10)
 }
 
-// effective bits: how many bits a perfect uniform quantizer would need for this error
-fn effective_bits(w: tensor, q: tensor) -> num {
-    return snr_db(w, q) / 6.0206
+# effective bits: how many bits a perfect uniform quantizer would need for this error
+mem effective_bits(w: tensor, q: tensor) -> num {
+    ^ snr_db(w, q) / 6.0206
 }
 
-// "free" bits the format pays but does not use
-fn wasted_bits(w: tensor, q: tensor) -> num {
-    return bits(q) - effective_bits(w, q)
+# "free" bits the format pays but does not use
+mem wasted_bits(w: tensor, q: tensor) -> num {
+    ^ bits(q) - effective_bits(w, q)
 }
 
-test "snr grows with bits" {
-    let w = randn(2048, 11)
-    assert snr_db(w, quant(w, "q8_0")) > snr_db(w, quant(w, "q4_0"))
-    assert snr_db(w, quant(w, "q4_0")) > snr_db(w, quant(w, "int2"))
+pro "snr grows with bits" {
+    w := randn(2048, 11)
+    ok snr_db(w, quant(w, "q8_0")) > snr_db(w, quant(w, "q4_0"))
+    ok snr_db(w, quant(w, "q4_0")) > snr_db(w, quant(w, "int2"))
 }
-test "effective bits stay below paid bits" {
-    let w = randn(2048, 5)
-    assert wasted_bits(w, quant(w, "q4_0")) > 0
-    assert wasted_bits(w, quant(w, "int3")) > 0
+pro "effective bits stay below paid bits" {
+    w := randn(2048, 5)
+    ok wasted_bits(w, quant(w, "q4_0")) > 0
+    ok wasted_bits(w, quant(w, "int3")) > 0
 }

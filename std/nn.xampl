@@ -1,42 +1,42 @@
-// std/nn: neural-network building blocks, written in Xampl itself.
+# std/nn: neural-network building blocks, written in Xampl itself.
 
-fn relu(x: num) -> num {
-    if x > 0 { return x }
-    return 0
-}
-
-// GELU, tanh form (used by many transformers)
-fn gelu(x: num) -> num {
-    return 0.5 * x * (1 + tanh(sqrt(2 / PI) * (x + 0.044715 * x * x * x)))
+mem relu(x: num) -> num {
+    on x > 0 { ^ x }
+    ^ 0
 }
 
-// SiLU / swish (used by Qwen, Llama)
-fn silu(x: num) -> num {
-    return x * sigmoid(x)
+# GELU, tanh form (used by many transformers)
+mem gelu(x: num) -> num {
+    ^ 0.5 * x * (1 + tanh(sqrt(2 / PI) * (x + 0.044715 * x * x * x)))
 }
 
-fn cosine(a: tensor, b: tensor) -> num {
-    return dot(a, b) / (norm(a) * norm(b) + EPS)
+# SiLU / swish (used by Qwen, Llama)
+mem silu(x: num) -> num {
+    ^ x * sigmoid(x)
 }
 
-// RMS norm of a vector (the scale Qwen/Llama layers divide by)
-fn rms(a: tensor) -> num {
-    return sqrt(dot(a, a) / len(a) + 1e-6)
+mem cosine(a: tensor, b: tensor) -> num {
+    ^ dot(a, b) / (norm(a) * norm(b) + EPS)
 }
 
-test "relu" {
-    assert relu(-2) == 0
-    assert relu(3) == 3
+# RMS norm of a vector (the scale Qwen/Llama layers divide by)
+mem rms(a: tensor) -> num {
+    ^ sqrt(dot(a, a) / len(a) + 1e-6)
 }
-test "gelu and silu known values" {
-    assert abs(gelu(1) - 0.8411919906082768) < 1e-12
-    assert abs(silu(1) - 0.7310585786300049) < 1e-12
-    assert gelu(0) == 0
+
+pro "relu" {
+    ok relu(-2) == 0
+    ok relu(3) == 3
 }
-test "cosine" {
-    assert abs(cosine([1, 0], [1, 0]) - 1) < 1e-9
-    assert abs(cosine([1, 0], [0, 1])) < 1e-9
+pro "gelu and silu known values" {
+    ok abs(gelu(1) - 0.8411919906082768) < 1e-12
+    ok abs(silu(1) - 0.7310585786300049) < 1e-12
+    ok gelu(0) == 0
 }
-test "rms" {
-    assert abs(rms([3, 4]) - sqrt(12.5 + 1e-6)) < 1e-12
+pro "cosine" {
+    ok abs(cosine([1, 0], [1, 0]) - 1) < 1e-9
+    ok abs(cosine([1, 0], [0, 1])) < 1e-9
+}
+pro "rms" {
+    ok abs(rms([3, 4]) - sqrt(12.5 + 1e-6)) < 1e-12
 }

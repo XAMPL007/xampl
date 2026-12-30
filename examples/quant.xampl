@@ -1,14 +1,14 @@
-// examples/quant.xampl: compare every quantization format on the same weights.
-// Makes 4096 normal-distributed "weights" (like a model layer), quantizes them with each format,
-// and prints bits per weight, mean squared error and signal-to-noise ratio. Then it checks how much
-// a softmax output changes (KL divergence) when its inputs are cut to 4 bits.
-let w = randn(4096, 7) * 0.02
-print("weights:", len(w), " mean", round(mean(w) * 1e5) / 1e5, " std", round(std(w) * 1e5) / 1e5)
+# examples/quant.xampl: compare every quantization format on the same weights.
+# Makes 4096 normal-distributed "weights" (like a model layer), quantizes them with each format,
+# and prints bits per weight, mean squared error and signal-to-noise ratio. Then it checks how much
+# a softmax output changes (KL divergence) when its inputs are cut to 4 bits.
+w := randn(4096, 7) * 0.02
+say("weights:", len(w), " mean", round(mean(w) * 1e5) / 1e5, " std", round(std(w) * 1e5) / 1e5)
 
-fn report(name: str) {
-    let q = quant(w, name)
-    let snr = 10 * ln(var(w) / mse(w, q)) / ln(10)
-    print(name, " bits", bits(q), " mse", mse(w, q), " SNR(dB)", round(snr * 10) / 10)
+mem report(name: str) {
+    q := quant(w, name)
+    snr := 10 * ln(var(w) / mse(w, q)) / ln(10)
+    say(name, " bits", bits(q), " mse", mse(w, q), " SNR(dB)", round(snr * 10) / 10)
 }
 
 report("bf16")
@@ -18,18 +18,18 @@ report("nf4")
 report("int3")
 report("int2")
 
-// a softmax "layer output" before and after quantizing its inputs
-let logits = randn(32, 3)
-let p = softmax(logits)
-let pq = softmax(quant(logits, "q4_0"))
-print("KL(p || p_q4) =", kl(p, pq), " same top choice:", argmax(p) == argmax(pq))
+# a softmax "layer output" before and after quantizing its inputs
+logits := randn(32, 3)
+p := softmax(logits)
+pq := softmax(quant(logits, "q4_0"))
+say("KL(p || p_q4) =", kl(p, pq), " same top choice:", argmax(p) == argmax(pq))
 
-// measured: at equal 4.5 bits, q4_0 (block 32) edges nf4 (block 64) on these weights
-test "4-bit formats within 25% of each other" {
-    let a = mse(w, quant(w, "nf4"))
-    let b = mse(w, quant(w, "q4_0"))
-    assert max(a, b) / min(a, b) < 1.25
+# measured: at equal 4.5 bits, q4_0 (block 32) edges nf4 (block 64) on these weights
+pro "4-bit formats within 25% of each other" {
+    a := mse(w, quant(w, "nf4"))
+    b := mse(w, quant(w, "q4_0"))
+    ok max(a, b) / min(a, b) < 1.25
 }
-test "more bits, less error" {
-    assert mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))
+pro "more bits, less error" {
+    ok mse(w, quant(w, "q8_0")) < mse(w, quant(w, "int3"))
 }

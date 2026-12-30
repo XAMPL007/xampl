@@ -1,14 +1,14 @@
-// examples/modules.xampl: using the standard library with `use`.
-// `use "std/nn"` loads std/nn.xampl (found next to this file or in a parent folder, or in
-// XAMPL_HOME). Only the module's functions and constants come in; its tests stay private.
-use "std/nn"
-use "std/quality"
+# examples/modules.xampl: using the standard library with `use`.
+# `use "std/nn"` loads std/nn.xampl (found next to this file or in a parent folder, or in
+# XAMPL_HOME). Only the module's functions and constants come in; its tests stay private.
+rem "std/nn"
+rem "std/quality"
 
-print("gelu(1) =", gelu(1), " silu(1) =", silu(1))
-let w = randn(1024, 3)
-print("q4_0 effective bits:", round(effective_bits(w, quant(w, "q4_0")) * 100) / 100)
+say("gelu(1) =", gelu(1), " silu(1) =", silu(1))
+w := randn(1024, 3)
+say("q4_0 effective bits:", round(effective_bits(w, quant(w, "q4_0")) * 100) / 100)
 
-test "modules are usable" {
-    assert relu(-1) == 0
-    assert snr_db(w, quant(w, "q8_0")) > snr_db(w, quant(w, "int2"))
+pro "modules are usable" {
+    ok relu(-1) == 0
+    ok snr_db(w, quant(w, "q8_0")) > snr_db(w, quant(w, "int2"))
 }

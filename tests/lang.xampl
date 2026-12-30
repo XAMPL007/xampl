@@ -1,68 +1,68 @@
-// Language tests: every feature of Xampl v0.
+# tests/lang.xampl: proves every feature of the Xampl language.
 
-fn fib(n: num) -> num {
-    if n < 2 { return n }
-    return fib(n - 1) + fib(n - 2)
+mem fib(n: num) -> num {
+    on n < 2 { ^ n }
+    ^ fib(n - 1) + fib(n - 2)
 }
 
-let counter = 0
-fn bump() { counter = counter + 1 }
+counter := 0
+mem bump() { counter <- counter + 1 }
 
-test "numbers and operators" {
-    assert 2 + 3 * 4 == 14
-    assert (2 + 3) * 4 == 20
-    assert 7 % 3 == 1
-    assert -7 % 3 == 2
-    assert 1e3 == 1000
-    assert 0.5 + .25 == 0.75
+pro "numbers and operators" {
+    ok 2 + 3 * 4 == 14
+    ok (2 + 3) * 4 == 20
+    ok 7 % 3 == 1
+    ok -7 % 3 == 2
+    ok 1e3 == 1000
+    ok 0.5 + .25 == 0.75
 }
-test "logic" {
-    assert true && !false
-    assert false || true
-    assert 3 >= 3 && 2 < 3 && 4 != 5
+pro "logic" {
+    ok true && !false
+    ok false || true
+    ok 3 >= 3 && 2 < 3 && 4 != 5
 }
-test "text" {
-    assert "a" + "b" == "ab"
-    assert "n=" + 5 == "n=5"
-    assert len("hello") == 5
+pro "text" {
+    ok "a" + "b" == "ab"
+    ok "n=" + 5 == "n=5"
+    ok len("hello") == 5
 }
-test "if / else if / else" {
-    let x = 5
-    let r = 0
-    if x < 3 { r = 1 } else if x < 6 { r = 2 } else { r = 3 }
-    assert r == 2
+pro "on / or / el" {
+    x := 5
+    r := 0
+    on x < 3 { r <- 1 } or x < 6 { r <- 2 } el { r <- 3 }
+    ok r == 2
 }
-test "while and for" {
-    let s = 0
-    let i = 0
-    while i < 10 { s = s + i  i = i + 1 }
-    assert s == 45
-    let t = 0
-    for k in 1..4 { t = t + k }
-    assert t == 6
+pro "rep while and rep counting" {
+    s := 0
+    i := 0
+    rep i < 10 { s <- s + i  i <- i + 1 }
+    ok s == 45
+    t := 0
+    rep k in 1..4 { t <- t + k }
+    ok t == 6
 }
-test "recursion" { assert fib(15) == 610 }
-test "functions see and change globals" {
+pro "recursion" { ok fib(15) == 610 }
+pro "functions see and change globals" {
     bump()
     bump()
-    assert counter == 2
+    ok counter == 2
 }
-test "tensors" {
-    let a = [1, 2, 3]
-    let b = a * 2 + 1
-    assert b == [3, 5, 7]
-    assert b[2] == 7
-    assert sum(a) == 6
-    assert dot(a, a) == 14
-    assert argmax([0.1, 0.7, 0.2]) == 1
+pro "tensors" {
+    a := [1, 2, 3]
+    b := a * 2 + 1
+    ok b == [3, 5, 7]
+    ok b[2] == 7
+    ok sum(a) == 6
+    ok dot(a, a) == 14
+    ok argmax([0.1, 0.7, 0.2]) == 1
 }
-test "math" {
-    assert abs(pow(2, 10) - 1024) < 1e-9
-    assert abs(exp(ln(5)) - 5) < 1e-12
-    assert abs(sin(PI / 2) - 1) < 1e-12
-    assert floor(-1.5) == -2
-    assert round(2.5) == 3
+pro "math" {
+    ok abs(pow(2, 10) - 1024) < 1e-9
+    ok abs(exp(ln(5)) - 5) < 1e-12
+    ok abs(sin(PI / 2) - 1) < 1e-12
+    ok floor(-1.5) == -2
+    ok round(2.5) == 3
 }
-test "softmax sums to one" {
-    assert abs(sum(softmax([1, 2, 3])) - 1) < 1e-12
+pro "softmax sums to one" {
+    ok abs(sum(softmax([1, 2, 3])) - 1) < 1e-12
 }
