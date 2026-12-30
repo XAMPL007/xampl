@@ -1,0 +1,15 @@
+# 12: memory cases: specificity and order
+#! out 0 1 55
+#! out any some many
+#! out late
+mem fib(0) -> num { ^ 0 }
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+mem size(n: num) -> str { ^ "any" }
+mem size(n: num) on n > 0 -> str { ^ "some" }
+mem size(n: num) on n > 0 && n > 100 -> str { ^ "many" }
+mem pick(n: num) on n > 1 -> str { ^ "early" }
+mem pick(n: num) on n > 2 -> str { ^ "late" }
+say(fib(0), fib(1), fib(10))
+say(size(0), size(5), size(500))
+say(pick(5))

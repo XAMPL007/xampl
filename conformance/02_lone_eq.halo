@@ -1,0 +1,3 @@
+# 02: a lone = is never keeping, changing or comparing
+#! err X0001 3
+x = 1

@@ -1,0 +1,18 @@
+# 08: four-valued truth tables (every pair)
+pro "and" {
+    t := kot(true)
+    f := kot(false)
+    ok (t && t) == true && (t && f) == false && (t && both) == both && (t && none) == none
+    ok (f && both) == false && (f && none) == false && (both && none) == false && (both && both) == both
+}
+pro "or" {
+    t := kot(true)
+    f := kot(false)
+    ok (f || f) == false && (f || t) == true && (f || both) == both && (f || none) == none
+    ok (t || both) == true && (t || none) == true && (both || none) == true && (none || none) == none
+}
+pro "not, join, meet" {
+    ok !kot(true) == false && !both == both && !none == none
+    ok join(kot(true), kot(false)) == both && join(none, kot(true)) == true
+    ok meet(kot(true), kot(false)) == none && meet(both, kot(true)) == true
+}

@@ -1,0 +1,9 @@
+# 04: keep, change, scope
+#! err X0201 6
+#! err X0200 9
+#! err X0200 5
+y := z
+a <- 1
+z := 2
+on true { inner := 1 }
+say(inner)

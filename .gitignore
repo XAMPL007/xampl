@@ -5,3 +5,4 @@ build/
 *.part
 .blood/
 dist/
+fuzz-out/

@@ -1,0 +1,8 @@
+# 15: values by role
+#! err X0206 6
+#! err X0206 7
+#! err X0206 8
+mem box(w: num, h: num, d: num) -> num { ^ w * h * d }
+a := box(1, z: 2, h: 3)
+b := box(w: 1, 2, 3)
+c := box(1, h: 2, h: 3)

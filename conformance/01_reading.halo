@@ -1,0 +1,9 @@
+# 01: reading: comments, ; separators, numbers, text escapes
+#! native
+#! out 3 2.5 1e20
+#! out a"b
+#! out 1 2
+say(3, 2.5, 1e20)   # a comment after code
+say("a\"b")
+x := 1; y := 2
+say(x, y)

@@ -1,0 +1,4 @@
+# 14: a call no case fits stops
+#! stop X0406
+mem only(1) -> num { ^ 1 }
+say(only(2))

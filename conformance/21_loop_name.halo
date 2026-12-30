@@ -1,0 +1,10 @@
+# 21: changing the loop name inside rep i in a..b never changes how many rounds run
+#! native
+#! out 0 99
+#! out 1 99
+#! out 2 99
+rep i in 0..3 {
+    j := i
+    i <- 99
+    say(j, i)
+}

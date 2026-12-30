@@ -1,0 +1,11 @@
+# 10: rep forms
+#! native
+#! out 0
+#! out 1
+#! out 2
+#! out done 6
+rep i in 0..3 { say(i) }
+rep j in 3..0 { say("never") }
+n := 0
+rep n < 5 { n <- n + 3 }
+say("done", n)

@@ -1,0 +1,6 @@
+# 05: operator strength and joining from the left
+#! native
+#! out -5 14 3.5 2 -2 1
+#! out 20 true false
+say(2 - 3 - 4, 2 + 3 * 4, 7 / 2, -7 % 3, 7 % -3, 10 / 5 / 2)
+say(2 * (3 + 7), 1 < 2 && 2 < 3, 1 == 2 || 3 < 2)

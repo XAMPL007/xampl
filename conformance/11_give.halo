@@ -1,0 +1,7 @@
+# 11: ^ gives and leaves; no ^ gives nil
+#! err X0204 7
+mem first(a: num) -> num {
+    ^ a
+    say("never")
+}
+^ 1

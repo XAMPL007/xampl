@@ -1,0 +1,3 @@
+# 09: ok never passes on doubtful evidence
+#! stop X0402
+pro "contradiction" { ok both }

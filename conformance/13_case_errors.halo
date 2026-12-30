@@ -1,0 +1,10 @@
+# 13: case mistakes the checker finds
+#! err X0205 6
+#! err X0207 8
+#! err X0205 10
+mem f(n: num) on n > 1 -> num { ^ 1 }
+mem f(n: num) on n > 1 -> num { ^ 2 }
+mem g(a: num) -> num { ^ a }
+mem g(a: num, b: num) -> num { ^ a }
+mem h(a: num) -> num { ^ a }
+mem h(a: num) -> num { ^ a }

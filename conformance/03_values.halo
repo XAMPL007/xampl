@@ -1,0 +1,13 @@
+# 03: what counts as false
+pro "false values" {
+    ok !0 && !nil && !false
+}
+pro "true values" {
+    ok !(!"") && !(!"0") && !(!1) && !(!-1) && !(!u256(5)) && !(!kot(true))
+}
+pro "kot that is not plain true counts as false in on" {
+    hit := 0
+    on both { hit <- 1 }
+    on none { hit <- 2 }
+    ok hit == 0
+}

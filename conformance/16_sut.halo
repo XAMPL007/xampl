@@ -1,0 +1,7 @@
+# 16: sut adds its condition to every memory inside
+#! out even odd
+sut true {
+    mem kind(n: num) on n % 2 == 0 -> str { ^ "even" }
+    mem kind(n: num) -> str { ^ "odd" }
+}
+say(kind(4), kind(7))

@@ -1,0 +1,5 @@
+# 19: mem only at the top level
+#! err X0104 4
+on true {
+    mem inner() { say(1) }
+}

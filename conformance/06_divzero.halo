@@ -1,0 +1,4 @@
+# 06: dividing by zero stops
+#! stop X0400
+x := 0
+say(1 / x)
