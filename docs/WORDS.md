@@ -293,6 +293,20 @@ on join(a, b) == both { say("check the sources") }
 
 *Why "kot":* from koṭi, a corner: four corners of truth.
 
+## Text, lists and .rite scripts
+
+| Word | Meaning |
+|---|---|
+| `[a, b]` | a list of any values (only numbers: a tensor) |
+| `rep x in xs { }` | once for each item of a list, number of a tensor or character of a text |
+| `split lines trim find cut starts ends val` | text words (every file) |
+| `push sort glue seed rand` | list words (every file); `xs <- push(xs, v)` adds in place |
+| `.rite` | a script file: the only kind that may use system words |
+| `cmd cmdin cmds` | run a program, run it in a folder, run many at once |
+| `fread fwrite files exists env now args bye` | files, environment, time, the script's words, the exit code |
+
+Every word with an example: [rite.lore](rite.lore). A system word outside a `.rite` is X0303.
+
 ## A whole file
 
 ```xampl

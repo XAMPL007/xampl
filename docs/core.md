@@ -33,6 +33,7 @@ the meaning of code that names edition 1.
 | `kot` | `true`, `false`, `both`, `none` | all but `true` |
 | `u256` | whole numbers from 0 to 2^256 - 1 | `0` |
 | `tensor` | a list of numbers with a format tag | never |
+| list | a list of any values: `["a", 1, true]` (only numbers: a tensor) | never |
 | memory | a `mem` used as a value | never |
 | `nil` | nothing | always |
 
@@ -146,7 +147,9 @@ pro "core 5: kot" {
 
 - `on c { } or c { } el { }`: the first block whose condition counts as true runs.
 - `rep c { }` runs while c counts as true. `rep i in a..b { }` runs for i = a, a+1, ... while
-  i < b; nothing runs when b <= a.
+  i < b; nothing runs when b <= a. Changing i inside the loop never changes how many rounds run.
+- `rep x in xs { }` runs once for each item of a list, each number of a tensor, or each
+  character of a text.
 - `^ v` gives v from a memory and leaves it. A memory that ends without `^` gives `nil`.
 - `say(a, b)` prints its values separated by one space, then a new line.
 
@@ -217,6 +220,7 @@ pro "core 7: cases" {
 | `.xampl` | Xampl source (first name, always accepted) |
 | `.halo` | proof files |
 | `.lore` | documents: strict Markdown whose `xampl` code blocks are real, checked code |
+| `.rite` | scripts: the only files that may use the system words (see [rite.lore](rite.lore)) |
 
 The rules of `.lore` are in [lore.lore](lore.lore).
 
@@ -247,8 +251,9 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0300 | wrong type |
 | X0301 | not a memory |
 | X0302 | operator cannot use these values |
+| X0303 | a system word outside a `.rite` file |
 | X0400 | division by zero |
-| X0401 | index outside the tensor |
+| X0401 | index outside the tensor or list |
 | X0402 | `ok` failed (also on `both` and `none`) |
 | X0403 | loop ran too long |
 | X0404 | too much recursion |

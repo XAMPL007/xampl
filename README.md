@@ -174,18 +174,19 @@ skipped.
 Xampl currently runs on its boot engine, which is written in [Blood](https://github.com/anomalyco/blood).
 
 ```bash
-# needs: Blood on PATH (and clang on Windows, set BLOOD_CC to clang.exe)
-bash tools/build.sh                 # builds bin/xampl
+# first build only (needs Blood on PATH, and on Windows BLOOD_CC set to clang.exe), in boot/:
+#   blood build xampl.main -o ../bin/xampl.exe --release --opt 3
+bin/xampl tools/build.rite          # every later build: guide, check, test, build, swap in
 bin/xampl run examples/hello.xampl  # run a program
 bin/xampl test std/nn.xampl         # run a file's proofs
 bin/xampl speed big.xampl           # lines per second, one core and all cores
 bin/xampl check examples/modules.xampl --json   # every mistake at once, as JSON
 bin/xampl guide                     # the whole language on one page
-bash tools/test.sh                  # every test, the docs proofs and the conformance suite
-bash tools/conform.sh               # the conformance suite alone (interpreter vs native too)
-python tools/fuzz.py diff 300       # random programs: interpreter and native must agree
-python tools/fuzz.py read 600       # damaged files: the checker must never crash
-bash tools/gate.sh                  # speed gate: fails if anything got slower
+bin/xampl tools/test.rite           # every test, the docs proofs and the conformance suite
+bin/xampl tools/conform.rite        # the conformance suite alone (interpreter vs native too)
+bin/xampl tools/fuzz.rite diff 300  # random programs: interpreter and native must agree
+bin/xampl tools/fuzz.rite read 800  # damaged files: the checker must never crash
+bin/xampl tools/gate.rite           # speed and memory gate: fails if anything got slower
 ```
 
 ---
@@ -199,6 +200,7 @@ xampl/
 ├── docs/
 │   ├── core.lore        the core rules of Xampl, each with a proof that runs (core.md is its copy)
 │   ├── lore.lore        .lore, Xampl's own document files
+│   ├── rite.lore        .rite, Xampl's own script files, and the text, list and system words
 │   ├── WORDS.md         the word library: every word, its meaning and why
 │   ├── VAIDIK.md        ideas from Vedic logic and mathematics, and their sources
 │   ├── SPEC.md          the language specification (v0 draft)
@@ -218,12 +220,13 @@ xampl/
 │   └── rules.xampl      proofs for memory cases, sut, roles and in
 ├── conformance/         the tests every Xampl implementation must pass (*.halo, README.lore)
 ├── tools/
-│   ├── build.sh         builds bin/xampl from boot/
-│   ├── test.sh          runs every test in the repo
-│   ├── conform.sh       runs conformance/ (check errors, output, stops, native = run)
-│   ├── fuzz.py          random programs and damaged files
-│   ├── gate.sh          the speed gate (gate.base holds the numbers to beat)
-│   └── dist.sh          packages the release zip
+│   ├── build.rite       builds bin/xampl from boot/ (writes the guide, checks, tests, swaps in)
+│   ├── test.rite        runs every test in the repo, all at once
+│   ├── conform.rite     runs conformance/ (check errors, output, stops, native = run)
+│   ├── fuzz.rite        random programs and damaged files
+│   ├── gate.rite        the speed and memory gate (gate.base holds the numbers to beat)
+│   ├── peakmem.ps1      peak memory of a program (used by gate.rite until cmd reports it)
+│   └── dist.rite        packages the release zip
 ├── boot/                the bootstrap engine (Blood), to be replaced by Xampl itself
 │   ├── README.md        what each boot file does
 │   ├── package.blood    Blood package manifest
@@ -244,6 +247,7 @@ xampl/
 │   ├── u256.blood       exact 256-bit numbers: math, bit tools, pnext, Nikhilam, Kuṭṭaka, Piṅgala
 │   ├── kot.blood        four-valued truth: true, false, both, none
 │   ├── lore.blood       .lore documents: one-pass reader, code blocks run as Xampl
+│   ├── rite.blood       text and list words; system words for .rite scripts
 │   └── quant.blood      quantization formats
 └── bin/                 build output (not in git)
 ```
