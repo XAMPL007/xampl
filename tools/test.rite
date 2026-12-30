@@ -1,0 +1,65 @@
+# tools/test.rite: run every test in the repo: the proofs in tests/, std/, examples/ and
+# docs/*.lore, the .lore rules and their .md copies, then the conformance suite (conform.rite).
+# All files are checked and tested at once (cmds). Run from the repo root: bin/xampl tools/test.rite
+
+x := "bin/xampl.exe"
+on !exists(x) { x <- "bin/xampl" }
+fs := []
+rep d in ["tests", "std", "examples"] {
+    rep f in files(d, ".xampl") { fs <- push(fs, f) }
+    rep f in files(d, ".xa") { fs <- push(fs, f) }
+}
+docs := files("docs", ".lore")
+rep f in docs { fs <- push(fs, f) }
+
+jobs := []
+rep f in fs { jobs <- push(jobs, [x, "check", f]) }
+checks := cmds(jobs)
+jobs <- []
+rep f in fs { jobs <- push(jobs, [x, "test", f]) }
+tests := cmds(jobs)
+
+#: text padded with spaces to n characters
+mem pad(t: str, n: num) -> str {
+    s := t
+    rep len(s) < n { s <- s + " " }
+    ^ s
+}
+
+fail := false
+rep i in 0..len(fs) {
+    on checks[i][0] != 0 {
+        say(trim(checks[i][2]))
+        fail <- true
+    }
+    ls := lines(trim(tests[i][1]))
+    say(pad(fs[i], 28) + " " + ls[len(ls) - 1])
+    on tests[i][0] != 0 {
+        rep l in ls { on find(l, "FAIL") >= 0 { say(l) } }
+        say(trim(tests[i][2]))
+        fail <- true
+    }
+}
+
+# .lore rules, and every .lore has its .md copy up to date
+lores := docs
+rep f in files("conformance", ".lore") { lores <- push(lores, f) }
+jobs <- []
+rep l in lores { jobs <- push(jobs, [x, "lore", "check", l]) }
+lchecks := cmds(jobs)
+rep i in 0..len(lores) {
+    on lchecks[i][0] != 0 {
+        say(trim(lchecks[i][2]))
+        fail <- true
+    }
+    md := cut(lores[i], 0, len(lores[i]) - 5) + ".md"
+    on !exists(md) || fread(md) != fread(lores[i]) {
+        say("out of date: " + md + " (run: xampl lore md " + lores[i] + ")")
+        fail <- true
+    }
+}
+
+c := cmd([x, "tools/conform.rite"])
+say(trim(c[1]))
+on c[0] != 0 { fail <- true }
+on fail { bye(1) }

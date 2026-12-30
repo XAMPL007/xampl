@@ -1,0 +1,116 @@
+# tools/conform.rite: run the conformance suite (conformance/*.halo) against bin/xampl.
+# Each file states what it expects in #! lines (conformance/README.lore): check errors (err),
+# printed lines (out), a runtime stop (stop), and native = the built program prints the same as
+# `xampl run`. Every step runs for all files at once (cmds), so the suite takes one round per step.
+# Run from the repo root: bin/xampl tools/conform.rite        (exit 1 on any mismatch)
+
+x := "bin/xampl.exe"
+on !exists(x) { x <- "bin/xampl" }
+tmp := env("TEMP")
+on tmp == "" { tmp <- "/tmp" }
+fs := files("conformance", ".halo")
+
+#: the part of a line after a #! word, or nil when the line is not that word
+mem after(line: str, word: str) {
+    on line == word { ^ "" }
+    on starts(line, word + " ") { ^ cut(line, len(word) + 1, len(line)) }
+    ^ nil
+}
+
+#: "X0205 6" for every "error X0205: line 6: ..." in a check's error text, sorted
+mem errs_of(text: str) {
+    got := []
+    rep l in lines(text) {
+        on starts(l, "error X") {
+            p := split(l, " ")
+            got <- push(got, cut(p[1], 0, len(p[1]) - 1) + " " + cut(p[3], 0, len(p[3]) - 1))
+        }
+    }
+    ^ sort(got)
+}
+
+# what each file wants
+want_err := []
+want_out := []
+want_stop := []
+native := []
+rep f in fs {
+    es := []
+    os := []
+    stop := ""
+    nat := false
+    rep l in lines(fread(f)) {
+        e := after(l, "#! err")
+        on e != nil { es <- push(es, e) }
+        o := after(l, "#! out")
+        on o != nil { os <- push(os, o) }
+        s := after(l, "#! stop")
+        on s != nil { stop <- s }
+        on l == "#! native" { nat <- true }
+    }
+    want_err <- push(want_err, glue(sort(es), ","))
+    want_out <- push(want_out, glue(os, "\n"))
+    want_stop <- push(want_stop, stop)
+    native <- push(native, nat)
+}
+
+# round 1: check every file
+jobs := []
+rep f in fs { jobs <- push(jobs, [x, "check", f, "--no-cache"]) }
+checks := cmds(jobs)
+
+# round 2: run and test every file that should check clean
+jobs <- []
+rep i in 0..len(fs) { jobs <- push(jobs, [x, "run", fs[i]]) }
+runs := cmds(jobs)
+jobs <- []
+rep i in 0..len(fs) { jobs <- push(jobs, [x, "test", fs[i]]) }
+tests := cmds(jobs)
+
+# round 3: native builds
+jobs <- []
+rep i in 0..len(fs) {
+    on native[i] { jobs <- push(jobs, [x, "build", fs[i], "-o", tmp + "/xc_" + i + ".exe"]) }
+}
+builds := cmds(jobs)
+jobs <- []
+rep i in 0..len(fs) {
+    on native[i] { jobs <- push(jobs, [tmp + "/xc_" + i + ".exe"]) }
+}
+nruns := cmds(jobs)
+
+passed := 0
+failed := 0
+nat_i := 0
+rep i in 0..len(fs) {
+    why := ""
+    got := glue(errs_of(checks[i][2]), ",")
+    on got != want_err[i] { why <- "check errors: want [" + want_err[i] + "] got [" + got + "]" }
+    on why == "" && want_err[i] == "" {
+        out := trim(runs[i][1])
+        on want_stop[i] != "" {
+            on find(runs[i][2], want_stop[i]) < 0 && find(tests[i][1] + tests[i][2], want_stop[i]) < 0 {
+                why <- "want stop " + want_stop[i] + ", got: " + trim(runs[i][2])
+            }
+        } el {
+            on runs[i][0] != 0 { why <- "run failed: " + trim(runs[i][2]) }
+            on why == "" && want_out[i] != "" && out != want_out[i] {
+                why <- "output: want [" + want_out[i] + "] got [" + out + "]"
+            }
+            on why == "" && tests[i][0] != 0 { why <- "proofs: " + trim(tests[i][1]) }
+            on why == "" && native[i] {
+                on builds[nat_i][0] != 0 { why <- "native build: " + trim(builds[nat_i][2]) }
+                on why == "" && trim(nruns[nat_i][1]) != out {
+                    why <- "native differs: run [" + out + "] native [" + trim(nruns[nat_i][1]) + "]"
+                }
+            }
+        }
+    }
+    on native[i] { nat_i <- nat_i + 1 }
+    on why == "" { passed <- passed + 1 } el {
+        failed <- failed + 1
+        say("FAIL " + fs[i] + ": " + why)
+    }
+}
+say("conformance: " + passed + " passed, " + failed + " failed")
+on failed > 0 { bye(1) }

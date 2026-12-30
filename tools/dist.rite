@@ -1,0 +1,26 @@
+# tools/dist.rite: package a release zip: dist/xampl-VERSION-windows-x64.zip with bin/xampl.exe,
+# std/, examples/, docs/, README.md and AGENTS.md. Build first (tools/build.rite).
+# Run from the repo root: bin/xampl tools/dist.rite
+
+ver := ""
+rep l in lines(fread("boot/package.blood")) {
+    i := find(l, "version: \"")
+    on i >= 0 {
+        rest := cut(l, i + 10, len(l))
+        ver <- cut(rest, 0, find(rest, "\""))
+    }
+}
+on ver == "" {
+    say("dist: no version in boot/package.blood")
+    bye(1)
+}
+name := "xampl-" + ver + "-windows-x64"
+cmd(["cmd", "/c", "mkdir", "dist"])
+zip := "dist/" + name + ".zip"
+cmd(["cmd", "/c", "del", "/q", "dist\\" + name + ".zip"])
+r := cmd(["tar", "-a", "-c", "-f", zip, "bin/xampl.exe", "std", "examples", "docs", "README.md", "AGENTS.md"])
+on r[0] != 0 {
+    say("dist: " + trim(r[2]))
+    bye(1)
+}
+say(zip)

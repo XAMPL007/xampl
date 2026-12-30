@@ -1,0 +1,225 @@
+# tools/fuzz.rite: two kinds of random testing for Xampl (plan B3).
+#   bin/xampl tools/fuzz.rite diff N [seed]   N random programs from the native-ready part of the
+#       language, run with `xampl run` and as native programs: their output must be the same
+#   bin/xampl tools/fuzz.rite read N [seed]   the repo's .xa/.xampl/.halo files, damaged at random
+#       (cut, repeated, swapped and changed characters): `xampl check` must answer with exit code
+#       0 or 1 every time, never crash or hang
+# Every failing input is saved in fuzz-out/ so it can become a conformance file.
+
+x := "bin/xampl.exe"
+on !exists(x) { x <- "bin/xampl" }
+a := args()
+what := "diff"
+n := 100
+on len(a) > 0 { what <- a[0] }
+on len(a) > 1 { n <- val(a[1]) }
+on len(a) > 2 { seed(val(a[2])) } el { seed(1) }
+cmd(["cmd", "/c", "mkdir", "fuzz-out"])
+
+#: a random item of a list
+mem pick(xs) { ^ xs[rand(len(xs))] }
+
+#: true with chance p (0..1)
+mem maybe(p: num) -> bool { ^ rand(1000) < p * 1000 }
+
+# ---------------------------------------------------------------- random programs
+mems := []
+arity := []
+
+mem num_lit() -> str { ^ str(rand(41) - 20) }
+
+mem expr(names, depth: num) -> str {
+    on depth > 3 || maybe(0.3) {
+        on len(names) > 0 && maybe(0.6) { ^ pick(names) }
+        ^ num_lit()
+    }
+    k := rand(100)
+    on k < 45 { ^ "(" + expr(names, depth + 1) + " " + pick(["+", "-", "*"]) + " " + expr(names, depth + 1) + ")" }
+    on k < 60 { ^ "(" + expr(names, depth + 1) + " % " + (rand(9) + 1) + ")" }
+    on k < 70 { ^ "(-" + expr(names, depth + 1) + ")" }
+    on k < 85 && len(mems) > 0 {
+        m := rand(len(mems))
+        as := []
+        rep j in 0..arity[m] { as <- push(as, expr(names, depth + 1)) }
+        ^ mems[m] + "(" + glue(as, ", ") + ")"
+    }
+    ^ "(" + expr(names, depth + 1) + " % " + (rand(9) + 1) + ")"
+}
+
+mem text(names, depth: num) -> str {
+    k := rand(100)
+    on k < 55 || depth > 2 { ^ "\"" + pick(["a", "bc", "", "xyz", "q1"]) + "\"" }
+    on k < 75 { ^ "(" + text(names, depth + 1) + " + " + expr(names, 2) + ")" }
+    on k < 90 { ^ "(" + text(names, depth + 1) + " + " + text(names, depth + 1) + ")" }
+    ^ "str(" + expr(names, 2) + ")"
+}
+
+mem cond(names) -> str {
+    c := expr(names, 2) + " " + pick(["<", "<=", ">", ">=", "==", "!="]) + " " + expr(names, 2)
+    on maybe(0.2) { c <- c + " && " + expr(names, 3) + " < " + expr(names, 3) }
+    ^ c
+}
+
+#: a name not in the list, made from a letter and a number
+mem fresh(letter: str, used) -> str {
+    v := letter + rand(1000)
+    rep v in used { v <- letter + rand(1000) }
+    ^ v
+}
+
+mem block(names, depth: num, ind: num, in_mem: bool) {
+    out := []
+    local := names
+    pad := ""
+    rep i in 0..ind { pad <- pad + "    " }
+    rep s in 0..(rand(4) + 1) {
+        k := rand(100)
+        on k < 30 || len(local) == 0 {
+            v := fresh("v", local)
+            out <- push(out, pad + v + " := " + expr(local, 0))
+            local <- push(local, v)
+        } or k < 50 {
+            v := pick(local)
+            out <- push(out, pad + v + " <- " + expr(local, 0) + " % 1000")
+        } or k < 65 && depth < 2 {
+            out <- push(out, pad + "on " + cond(local) + " {")
+            rep l in block(local, depth + 1, ind + 1, in_mem) { out <- push(out, l) }
+            on maybe(0.5) {
+                out <- push(out, pad + "} el {")
+                rep l in block(local, depth + 1, ind + 1, in_mem) { out <- push(out, l) }
+            }
+            out <- push(out, pad + "}")
+        } or k < 75 && depth < 2 {
+            i := "i" + rand(100)
+            out <- push(out, pad + "rep " + i + " in 0.." + rand(6) + " {")
+            rep l in block(push(local, i), depth + 1, ind + 1, in_mem) { out <- push(out, l) }
+            out <- push(out, pad + "}")
+        } or in_mem && k < 80 {
+            out <- push(out, pad + "^ " + expr(local, 0))
+            ^ out
+        } or k < 88 {
+            t := fresh("t", local)
+            out <- push(out, pad + t + " := " + text(local, 0))
+            on maybe(0.5) { out <- push(out, pad + t + " <- " + t + " + " + text(local, 0)) }
+            out <- push(out, pad + "say(" + t + ", len(" + t + "), " + t + " == " + text(local, 0) + ")")
+        } el {
+            out <- push(out, pad + "say(" + expr(local, 0) + ")")
+        }
+    }
+    ^ out
+}
+
+mem program() -> str {
+    mems <- []
+    arity <- []
+    out := []
+    rep m in 0..rand(4) {
+        np := rand(2) + 1
+        ps := []
+        decl := []
+        rep j in 0..np {
+            ps <- push(ps, "p" + j)
+            decl <- push(decl, "p" + j + ": num")
+        }
+        out <- push(out, "mem f" + m + "(" + glue(decl, ", ") + ") -> num {")
+        rep l in block(ps, 1, 1, true) { out <- push(out, l) }
+        out <- push(out, "    ^ " + expr(ps, 0))
+        out <- push(out, "}")
+        mems <- push(mems, "f" + m)
+        arity <- push(arity, np)
+    }
+    names := []
+    rep g in 0..(rand(3) + 1) {
+        out <- push(out, "g" + g + " := " + expr(names, 0))
+        names <- push(names, "g" + g)
+    }
+    rep l in block(names, 0, 0, false) { out <- push(out, l) }
+    out <- push(out, "say(" + glue(names, ", ") + ")")
+    ^ glue(out, "\n") + "\n"
+}
+
+mem save(kind: str, i: num, body: str, why: str) -> str {
+    p := "fuzz-out/" + kind + "_" + i + ".xa"
+    fwrite(p, "# " + glue(lines(why), " | ") + "\n" + body)
+    ^ p
+}
+
+# ---------------------------------------------------------------- damaged files
+mem damage(t: str) -> str {
+    s := t
+    marks := ["{", "}", "(", ")", "[", "]", ":", "=", "<", "-", "^", "#", "\"", "\n", " ", ";", ".", ",", "0", "a", "!", "&", "|"]
+    rep k in 0..(rand(6) + 1) {
+        on len(s) > 0 {
+            i := rand(len(s))
+            c := rand(100)
+            on c < 30 { s <- cut(s, 0, i) + pick(marks) + cut(s, i + 1, len(s)) }
+            or c < 50 { s <- cut(s, 0, i) + cut(s, i + rand(20) + 1, len(s)) }
+            or c < 75 {
+                j := rand(len(s))
+                s <- cut(s, 0, i) + cut(s, j, j + rand(40) + 1) + cut(s, i, len(s))
+            }
+            el { s <- cut(s, 0, i) }
+        }
+    }
+    ^ s
+}
+
+bad := 0
+on what == "diff" {
+    rep i in 0..n {
+        p := program()
+        fwrite("fuzz-out/p.xa", p)
+        r1 := cmd([x, "run", "fuzz-out/p.xa"])
+        on r1[0] != 0 {
+            on find(r1[2], "X04") < 0 {
+                bad <- bad + 1
+                say("run failed: " + save("diff", i, p, r1[2]))
+            }
+        } el {
+            r2 := cmd([x, "build", "fuzz-out/p.xa", "-o", "fuzz-out/p.exe"])
+            on r2[0] != 0 {
+                bad <- bad + 1
+                say("build failed: " + save("diff", i, p, r2[2]))
+            } el {
+                r3 := cmd(["fuzz-out/p.exe"])
+                on r3[1] != r1[1] || r3[0] != 0 {
+                    bad <- bad + 1
+                    say("differs: " + save("diff", i, p, "run [" + r1[1] + "] native [" + r3[1] + "]"))
+                }
+            }
+        }
+    }
+    say("diff: " + n + " programs, " + bad + " problem(s)")
+} el {
+    srcs := []
+    rep d in ["tests", "std", "examples", "conformance"] {
+        rep f in files(d, ".xampl") { srcs <- push(srcs, f) }
+        rep f in files(d, ".xa") { srcs <- push(srcs, f) }
+        rep f in files(d, ".halo") { srcs <- push(srcs, f) }
+    }
+    texts := []
+    rep f in srcs { texts <- push(texts, fread(f)) }
+    # damaged files are checked 16 at a time
+    done := 0
+    rep done < n {
+        batch := []
+        jobs := []
+        rep j in 0..min(16, n - done) {
+            t := damage(pick(texts))
+            p := "fuzz-out/r" + j + ".xa"
+            fwrite(p, t)
+            batch <- push(batch, t)
+            jobs <- push(jobs, [x, "check", p, "--no-cache"])
+        }
+        rs := cmds(jobs)
+        rep j in 0..len(rs) {
+            on rs[j][0] != 0 && rs[j][0] != 1 {
+                bad <- bad + 1
+                say("crash: " + save("read", done + j, batch[j], "exit " + rs[j][0] + ": " + rs[j][2]))
+            }
+        }
+        done <- done + len(rs)
+    }
+    say("read: " + n + " damaged files, " + bad + " crash(es)")
+}
+on bad > 0 { bye(1) }

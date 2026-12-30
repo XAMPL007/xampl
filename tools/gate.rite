@@ -1,0 +1,123 @@
+# tools/gate.rite: the speed gate (plan B8). Measures, best of 3 runs each:
+#   read    1M-line file on all cores (xampl speed)      same    no-change re-check (edit cache)
+#   edit    one-line edit re-check (edit cache)           fib     native fib(30) program
+#   powmod  200 powmod on the secp256k1 prime             mem     peak MB of a native program making
+#                                                                 2M text values (a leak grows it)
+# and compares with tools/gate.base. More than 15% slower (or bigger) than the base fails the gate:
+# slower code is not merged. `bin/xampl tools/gate.rite --save` writes the current numbers as the
+# new base. Times are measured by xampl itself around each program, without shell overhead.
+
+x := "bin/xampl.exe"
+on !exists(x) { x <- "bin/xampl" }
+w := env("TEMP")
+on w == "" { w <- "/tmp" }
+w <- w + "/xampl-gate"
+cmd(["cmd", "/c", "mkdir", w])
+big := w + "/big1m_v2.xa"
+
+#: two versions of the 1M-line file that differ in one line, so an edit can be timed
+mem big_text(div: num) -> str {
+    ls := []
+    rep i in 0..200000 {
+        d := 2
+        on i == 1 { d <- div }
+        ls <- push(ls, "mem f" + i + "(a, b) {")
+        ls <- push(ls, "    x := a * " + i + " + b / " + d)
+        ls <- push(ls, "    on x > 10 { ^ x - 1 }")
+        ls <- push(ls, "    ^ x + \"t\" + 3.5")
+        ls <- push(ls, "}")
+    }
+    ^ glue(ls, "\n") + "\n"
+}
+text_a := big_text(2)
+text_b := big_text(3)
+fwrite(big, text_a)
+
+fwrite(w + "/fib.xa", "mem fib(n: num) -> num {\n    on n < 2 { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(30))\n")
+fwrite(w + "/pm.xa", "p := shl(u256(1), 255) * 2 - shl(u256(1), 32) - 977\nx := u256(7)\nrep i in 0..200 { x <- powmod(x, p - 2, p) }\nsay(hex(x))\n")
+fwrite(w + "/mem.xa", "mem tag(s: str, i: num) -> str {\n    t := s + i\n    on i % 2 == 0 { ^ t + \"e\" }\n    ^ t\n}\nn := 0\nlast := \"\"\nrep i in 0..2000000 {\n    a := tag(\"k\", i)\n    last <- a + \"x\"\n    n <- n + len(last)\n}\nsay(n)\n")
+cmd([x, "build", w + "/fib.xa", "-o", w + "/fib.exe"])
+cmd([x, "build", w + "/mem.xa", "-o", w + "/mem.exe"])
+first := cmd([x, "check", big])
+on first[0] != 0 {
+    say("gate: the 1M-line file has errors")
+    bye(1)
+}
+
+#: the smallest of three numbers
+mem least(a: num, b: num, c: num) -> num { ^ min(a, min(b, c)) }
+
+#: the total ms from `xampl speed` (its last line: "total  67 ms = ...")
+mem read_ms() -> num {
+    r := cmd([x, "speed", big])
+    ls := lines(trim(r[1] + r[2]))
+    ^ val(split(ls[len(ls) - 1], " ")[1])
+}
+
+#: ms of one run of a program
+mem run_ms(argv) -> num { ^ cmd(argv)[3] }
+
+#: ms of a re-check after changing one line
+mem edit_ms(t: str) -> num {
+    fwrite(big, t)
+    ^ cmd([x, "check", big])[3]
+}
+
+names := ["read", "same", "edit", "fib", "powmod", "mem"]
+got := []
+got <- push(got, least(read_ms(), read_ms(), read_ms()))
+got <- push(got, least(run_ms([x, "check", big]), run_ms([x, "check", big]), run_ms([x, "check", big])))
+got <- push(got, least(edit_ms(text_b), edit_ms(text_a), edit_ms(text_b)))
+fwrite(big, text_a)
+got <- push(got, least(run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"])))
+got <- push(got, least(run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"])))
+pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
+got <- push(got, val(pm[1]))
+
+base_file := "tools/gate.base"
+on "--save" in args() {
+    t := ""
+    rep i in 0..len(names) { t <- t + names[i] + " " + got[i] + "\n" }
+    fwrite(base_file, t)
+    say("gate: base saved")
+    say(trim(t))
+    bye(0)
+}
+
+#: the base number for name k, or -1
+mem base_of(k: str) -> num {
+    on !exists(base_file) { ^ -1 }
+    rep l in lines(fread(base_file)) {
+        p := split(l, " ")
+        on len(p) == 2 && p[0] == k { ^ val(p[1]) }
+    }
+    ^ -1
+}
+
+#: text padded with spaces to n characters
+mem pad(t: str, n: num) -> str {
+    s := t
+    rep len(s) < n { s <- " " + s }
+    ^ s
+}
+
+fail := false
+rep i in 0..len(names) {
+    k := names[i]
+    u := " ms"
+    on k == "mem" { u <- " MB" }
+    b := base_of(k)
+    on b < 0 { say(k + pad(str(got[i]), 10 - len(k)) + u + "   (no base)") } el {
+        mark := "ok"
+        on got[i] > floor(b * 1.15) + 3 {
+            mark <- "SLOWER"
+            fail <- true
+        }
+        say(k + pad(str(got[i]), 10 - len(k)) + u + "   base" + pad(str(b), 7) + u + "   " + mark)
+    }
+}
+on fail {
+    say("gate: FAIL (slower than the base)")
+    bye(1)
+}
+say("gate: pass")

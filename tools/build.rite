@@ -1,0 +1,55 @@
+# tools/build.rite: build bin/xampl from the Blood boot engine.
+# 1. writes boot/guide.blood from AGENTS.md (so `xampl guide` prints it)
+# 2. blood check, blood test, blood build --release --opt 3 (Blood on PATH; on Windows BLOOD_CC
+#    names clang.exe)
+# 3. puts the new program in place of bin/xampl.exe (the running one is moved to xampl.old.exe)
+# A fresh clone has no bin/xampl yet: build it once by hand, in boot/:
+#    blood build xampl.main -o ../bin/xampl.exe --release --opt 3
+# then use: bin/xampl tools/build.rite
+
+#: t with every a replaced by b
+mem swap(t: str, a: str, b: str) -> str { ^ glue(split(t, a), b) }
+
+# 1. the guide: AGENTS.md as one Blood text
+t := glue(lines(fread("AGENTS.md")), "\n") + "\n"
+t <- swap(t, "\\", "\\\\")
+t <- swap(t, "\"", "\\\"")
+t <- swap(t, "$", "\\$")
+t <- swap(t, "\n", "\\n")
+g := "namespace xampl\n\n"
+g <- g + "// boot/guide.blood: GENERATED from AGENTS.md by tools/build.rite; do not edit by hand.\n"
+g <- g + "// `xampl guide` prints this text: the whole language on one page, for AI agents.\n\n"
+g <- g + "pub fn guide_text() -> str {\n    \"" + t + "\"\n}\n"
+fwrite("boot/guide.blood", g)
+
+#: run one Blood step in boot/, stop the build if it fails
+mem step(argv) {
+    r := cmdin("boot", argv)
+    on r[0] != 0 {
+        say(trim(r[1]))
+        say(trim(r[2]))
+        say("build: " + glue(argv, " ") + " failed")
+        bye(1)
+    }
+    ^ r
+}
+
+step(["blood", "check"])
+step(["blood", "test"])
+exe := ".exe"
+on !exists("bin/xampl.exe") && exists("bin/xampl") { exe <- "" }
+step(["blood", "build", "xampl.main", "-o", "../bin/xampl.new" + exe, "--release", "--opt", "3"])
+
+# 3. swap in the new program (a running .exe may be renamed but not overwritten on Windows)
+on exe == ".exe" {
+    cmd(["cmd", "/c", "del", "/q", "bin\\xampl.old.exe"])
+    on exists("bin/xampl.exe") { cmd(["cmd", "/c", "move", "/y", "bin\\xampl.exe", "bin\\xampl.old.exe"]) }
+    r := cmd(["cmd", "/c", "move", "/y", "bin\\xampl.new.exe", "bin\\xampl.exe"])
+    on r[0] != 0 {
+        say("build: could not put bin/xampl.exe in place: " + trim(r[1] + r[2]))
+        bye(1)
+    }
+} el {
+    cmd(["mv", "-f", "bin/xampl.new", "bin/xampl"])
+}
+say("built bin/xampl" + exe)
