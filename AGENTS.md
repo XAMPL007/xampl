@@ -3,19 +3,47 @@
 <!-- AGENTS.md: the complete Xampl v0 language card, so an AI agent can write correct Xampl without guessing. -->
 
 Xampl is small on purpose: everything an agent needs is on this page.
-Files end in `.xampl`. Check your work with `xampl test FILE.xampl`; it exits 0 only if every test passes.
+Files end in `.xampl`. Workflow for agents: write, run `xampl check FILE --json` (every mistake at
+once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every test passes).
+`xampl guide` prints this page.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `xampl run FILE.xampl` | run with the interpreter (every feature) |
-| `xampl test FILE.xampl` | run and execute `test` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
+| `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes |
+| `xampl run FILE.xampl [--json]` | run with the interpreter (every feature) |
+| `xampl test FILE.xampl [--json]` | run and execute `test` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
 | `xampl build FILE.xampl [-o OUT.exe]` | compile to a native Windows program (subset, see below) |
 | `xampl build --test FILE.xampl` | native build that runs the test blocks |
+| `xampl guide` / `xampl version` | this page / the version |
 
-Errors always look like `error: line N: message` (exit code 1). Test failures look like
-`  FAIL  <test name>: line N: message`.
+Errors look like `error X0200: line 7: unknown name 'count' (did you mean 'cont'?)` (exit code 1).
+Test failures look like `  FAIL  <test name>: line N: message`.
+
+### JSON (`--json`)
+
+```json
+check: {"ok":false,"errors":[{"code":"X0202","file":"a.xampl","line":3,"message":"unknown function 'prnt'","hint":"did you mean 'print'?"}]}
+run:   {"ok":true,"output":["line printed", "..."],"error":null}
+test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok":false,"error":{...}}],"error":null}
+```
+
+### Error codes
+
+| Code | Meaning | Code | Meaning |
+|---|---|---|---|
+| X0001 | unexpected character | X0201 | assigned but never declared (add `let`) |
+| X0002 | text never closed | X0202 | unknown function |
+| X0003 | bad number | X0203 | wrong number of values in a call |
+| X0005 | cannot read file | X0205 | function defined twice |
+| X0006 | module not found | X0300 | wrong type |
+| X0100 | syntax: expected something else | X0301 | called something that is not a function |
+| X0101 | syntax: unexpected token | X0302 | operator not valid for these values |
+| X0102 | block never closed | X0400 | division by zero |
+| X0103 | test or use needs a quoted name | X0401 | index outside the tensor |
+| X0200 | unknown name | X0402 | assertion failed |
+| X0500 | not available in native builds yet | X0403 / X0404 | loop / recursion limit |
 
 ## Syntax
 
@@ -44,7 +72,9 @@ test "area works" {
 - `%` is floored modulo: `-7 % 3 == 2`. Division or `%` by zero is an error.
 - Functions see and can change top-level variables. Functions may be used before their definition.
 - Tensor math is element-wise: `[1, 2] * 2 + 1 == [3, 5]`; index with `t[i]` (0-based).
-- No semicolons needed. No classes, no imports yet (one file = one program).
+- No semicolons needed. No classes.
+- Modules: `use "std/nn"` at the top loads `std/nn.xampl` (searched next to the file, in parent
+  folders, in `XAMPL_HOME`, then the current folder). Only its functions and `let` constants come in.
 
 ## Built-in functions
 
@@ -56,6 +86,7 @@ test "area works" {
 | Constants | `PI E EPS` |
 | Tensors | `len sum mean var std norm dot argmax softmax zeros(n) at(t, i) randn(n, seed)` |
 | Quality | `mse(a, b) maxerr(a, b) kl(p, q)` |
+| Standard library | `use "std/nn"`: relu gelu silu cosine rms · `use "std/quality"`: snr_db effective_bits wasted_bits |
 | Quantization | `quant(t, fmt)` with fmt `"q8_0" "q4_0" "nf4" "int3" "int2" "bf16"`, `bits(q)`, `fmt(q)` |
 
 `round` is half away from zero. `randn(n, seed)` is repeatable for the same seed.
@@ -72,7 +103,7 @@ than once is cached automatically: identical results, repeated work skipped.
 
 ## Rules of thumb for agents
 
-1. Put a `test` block next to every function you write, then run `xampl test`.
+1. Put a `test` block next to every function you write; run `xampl check --json`, then `xampl test --json`.
 2. Declare with `let` before assigning; a name declared twice in the same block replaces the first.
 3. Keep a variable's type the same everywhere (native builds reject `num` here and `str` there).
 4. For speed, write the hot function pure (inputs in, result out) and build it native.

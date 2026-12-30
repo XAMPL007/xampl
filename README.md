@@ -8,7 +8,7 @@ A programming language where code is kept the way a mind keeps memories:
 recalled by what you mean, sharpened every time it is used, and turned into fast native loops once it matters.
 Math and model compression are part of the language, not libraries bolted on.
 
-`v0.0.1` · pre-alpha · files end in `.xampl`
+`v0.0.2` · pre-alpha · files end in `.xampl`
 
 </div>
 
@@ -145,6 +145,8 @@ Xampl currently runs on its boot engine, which is written in [Blood](https://git
 bash tools/build.sh                 # builds bin/xampl
 bin/xampl run examples/hello.xampl  # run a program
 bin/xampl test std/nn.xampl         # run a file's tests
+bin/xampl check examples/modules.xampl --json   # every mistake at once, as JSON
+bin/xampl guide                     # the whole language on one page
 bash tools/test.sh                  # run every test in the repo
 ```
 
@@ -161,6 +163,7 @@ xampl/
 │   └── STATUS.md        what works, measured numbers, what needs to be done
 ├── examples/            small programs that show the language
 │   ├── hello.xampl      a first tour: functions, recursion, math, loops, tests
+│   ├── modules.xampl    using the standard library with `use`
 │   └── quant.xampl      every quantization format compared on the same weights
 ├── std/                 the standard library, written in Xampl itself
 │   ├── nn.xampl         relu, gelu, silu, cosine, rms
@@ -179,6 +182,9 @@ xampl/
 │   ├── interp.blood     interpreter
 │   ├── builtins.blood   built-in functions
 │   ├── xmath.blood      exp, ln, pow, sin, cos, tanh, floor, round
+│   ├── load.blood       loads a program and its `use` modules
+│   ├── check.blood      `xampl check`: every mistake without running
+│   ├── guide.blood      AGENTS.md embedded for `xampl guide` (generated)
 │   ├── native.blood     native compiler: tree -> x86-64, types, functions that remember
 │   ├── x64.blood        own assembler and Windows .exe writer
 │   └── quant.blood      quantization formats
@@ -200,8 +206,11 @@ Every file starts with a header saying what it is and how it fits.
 | Tensors: arithmetic, `sum mean var std norm dot argmax softmax kl` | ✅ |
 | Quantization: `quant(w, fmt)` with `q8_0 q4_0 nf4 int3 int2 bf16`, plus `bits mse maxerr` | ✅ |
 | `test "name" { assert ... }` and `xampl test` | ✅ |
-| Error messages with line numbers | ✅ |
-| Imports, lists of any value, maps | 🔜 |
+| Error messages with line numbers and fixed codes | ✅ |
+| `xampl check`: every mistake at once, did-you-mean hints | ✅ |
+| `--json` output (check, run, test) for tools and AI agents | ✅ |
+| Imports: `use "std/nn"` | ✅ |
+| Lists of any value, maps, text functions | 🔜 |
 | Recall Store (code as memory) | 🔜 |
 | Native compile to .exe, no C compiler (`xampl build`) | ✅ numbers, text, functions, loops, tests |
 | Functions that remember (automatic exact caching) | ✅ |

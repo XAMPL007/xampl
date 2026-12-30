@@ -2,7 +2,7 @@
 
 <!-- docs/STATUS.md: what Xampl can do today, measured numbers, and the ordered list of what needs to be done. -->
 
-Version **0.0.1** (pre-alpha) · Windows x64 · updated 2026-12-30
+Version **0.0.2** (pre-alpha) · Windows x64 · updated 2026-12-30
 
 ## Today
 
@@ -16,7 +16,11 @@ Version **0.0.1** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Native compiler, own x86-64 machine code and .exe writer, no C compiler | ✅ numbers/text/functions/loops/tests |
 | Functions that remember (automatic exact caching) | ✅ done, proven bit-identical |
 | Standard library written in Xampl (`std/nn`, `std/quality`) | 🟡 started |
-| Imports, lists of any value, maps | ❌ |
+| `xampl check`: every mistake at once, fixed error codes, did-you-mean hints | ✅ done |
+| `--json` for check, run and test | ✅ done |
+| `xampl guide` (language card inside the binary) | ✅ done |
+| Imports (`use "std/nn"`) | ✅ done |
+| Lists of any value, maps, text functions | ❌ |
 | Recall Store (code as memory) | ❌ designed in `docs/SPEC.md` |
 | GPU | ❌ |
 | Self-hosting | ❌ |
@@ -30,7 +34,7 @@ Version **0.0.1** (pre-alpha) · Windows x64 · updated 2026-12-30
 | `fib(38)` Python 3.13 | 4457 ms |
 | `fib(38)` Xampl native, plain machine code | 569 ms |
 | `fib(38)` Xampl native, functions that remember | 8-11 ms |
-| Tests | 21 passing (`bash tools/test.sh`) |
+| Tests | 22 passing, every file also passes `xampl check` (`bash tools/test.sh`) |
 | Code | about 3,200 lines (boot engine + std + tests + examples) |
 
 ## What needs to be done
@@ -38,10 +42,11 @@ Version **0.0.1** (pre-alpha) · Windows x64 · updated 2026-12-30
 Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI models run fast in it.
 
 ### 1. Usable by AI agents
-- [ ] `xampl check FILE`: find every error without running (parse + types), several at once.
-- [ ] `--json` output for errors and test results, with stable error codes (`X0101 unknown name`).
-- [ ] `xampl guide`: print the language card (`AGENTS.md`) from the binary itself.
-- [ ] Imports (`use std.nn`) so `std/` works from any file.
+- [x] `xampl check FILE`: every error without running, several at once, with did-you-mean hints.
+- [x] `--json` output for check, run and test, with stable error codes (`X0200 unknown name`).
+- [x] `xampl guide`: print the language card (`AGENTS.md`) from the binary itself.
+- [x] Imports (`use "std/nn"`) so `std/` works from any file.
+- [ ] Column numbers in errors; deeper type checking in `check` (types of expressions, not only literals).
 - [ ] Lists of any value, maps, text functions (split, find, slice).
 - [ ] Interpreter uses the same math library as native, so both give identical last digits.
 
