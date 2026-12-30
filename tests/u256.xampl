@@ -1,0 +1,60 @@
+# tests/u256.xampl: proves u256, exact 256-bit whole numbers for key and permutation spaces.
+
+#: the secp256k1 field prime, 2^256 - 2^32 - 977
+mem fieldp() -> u256 {
+    ^ shl(u256(1), 256 - 1) * 2 - shl(u256(1), 32) - 977
+}
+
+#: count every way of choosing k bits out of n by stepping with pnext
+mem choose(n: num, k: num) -> num {
+    x := shl(u256(1), k) - 1
+    top := shl(u256(1), n)
+    c := 0
+    rep x < top {
+        c <- c + 1
+        x <- pnext(x)
+    }
+    ^ c
+}
+
+pro "make and show" {
+    ok str(u256("123456789012345678901234567890")) == "123456789012345678901234567890"
+    ok hex(u256(255)) == "0xff"
+    ok u256("0b1011") == 11
+    ok hex(shl(u256(1), 255) + 12345) == "0x8000000000000000000000000000000000000000000000000000000000003039"
+}
+
+pro "wraps at 2^256 like machine words" {
+    max := bnot(u256(0))
+    ok ones(max) == 256
+    ok max + 1 == 0
+    ok u256(0) - 1 == max
+    ok blen(max) == 256
+}
+
+pro "exact division" {
+    big := shl(u256(1), 200) * 3 + 7
+    ok big % u256("1000000000000000000000000000057") == u256("701401998321644230702988129499")
+    ok (big / 1000) * 1000 + big % 1000 == big
+}
+
+pro "bit tools" {
+    ok band(u256(12), 10) == 8
+    ok bor(u256(12), 10) == 14
+    ok bxor(u256(12), 10) == 6
+    ok tz(u256(40)) == 3
+    ok shr(shl(u256(5), 200), 200) == 5
+}
+
+pro "pnext walks every pattern" {
+    ok pnext(u256(3)) == 5
+    ok pnext(u256(6)) == 9
+    ok choose(20, 3) == 1140
+}
+
+pro "modular math on the secp256k1 prime" {
+    p := fieldp()
+    ok powmod(u256(7), p - 1, p) == 1
+    ok powmod(u256(2), 255, p) == u256("57896044618658097711785492504343953926634992332820282019728792003956564819968")
+    ok mulmod(p - 1, p - 1, p) == 1
+}
