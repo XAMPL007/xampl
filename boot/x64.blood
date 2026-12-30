@@ -220,7 +220,7 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     // code labels
     for i in 0..a.jpos.len() {
         let t = a.labels[a.jlab[i]]
-        if t == NONE { fail XErr { msg: "internal: unplaced label" } }
+        if t == NONE { fail XErr { msg: "internal: unplaced label", line: 0, code: "X9000", hint: "" } }
         let p = a.jpos[i]
         patch32(mut text, p, u32_of(t.to_i64() - (p + 4).to_i64()))
     }

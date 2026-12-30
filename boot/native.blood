@@ -555,7 +555,7 @@ pub fn emit_helpers(mut g: Gen) {
 
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64) {
     b1(mut g.a, 0xB9)
-    d32(mut g.a, line.to_i64())
+    d32(mut g.a, line_of(line).to_i64())
     rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, msg)
     call_label(mut g.a, g.l_err)
 }
@@ -626,6 +626,7 @@ pub fn lookup_local(g: Gen, name: str) -> (i64, u8, u64) {
 pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
     let nd = g.nodes[n].clone()
     match nd.kind {
+        "use" => {},
         "block" => {
             g.sc_disp.push(Map.new())
             g.sc_ty.push(Map.new())

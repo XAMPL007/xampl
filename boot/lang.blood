@@ -12,8 +12,12 @@ namespace xampl
 // Operator precedence, low to high: ||  &&  == !=  < <= > >=  + -  * / %  then unary - !
 // Every error carries the source line: "line 12: expected ')' but found '}'".
 
+// An error: message, line (file index in the upper 32 bits, 0 = main file), fixed code, hint.
 pub struct XErr {
     msg: str,
+    line: u64,
+    code: str,
+    hint: str,
 }
 
 // ---------------------------------------------------------------- lexer
@@ -28,13 +32,59 @@ pub struct Tok {
     text: str,
     num: f64,
     line: u64,
+    col: u64,
 }
 
 pub fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
 pub fn is_alpha(c: u8) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 }
 
 pub fn err(line: u64, msg: str) -> XErr {
-    XErr { msg: "line $line: $msg" }
+    XErr { msg: msg.clone(), line, code: code_for(msg), hint: "" }
+}
+
+pub fn line_of(line: u64) -> u64 { line & 4294967295 }
+pub fn file_of(line: u64) -> u64 { line >> 32 }
+
+// "line 5: message" for the main file, "std/nn.xampl line 5: message" for an imported one
+pub fn err_text(x: XErr, files: Vec<str>) -> str {
+    let f = file_of(x.line)
+    let where = if x.line == 0 { "" } else if f > 0 && f < files.len() {
+        "${files[f]} line ${line_of(x.line)}: "
+    } else { "line ${line_of(x.line)}: " }
+    let h = if x.hint == "" { "" } else { " (${x.hint})" }
+    "$where${x.msg}$h"
+}
+
+// Fixed error codes, so tools and AI agents can act on an error without reading the words.
+//   X00xx reading text   X01xx syntax   X02xx names and calls   X03xx types
+//   X04xx run time       X05xx native builds
+pub fn code_for(msg: str) -> str {
+    if msg.contains("unexpected character") { return "X0001" }
+    if msg.contains("text never closed") { return "X0002" }
+    if msg.contains("bad number") { return "X0003" }
+    if msg.contains("cannot read") { return "X0005" }
+    if msg.contains("cannot find module") { return "X0006" }
+    if msg.contains("block never closed") { return "X0102" }
+    if msg.contains("a test needs a name") || msg.contains("use needs") { return "X0103" }
+    if msg.contains("expected") { return "X0100" }
+    if msg.contains("unexpected '") { return "X0101" }
+    if msg.contains("unknown name") { return "X0200" }
+    if msg.contains("never declared") { return "X0201" }
+    if msg.contains("unknown function") { return "X0202" }
+    if msg.contains(" takes ") { return "X0203" }
+    if msg.contains("return is only allowed") { return "X0204" }
+    if msg.contains("defined twice") { return "X0205" }
+    if msg.contains("not available in native") || msg.contains("not in native") || msg.contains("must be defined at the top") || msg.contains("must be at the top") { return "X0500" }
+    if msg.contains("should be") || msg.contains("elsewhere but") || msg.contains("gets nothing") { return "X0300" }
+    if msg.contains("is not a function") || msg.contains("only named functions") { return "X0301" }
+    if msg.contains("cannot use") || msg.contains("cannot negate") || msg.contains("sizes differ") { return "X0302" }
+    if msg.contains("division by zero") { return "X0400" }
+    if msg.contains("outside") { return "X0401" }
+    if msg.contains("assertion failed") { return "X0402" }
+    if msg.contains("loop ran") { return "X0403" }
+    if msg.contains("recursion") { return "X0404" }
+    if msg.contains("unknown format") { return "X0405" }
+    "X0999"
 }
 
 pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
@@ -42,10 +92,13 @@ pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
     let n = src.len()
     let i: u64 = 0
     let line: u64 = 1
+    let ls: u64 = 0
     while i < n {
         let c = src.byte(i)
+        let tc = i - ls + 1
         if c == 10 {
             line += 1
+            ls = i + 1
             i += 1
         } else if c == 32 || c == 9 || c == 13 {
             i += 1
@@ -70,7 +123,7 @@ pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
             let v = std.num.parse_f64(text) catch {
                 std.Malformed { .. } => return fail err(line, "bad number $text"),
             }
-            toks.push(Tok { kind: T_NUM, text, num: v, line })
+            toks.push(Tok { kind: T_NUM, text, num: v, line, col: tc })
         } else if c == 34 {
             let out = ""
             i += 1
@@ -79,7 +132,10 @@ pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
                 if i >= n { fail err(line, "text never closed (missing \")") }
                 let d = src.byte(i)
                 if d == 34 { break }
-                if d == 10 { line += 1 }
+                if d == 10 {
+                    line += 1
+                    ls = i + 1
+                }
                 if d == 92 && i + 1 < n {
                     out.push(src[s..i].clone())
                     let e = src.byte(i + 1)
@@ -92,27 +148,27 @@ pub fn lex(src: str) -> Vec<Tok> fails { XErr } {
             }
             out.push(src[s..i].clone())
             i += 1
-            toks.push(Tok { kind: T_STR, text: out, num: 0.0, line })
+            toks.push(Tok { kind: T_STR, text: out, num: 0.0, line, col: tc })
         } else if is_alpha(c) {
             let s = i
             while i < n && (is_alpha(src.byte(i)) || is_digit(src.byte(i))) { i += 1 }
-            toks.push(Tok { kind: T_ID, text: src[s..i].clone(), num: 0.0, line })
+            toks.push(Tok { kind: T_ID, text: src[s..i].clone(), num: 0.0, line, col: tc })
         } else {
             let two = if i + 1 < n { src[i..i + 2].clone() } else { "" }
             if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" || two == "->" || two == ".." {
-                toks.push(Tok { kind: T_OP, text: two, num: 0.0, line })
+                toks.push(Tok { kind: T_OP, text: two, num: 0.0, line, col: tc })
                 i += 2
             } else {
                 let one = src[i..i + 1].clone()
                 if !"+-*/%<>=!(){}[],:;".contains(one) {
                     fail err(line, "unexpected character '$one'")
                 }
-                toks.push(Tok { kind: T_OP, text: one, num: 0.0, line })
+                toks.push(Tok { kind: T_OP, text: one, num: 0.0, line, col: tc })
                 i += 1
             }
         }
     }
-    toks.push(Tok { kind: T_EOF, text: "<end>", num: 0.0, line })
+    toks.push(Tok { kind: T_EOF, text: "<end>", num: 0.0, line, col: 1 })
     toks
 }
 
@@ -130,6 +186,7 @@ pub struct P {
     toks: Vec<Tok>,
     pos: u64,
     nodes: Vec<Node>,
+    file: u64,
 }
 
 pub fn add(mut p: P, kind: str, text: str, num: f64, kids: Vec<u64>, line: u64) -> u64 {
@@ -139,7 +196,7 @@ pub fn add(mut p: P, kind: str, text: str, num: f64, kids: Vec<u64>, line: u64) 
 
 pub fn pt(p: P) -> str { p.toks[p.pos].text.clone() }
 pub fn pk(p: P) -> u8 { p.toks[p.pos].kind }
-pub fn pl(p: P) -> u64 { p.toks[p.pos].line }
+pub fn pl(p: P) -> u64 { p.toks[p.pos].line | (p.file << 32) }
 pub fn is_op(p: P, t: str) -> bool { p.toks[p.pos].kind == T_OP && p.toks[p.pos].text == t }
 pub fn is_kw(p: P, t: str) -> bool { p.toks[p.pos].kind == T_ID && p.toks[p.pos].text == t }
 
@@ -160,13 +217,36 @@ pub fn ident(mut p: P) -> str fails { XErr } {
 }
 
 pub fn parse(move toks: Vec<Tok>) -> (Vec<Node>, u64) fails { XErr } {
-    let p = P { toks, pos: 0, nodes: [] }
+    let p = P { toks, pos: 0, nodes: [], file: 0 }
     let kids: Vec<u64> = []
     while pk(p) != T_EOF {
         kids.push(stmt(mut p)?)
     }
     let root = add(mut p, "block", "", 0.0, kids, 1)
     (p.nodes, root)
+}
+
+// Parse one file into an existing node list. With `recover`, a syntax error is recorded and
+// parsing resumes at the next line that starts in column 1, so one run reports many errors.
+pub fn parse_into(move nodes: Vec<Node>, move toks: Vec<Tok>, file: u64, recover: bool, mut errs: Vec<XErr>) -> (Vec<Node>, Vec<u64>) {
+    let p = P { toks, pos: 0, nodes, file }
+    let kids: Vec<u64> = []
+    while pk(p) != T_EOF {
+        let r = try stmt(mut p)
+        match r {
+            .Ok(k) => kids.push(k),
+            .Err(x) => {
+                errs.push(x)
+                if !recover { break }
+                let el = p.toks[p.pos].line
+                p.pos += 1
+                while pk(p) != T_EOF && !(p.toks[p.pos].col == 1 && p.toks[p.pos].line > el && p.toks[p.pos].text != "}") {
+                    p.pos += 1
+                }
+            },
+        }
+    }
+    (p.nodes, kids)
 }
 
 pub fn block(mut p: P) -> u64 fails { XErr } {
@@ -202,6 +282,13 @@ pub fn stmt(mut p: P) -> u64 fails { XErr } {
     if is_op(p, ";") {
         p.pos += 1
         return add(mut p, "block", "", 0.0, [], line)
+    }
+    if is_kw(p, "use") {
+        p.pos += 1
+        if pk(p) != T_STR { fail err(line, "use needs a module path in quotes, like use \"std/nn\"") }
+        let path = pt(p)
+        p.pos += 1
+        return add(mut p, "use", path, 0.0, [], line)
     }
     if is_kw(p, "let") {
         p.pos += 1
@@ -403,4 +490,28 @@ pub fn primary(mut p: P) -> u64 fails { XErr } {
         return add(mut p, "arr", "", 0.0, kids, line)
     }
     fail err(line, "unexpected '$t'")
+}
+
+// ---------------------------------------------------------------- JSON helpers
+pub fn json_str(s: str) -> str {
+    let out = "\""
+    let b = std.bytes.of_str(s)
+    let start: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == 34 || c == 92 || c < 32 {
+            out.push(s[start..i].clone())
+            out.push(if c == 34 { "\\\"" } else if c == 92 { "\\\\" } else if c == 10 { "\\n" } else if c == 9 { "\\t" } else if c == 13 { "\\r" } else { " " })
+            start = i + 1
+        }
+    }
+    out.push(s[start..b.len()].clone())
+    out.push("\"")
+    out
+}
+
+pub fn err_json(x: XErr, files: Vec<str>) -> str {
+    let f = file_of(x.line)
+    let fname = if f < files.len() { files[f].clone() } else { "" }
+    "{\"code\":\"${x.code}\",\"file\":${json_str(fname)},\"line\":${line_of(x.line)},\"message\":${json_str(x.msg)},\"hint\":${json_str(x.hint)}}"
 }

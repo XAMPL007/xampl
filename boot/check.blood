@@ -1,0 +1,252 @@
+namespace xampl
+
+// boot/check.blood: `xampl check`, which finds every mistake it can without running the program.
+//
+// Reports, all in one pass (no stopping at the first): syntax errors (with recovery), unknown names,
+// assignments to undeclared names, unknown functions, wrong number of values in a call (user
+// functions and built-ins), functions defined twice, and literal values that contradict a type
+// annotation (`let x: num = "hi"`). Unknown names come with a "did you mean ...?" hint.
+//
+// Scope rules match the interpreter: top-level code sees a variable only after its `let`;
+// functions see every top-level variable and every function, wherever it is defined.
+
+pub struct Ck {
+    nodes: Vec<Node>,
+    fns: Map<str, u64>,
+    globals: Map<str, bool>,
+    seen_globals: Map<str, bool>,
+    scopes: Vec<Map<str, bool>>,
+    in_fn: bool,
+    errs: Vec<XErr>,
+}
+
+// number of values each built-in takes (255 = any number)
+pub fn builtin_arity(name: str) -> u64 {
+    match name {
+        "print" => 255,
+        "str" | "sqrt" | "abs" | "exp" | "ln" | "log2" | "floor" | "round" | "sin" | "cos" | "tanh"
+        | "sigmoid" | "len" | "sum" | "mean" | "var" | "std" | "norm" | "argmax" | "softmax"
+        | "zeros" | "bits" | "fmt" => 1,
+        "pow" | "min" | "max" | "dot" | "mse" | "maxerr" | "kl" | "randn" | "quant" | "at" => 2,
+        _ => 0,
+    }
+}
+
+pub fn builtin_names() -> Vec<str> {
+    ["print", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
+     "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
+     "fmt", "pow", "min", "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at"]
+}
+
+pub fn check_program(pr: Prog) -> Vec<XErr> {
+    let c = Ck { nodes: pr.nodes.clone(), fns: Map.new(), globals: Map.new(), seen_globals: Map.new(),
+                 scopes: [], in_fn: false, errs: pr.errs.clone() }
+    // every function anywhere, and every top-level variable
+    collect_fns(mut c, pr.root)
+    let top = c.nodes[pr.root].kids.clone()
+    for k in top {
+        if c.nodes[k].kind == "let" { c.globals.insert(c.nodes[k].text.clone(), true) }
+    }
+    c.scopes = [Map.new()]
+    for k in top { ck_stmt(mut c, k) }
+    // sort by file, then line (the file index sits in the upper bits of line)
+    let e = c.errs.clone()
+    for i in 1..e.len() {
+        let j = i
+        while j > 0 && e[j - 1].line > e[j].line {
+            let t = e[j - 1].clone()
+            e[j - 1] = e[j].clone()
+            e[j] = t
+            j -= 1
+        }
+    }
+    e
+}
+
+pub fn collect_fns(mut c: Ck, n: u64) {
+    let nd = c.nodes[n].clone()
+    if nd.kind == "fn" {
+        if c.fns.contains(nd.text) {
+            c.errs.push(err(nd.line, "function '${nd.text}' is defined twice"))
+        }
+        c.fns.insert(nd.text.clone(), nd.kids.len() - 1)
+    }
+    for k in nd.kids { collect_fns(mut c, k) }
+}
+
+pub fn declared(c: Ck, name: str) -> bool {
+    for sc in c.scopes { if sc.contains(name) { return true } }
+    if name == "PI" || name == "E" || name == "EPS" { return true }
+    if c.fns.contains(name) { return true }
+    if c.in_fn { c.globals.contains(name) } else { c.seen_globals.contains(name) }
+}
+
+pub fn declare(mut c: Ck, name: str) {
+    if !c.in_fn && c.scopes.len() == 1 { c.seen_globals.insert(name.clone(), true) }
+    let top = c.scopes.len() - 1
+    c.scopes[top].insert(name.clone(), true)
+}
+
+pub fn ck_stmt(mut c: Ck, n: u64) {
+    let nd = c.nodes[n].clone()
+    match nd.kind {
+        "block" => {
+            c.scopes.push(Map.new())
+            for k in nd.kids { ck_stmt(mut c, k) }
+            let _ = c.scopes.pop() ?? Map.new()
+        },
+        "let" => {
+            ck_expr(mut c, nd.kids[0])
+            ck_literal_type(mut c, nd.ty, nd.kids[0], "'${nd.text}'", nd.line)
+            declare(mut c, nd.text)
+        },
+        "assign" => {
+            ck_expr(mut c, nd.kids[0])
+            if !declared(c, nd.text) {
+                let x = err(nd.line, "'${nd.text}' was never declared (use let)")
+                x.hint = suggest(c, nd.text)
+                c.errs.push(x)
+            }
+        },
+        "fn" => {
+            let saved_scopes = c.scopes.clone()
+            let saved_in = c.in_fn
+            let params: Map<str, bool> = Map.new()
+            for i in 0..nd.kids.len() - 1 {
+                let p = c.nodes[nd.kids[i]].clone()
+                params.insert(p.text.clone(), true)
+                ck_type_name(mut c, p.ty, p.line)
+            }
+            ck_type_name(mut c, nd.ty, nd.line)
+            c.scopes = [params]
+            c.in_fn = true
+            ck_stmt(mut c, nd.kids[nd.kids.len() - 1])
+            c.scopes = saved_scopes
+            c.in_fn = saved_in
+        },
+        "ret" => {
+            for k in nd.kids { ck_expr(mut c, k) }
+        },
+        "for" => {
+            ck_expr(mut c, nd.kids[0])
+            ck_expr(mut c, nd.kids[1])
+            c.scopes.push(Map.new())
+            let top = c.scopes.len() - 1
+            c.scopes[top].insert(nd.text.clone(), true)
+            ck_stmt(mut c, nd.kids[2])
+            let _ = c.scopes.pop() ?? Map.new()
+        },
+        "if" | "while" => {
+            ck_expr(mut c, nd.kids[0])
+            for i in 1..nd.kids.len() { ck_stmt(mut c, nd.kids[i]) }
+        },
+        "test" => ck_stmt(mut c, nd.kids[0]),
+        "assert" | "expr" => ck_expr(mut c, nd.kids[0]),
+        _ => {},
+    }
+}
+
+pub fn ck_type_name(mut c: Ck, ty: str, line: u64) {
+    if ty == "" || ty == "num" || ty == "str" || ty == "bool" || ty.starts_with("tensor") { return }
+    let x = err(line, "unknown type '$ty'")
+    x.code = "X0300"
+    x.hint = "types are num, str, bool, tensor"
+    c.errs.push(x)
+}
+
+pub fn ck_literal_type(mut c: Ck, ty: str, n: u64, what: str, line: u64) {
+    if ty == "" { return }
+    let k = c.nodes[n].kind.clone()
+    let got = match k { "num" => "num", "str" => "str", "bool" => "bool", "arr" => "tensor", _ => "" }
+    let want = if ty.starts_with("tensor") { "tensor" } else { ty.clone() }
+    if got != "" && got != want {
+        c.errs.push(err(line, "$what should be $want but is $got"))
+    }
+}
+
+pub fn ck_expr(mut c: Ck, n: u64) {
+    let nd = c.nodes[n].clone()
+    match nd.kind {
+        "var" => {
+            if !declared(c, nd.text) {
+                let x = err(nd.line, "unknown name '${nd.text}'")
+                x.hint = suggest(c, nd.text)
+                if x.hint == "" && !c.in_fn && c.globals.contains(nd.text) {
+                    x.hint = "it is declared further down; move the let above this line"
+                }
+                c.errs.push(x)
+            }
+        },
+        "call" => {
+            let callee = c.nodes[nd.kids[0]].clone()
+            let nargs = nd.kids.len() - 1
+            if callee.kind == "var" && !declared(c, callee.text) {
+                let ar = builtin_arity(callee.text)
+                if ar == 0 {
+                    let x = err(nd.line, "unknown function '${callee.text}'")
+                    x.hint = suggest(c, callee.text)
+                    c.errs.push(x)
+                } else if ar != 255 && ar != nargs {
+                    let x = err(nd.line, "${callee.text} takes $ar value(s) but got $nargs")
+                    c.errs.push(x)
+                }
+            } else if callee.kind == "var" && c.fns.lookup(callee.text) is .Some(np) {
+                if np != nargs {
+                    c.errs.push(err(nd.line, "'${callee.text}' takes $np values but got $nargs"))
+                }
+            } else {
+                ck_expr(mut c, nd.kids[0])
+            }
+            for i in 1..nd.kids.len() { ck_expr(mut c, nd.kids[i]) }
+        },
+        _ => {
+            for k in nd.kids { ck_expr(mut c, k) }
+        },
+    }
+}
+
+// "did you mean 'x'?" for the closest known name (at most 1 edit per 3 letters)
+pub fn suggest(c: Ck, name: str) -> str {
+    let cands: Vec<str> = builtin_names()
+    for nm in c.fns.keys() { cands.push(nm.clone()) }
+    for sc in c.scopes { for nm in sc.keys() { cands.push(nm.clone()) } }
+    if c.in_fn {
+        for nm in c.globals.keys() { cands.push(nm.clone()) }
+    } else {
+        for nm in c.seen_globals.keys() { cands.push(nm.clone()) }
+    }
+    let best = ""
+    let bd: u64 = 3
+    for cand in cands {
+        if cand == name { continue }
+        let d = edit_distance(name, cand)
+        if d < bd && d <= std.num.max(1, name.len() / 3) {
+            bd = d
+            best = cand.clone()
+        }
+    }
+    if best == "" { "" } else { "did you mean '$best'?" }
+}
+
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let prev: Vec<u64> = []
+    for j in 0..y.len() + 1 { prev.push(j) }
+    for i in 1..x.len() + 1 {
+        let cur: Vec<u64> = [i]
+        for j in 1..y.len() + 1 {
+            let cost: u64 = if x[i - 1] == y[j - 1] { 0 } else { 1 }
+            let v = std.num.min(std.num.min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost)
+            cur.push(v)
+        }
+        prev = cur
+    }
+    prev[y.len()]
+}
+
+test "edit distance" {
+    assert edit_distance("fib", "fib") == 0
+    assert edit_distance("prnt", "print") == 1
+    assert edit_distance("abc", "xyz") == 3
+}

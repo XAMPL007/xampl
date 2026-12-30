@@ -35,6 +35,10 @@ pub struct Env {
     frames: Vec<u64>,
     fns: Map<str, u64>,
     out: str,
+    files: Vec<str>,
+    json: bool,
+    lines: Vec<str>,
+    results: Vec<str>,
     run_tests: bool,
     passed: u64,
     failed: u64,
@@ -91,14 +95,22 @@ pub fn truthy(v: Val) -> bool {
 }
 
 pub fn new_env(move nodes: Vec<Node>, run_tests: bool) -> Env {
+    new_env_full(nodes, run_tests, [""], false)
+}
+
+pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>, json: bool) -> Env {
     let g: Map<str, Val> = Map.new()
     g.insert("PI", Val.Num(PI))
     g.insert("E", Val.Num(E))
     g.insert("EPS", Val.Num(std.f64.EPSILON))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", run_tests, passed: 0, failed: 0, depth: 0 }
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0 }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio } {
+    if e.json {
+        e.lines.push(s.clone())
+        return
+    }
     std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) catch {
         std.sys.IoError { .. } => e.out.push(s),
     }
@@ -150,9 +162,9 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XEr
     e.scopes.push(Map.new())
     for k in kids {
         let f = exec(mut e, k) catch {
-            XErr { msg } => {
+            XErr { msg, line, code, hint } => {
                 e.scopes.pop() ?? Map.new()
-                fail XErr { msg }
+                fail XErr { msg, line, code, hint }
             },
         }
         if f is .Ret(v) {
@@ -217,9 +229,9 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
                 if i >= b { break Flow.Next }
                 e.scopes[top].insert(nd.text.clone(), Val.Num(i))
                 let f = exec(mut e, nd.kids[2]) catch {
-                    XErr { msg } => {
+                    XErr { msg, line, code, hint } => {
                         e.scopes.pop() ?? Map.new()
-                        fail XErr { msg }
+                        fail XErr { msg, line, code, hint }
                     },
                 }
                 if f is .Ret(v) { break Flow.Ret(v) }
@@ -234,15 +246,24 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio } fails { XErr } {
             match r {
                 .Ok(_) => {
                     e.passed += 1
-                    emit(mut e, "  pass  ${nd.text}")
+                    if e.json {
+                        e.results.push("{\"name\":${json_str(nd.text)},\"ok\":true}")
+                    } else {
+                        emit(mut e, "  pass  ${nd.text}")
+                    }
                 },
                 .Err(x) => {
                     e.failed += 1
-                    emit(mut e, "  FAIL  ${nd.text}: ${x.msg}")
+                    if e.json {
+                        e.results.push("{\"name\":${json_str(nd.text)},\"ok\":false,\"error\":${err_json(x, e.files)}}")
+                    } else {
+                        emit(mut e, "  FAIL  ${nd.text}: ${err_text(x, e.files)}")
+                    }
                 },
             }
             Flow.Next
         },
+        "use" => Flow.Next,
         "assert" => {
             if !truthy(eval(mut e, nd.kids[0])?) { fail err(nd.line, "assertion failed") }
             Flow.Next

@@ -2,13 +2,29 @@ namespace xampl
 
 // boot/main.blood: the `xampl` command line.
 //
-//   xampl run  FILE.xampl   run a program
-//   xampl test FILE.xampl   run a program and its `test` blocks, report pass/fail (exit 1 on failure)
-//   xampl FILE.xampl        same as `run`
+//   xampl run   FILE.xampl [--json]   run a program
+//   xampl test  FILE.xampl [--json]   run a program and its `test` blocks (exit 1 on failure)
+//   xampl check FILE.xampl [--json]   every mistake without running (check.blood)
+//   xampl build FILE.xampl [-o OUT.exe] [--test]   native program (native.blood, x64.blood)
+//   xampl guide | version             language card for AI agents | version
+//   xampl FILE.xampl                  same as `run`
 //
-// Reads the file, then: lex (lang.blood) -> parse (lang.blood) -> run (interp.blood).
+// Loads the file and its `use` modules (load.blood: lex + parse), then runs (interp.blood).
 // Top-level statements run in the global scope, and all functions are declared before anything
 // runs, so a function may be used above the line that defines it.
+
+pub const VERSION: str = "0.0.2"
+
+pub fn usage() -> str {
+    let s = "xampl ${VERSION}: code that remembers\n\n"
+    s.push("  xampl run   FILE.xampl [--json]     run a program\n")
+    s.push("  xampl test  FILE.xampl [--json]     run it and its test blocks\n")
+    s.push("  xampl check FILE.xampl [--json]     find every mistake without running\n")
+    s.push("  xampl build FILE.xampl [-o OUT.exe] [--test]   native Windows program, no C compiler\n")
+    s.push("  xampl guide                          the whole language on one page (for AI agents)\n")
+    s.push("  xampl version\n")
+    s
+}
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
@@ -22,51 +38,109 @@ pub fn main() -> u8 {
     }
 }
 
+pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(s))?
+}
+
 pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let a = std.os.args()
-    if a.len() == 0 {
-        std.sys.Stdio.eprintln("usage: xampl run FILE.xampl | xampl test FILE.xampl | xampl build FILE.xampl [-o OUT.exe] [--test]")
-        return 2
+    if a.len() == 0 || a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
+        out(usage())?
+        return if a.len() == 0 { 2 } else { 0 }
+    }
+    if a[0] == "version" || a[0] == "--version" {
+        out("xampl ${VERSION}\n")?
+        return 0
+    }
+    if a[0] == "guide" {
+        out(guide_text())?
+        return 0
     }
     if a[0] == "build" {
         return build_cmd(a)?
     }
-    let mode = if a.len() >= 2 { a[0].clone() } else { "run" }
-    let path = if a.len() >= 2 { a[1].clone() } else { a[0].clone() }
-    let src = std.sys.Fs.read_text(path) catch {
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("xampl: $path is not UTF-8 text")
-            return 2
-        },
-        _ => ?,
+    let mode = if a[0] == "run" || a[0] == "test" || a[0] == "check" { a[0].clone() } else { "run" }
+    let json = false
+    let path = ""
+    let start: u64 = if mode == a[0] { 1 } else { 0 }
+    for i in start..a.len() {
+        if a[i] == "--json" { json = true } else { path = a[i].clone() }
     }
-    run_source(src, mode == "test")
+    if path == "" {
+        out(usage())?
+        return 2
+    }
+    if mode == "check" { return check_cmd(path, json)? }
+    let pr = load_program(path, false)
+    if pr.errs.len() > 0 {
+        report_errors(pr.errs, pr.files, json, "")?
+        return 1
+    }
+    run_program(pr, mode == "test", json)?
 }
 
-pub fn run_source(src: str, tests: bool) -> u8 needs { std.sys.Stdio } {
-    let r = try run_inner(src, tests)
-    match r {
-        .Ok(code) => code,
-        .Err(x) => {
-            std.sys.Stdio.eprintln("error: ${x.msg}")
-            1
-        },
+pub fn report_errors(errs: Vec<XErr>, files: Vec<str>, json: bool, extra: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        let items = ""
+        for i in 0..errs.len() {
+            if i > 0 { items.push(",") }
+            items.push(err_json(errs[i].clone(), files))
+        }
+        out("{\"ok\":false,\"errors\":[$items]$extra}\n")?
+    } else {
+        for x in errs {
+            std.sys.Stdio.eprintln("error ${x.code}: ${err_text(x, files)}")
+        }
     }
 }
 
-pub fn run_inner(src: str, tests: bool) -> u8 needs { std.sys.Stdio } fails { XErr } {
-    let toks = lex(src)?
-    let (nodes, root) = parse(toks)?
-    let e = new_env(nodes, tests)
-    // declare all functions first, so order in the file does not matter
-    let top = e.nodes[root].kids.clone()
+pub fn check_cmd(path: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let pr = load_program(path, true)
+    let errs = check_program(pr)
+    if errs.len() == 0 {
+        if json { out("{\"ok\":true,\"errors\":[]}\n")? } else { out("check: ok (${pr.files.len()} file(s))\n")? }
+        return 0
+    }
+    report_errors(errs, pr.files, json, "")?
+    if !json { std.sys.Stdio.eprintln("check: ${errs.len()} error(s)") }
+    1
+}
+
+pub fn run_program(pr: Prog, tests: bool, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let files = pr.files.clone()
+    let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
+    let top = e.nodes[pr.root].kids.clone()
     for k in top {
         if e.nodes[k].kind == "fn" { e.fns.insert(e.nodes[k].text.clone(), k) }
     }
-    // top-level statements live in the global scope, so functions can see them
-    let body = e.nodes[root].kids.clone()
-    for k in body {
-        exec(mut e, k)?
+    let failure: Option<XErr> = .None
+    for k in top {
+        let r = try exec(mut e, k)
+        if r is .Err(x) {
+            failure = .Some(x)
+            break
+        }
+    }
+    if json {
+        let lines = ""
+        for i in 0..e.lines.len() {
+            if i > 0 { lines.push(",") }
+            lines.push(json_str(e.lines[i]))
+        }
+        let res = ""
+        for i in 0..e.results.len() {
+            if i > 0 { res.push(",") }
+            res.push(e.results[i].clone())
+        }
+        let errj = if failure is .Some(x) { err_json(x, files) } else { "null" }
+        let ok = failure is .None && e.failed == 0
+        let tpart = if tests { ",\"passed\":${e.passed},\"failed\":${e.failed},\"tests\":[$res]" } else { "" }
+        out("{\"ok\":$ok,\"output\":[$lines]$tpart,\"error\":$errj}\n")?
+        return if ok { 0 } else { 1 }
+    }
+    if failure is .Some(x) {
+        std.sys.Stdio.eprintln("error ${x.code}: ${err_text(x, files)}")
+        return 1
     }
     if tests {
         let p = e.passed
@@ -78,7 +152,7 @@ pub fn run_inner(src: str, tests: bool) -> u8 needs { std.sys.Stdio } fails { XE
 }
 
 // xampl build FILE.xampl [-o OUT.exe] [--test]: compile to a native Windows program
-pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let src_path = ""
     let out = ""
     let tests = false
@@ -103,14 +177,13 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { 
         let base = if src_path.ends_with(".xampl") { src_path[0..src_path.len() - 6].clone() } else { src_path.clone() }
         out = if tests { "$base.test.exe" } else { "$base.exe" }
     }
-    let src = std.sys.Fs.read_text(src_path) catch {
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("xampl: $src_path is not UTF-8 text")
-            return 2
-        },
-        _ => ?,
+    let pr = load_program(src_path, false)
+    if pr.errs.len() > 0 {
+        report_errors(pr.errs, pr.files, false, "")?
+        return 1
     }
-    let r = try build_bytes(src, tests)
+    let files = pr.files.clone()
+    let r = try compile_native(pr.nodes.clone(), pr.root, tests)
     match r {
         .Ok(bytes) => {
             let n = bytes.len()
@@ -119,7 +192,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { 
             0
         },
         .Err(x) => {
-            std.sys.Stdio.eprintln("error: ${x.msg}")
+            std.sys.Stdio.eprintln("error ${x.code}: ${err_text(x, files)}")
             1
         },
     }
