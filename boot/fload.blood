@@ -152,6 +152,7 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     else if k == N_SETAT { nd.kind = "setat" }
     else if k == N_FIELD { nd.kind = "field"; nd.text = name_of(f, f.nc[n].to_u64()) }
     else if k == N_KOSH { nd.kind = "kosh" }
+    else if k == N_BACH { nd.kind = "bach"; if f.nx[n].to_u64() == 1 { nd.text = name_of(f, f.nc[n].to_u64()) } }
     out.push(nd)
     out.len() - 1
 }

@@ -37,6 +37,7 @@ pub const K_TRUE: u8 = 19
 pub const K_FALSE: u8 = 20
 pub const K_NIL: u8 = 21
 pub const K_SUT: u8 = 22
+pub const K_BACH: u8 = 23
 pub const K_LP: u8 = 30
 pub const K_RP: u8 = 31
 pub const K_LB: u8 = 32
@@ -98,6 +99,7 @@ pub const N_RANGE: u8 = 32
 pub const N_SETAT: u8 = 33
 pub const N_FIELD: u8 = 34
 pub const N_KOSH: u8 = 35
+pub const N_BACH: u8 = 36
 
 pub const NO: u64 = 18446744073709551615
 
@@ -111,6 +113,7 @@ pub const NO: u64 = 18446744073709551615
 //   VAR    c=name                     UN    c=op token kind kids=[value]
 //   BIN    c=op token kind kids=[l,r] CALL  kids=[callee, args..]  INDEX kids=[t, i]  ARR kids
 //   SETAT  kids=[place, value]: place is an INDEX/FIELD chain on a name   FIELD c=name kids=[base]
+//   BACH   c=error name, x=1 when named, kids=[body, handler?]
 //   KOSH   kids=[key, value, key, value..] (keys are STR nodes; a bare name key is its own text)
 // Types are name ids + 1 (0 = none); `tensor<q4_0>` keeps the outer name only.
 
@@ -247,6 +250,7 @@ pub fn keyword(b: [u8], s: u64, n: u64) -> u8 {
         if c0 == 115 && c1 == 117 && c2 == 116 { return K_SUT }
         return K_NAME
     }
+    if n == 4 && c0 == 98 && b[s + 1] == 97 && b[s + 2] == 99 && b[s + 3] == 104 { return K_BACH }
     if n == 4 && c0 == 116 && b[s + 1] == 114 && b[s + 2] == 117 && b[s + 3] == 101 { return K_TRUE }
     if n == 5 && c0 == 102 && b[s + 1] == 97 && b[s + 2] == 108 && b[s + 3] == 115 && b[s + 4] == 101 { return K_FALSE }
     K_NAME
@@ -526,7 +530,7 @@ pub fn kind_text(k: u8) -> str {
     match k {
         0 => "end of file", 1 => "number", 2 => "text", 3 => "name", 4 => "#: note",
         10 => "mem", 11 => "rem", 12 => "on", 13 => "or", 14 => "el", 15 => "rep", 16 => "in",
-        17 => "pro", 18 => "ok", 19 => "true", 20 => "false", 21 => "nil", 22 => "sut",
+        17 => "pro", 18 => "ok", 19 => "true", 20 => "false", 21 => "nil", 22 => "sut", 23 => "bach",
         30 => "(", 31 => ")", 32 => "{", 33 => "}", 34 => "[", 35 => "]", 36 => ",", 37 => ":",
         38 => ";", 40 => "+", 41 => "-", 42 => "*", 43 => "/", 44 => "%", 45 => "<", 46 => ">",
         47 => "<=", 48 => ">=", 49 => "==", 50 => "!=", 51 => "&&", 52 => "||", 53 => "!",
@@ -727,6 +731,22 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
         return node1(mut f, N_GIVE, 0, 0, v, line)
     }
     if k == K_ON { return on_f(mut f)? }
+    if k == K_BACH {
+        // bach { risky } or e { handle }: an error inside the first block is caught; e holds it
+        f.pos += 1
+        let body = block_f(mut f)?
+        if cur(f) != K_OR { return node1(mut f, N_BACH, 0, 0, body, line) }
+        f.pos += 1
+        let ename: u64 = 0
+        let named: u64 = 0
+        if cur(f) == K_NAME {
+            ename = f.tid[f.pos].to_u64()
+            named = 1
+            f.pos += 1
+        }
+        let h = block_f(mut f)?
+        return node2(mut f, N_BACH, ename, named, body, h, line)
+    }
     if k == K_REP {
         f.pos += 1
         if cur(f) == K_NAME && f.tk[f.pos + 1] == K_IN {

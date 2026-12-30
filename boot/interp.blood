@@ -362,6 +362,36 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.s
             e.scopes[top].insert(nd.text.clone(), v)
             Flow.Next
         },
+        "bach" => {
+            // run the body; an error inside it (except the end of a script, bye) goes to the handler
+            let ns = e.scopes.len()
+            let nf = e.frames.len()
+            let nd0 = e.depth
+            let r = try exec(mut e, nd.kids[0])
+            match r {
+                .Ok(fl) => fl,
+                .Err(x) => {
+                    if x.code == "XBYE" { fail x }
+                    // scopes and call frames left open by the error are closed again
+                    e.scopes.truncate(ns)
+                    e.frames.truncate(nf)
+                    e.depth = nd0
+                    if nd.kids.len() < 2 { return Flow.Next }
+                    let k = kosh_new()
+                    kosh_put(mut k, "code", Val.Text(x.code.clone()))
+                    kosh_put(mut k, "line", Val.Num(line_of(x.line).to_f64()))
+                    kosh_put(mut k, "msg", Val.Text(x.msg.clone()))
+                    e.scopes.push(Map.new())
+                    if nd.text != "" { e.scopes[e.scopes.len() - 1].insert(nd.text.clone(), Val.Kosh(k)) }
+                    let hr = try exec(mut e, nd.kids[1])
+                    e.scopes.truncate(ns)
+                    match hr {
+                        .Ok(fl2) => fl2,
+                        .Err(x2) => fail x2,
+                    }
+                },
+            }
+        },
         "setat" => {
             // t[i] <- v / p.x <- v / m["k"][2] <- v: walk to the name, then change that part in place
             let v = eval(mut e, nd.kids[1])?

@@ -266,6 +266,13 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
                 .None => Val.List([Val.Num(127.0), Val.Text(""), Val.Text("cannot start the program"), Val.Num(0.0)]),
             }
         },
+        "dosh" => {
+            // दोष, a fault: stop here with this message (bach can catch it)
+            need(args, 1, name, line)?
+            let x = err(line, show(args[0].clone()))
+            x.code = "X0700"
+            fail x
+        },
         "keys" => {
             need(args, 1, name, line)?
             match args[0].clone() {
@@ -417,7 +424,7 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
 pub fn is_rite_word(name: str) -> bool {
     if is_sys_word(name) { return true }
     match name {
-        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "keys" | "has" | "drop" => true,
+        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "keys" | "has" | "drop" | "dosh" => true,
         _ => false,
     }
 }
