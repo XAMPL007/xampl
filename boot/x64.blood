@@ -339,7 +339,9 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     put(mut f, 3, 2)
     put(mut f, 0, 12)
     put(mut f, 240, 2)
-    put(mut f, 0x0023, 2)
+    // executable, large-address aware; relocations not stripped: the code reaches everything
+    // relative to rip, so it can load anywhere and ASLR moves it
+    put(mut f, 0x0022, 2)
     // optional header (PE32+)
     put(mut f, 0x20B, 2)
     put(mut f, 1, 2)
@@ -361,7 +363,8 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     put(mut f, 512, 4)
     put(mut f, 0, 4)
     put(mut f, 3, 2)
-    put(mut f, 0x8100, 2)
+    // terminal-server aware, NX (no running data), dynamic base + high-entropy addresses (ASLR)
+    put(mut f, 0x8160, 2)
     put(mut f, 0x800000, 8)
     put(mut f, 0x800000, 8)
     put(mut f, 0x100000, 8)
