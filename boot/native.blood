@@ -97,6 +97,7 @@ pub struct Gen {
     fn_node: Map<str, u64>,
     fn_label: Map<str, u64>,
     kosh_lower: Map<u64, u64>,
+    called: Map<str, bool>,
     fn_pty: Map<str, Vec<u8>>,
     fn_ret: Map<str, u8>,
     fn_pure: Map<str, bool>,
@@ -174,7 +175,7 @@ pub struct Gen {
 // ---------------------------------------------------------------- entry point
 pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64) -> Vec<u8> fails { XErr } {
     let g = Gen {
-        a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(),
+        a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
         cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
@@ -233,6 +234,14 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     if nd.kind == "kosh" || nd.kind == "field" {
         for w in kosh_words() { out.insert(w.clone(), true) }
     }
+    // a part of a value known only while running, and in (the compiler calls these itself)
+    if nd.kind == "index" {
+        out.insert("kut_part", true)
+        out.insert("kosh_get", true)
+    }
+    if nd.kind == "bin" && nd.text == "in" {
+        for w in ["kut_in", "kut_inr", "kut_intext", "kosh_has"] { out.insert(w.clone(), true) }
+    }
     for k in nd.kids { names_used(g, k, mut out) }
 }
 
@@ -240,6 +249,11 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
 pub fn kosh_words() -> Vec<str> {
     ["kosh_get", "kosh_put", "kosh_has", "kosh_len", "kosh_keys", "kosh_drop", "kosh_eq", "kosh_show",
      "kosh_lget", "kosh_lput"]
+}
+
+// std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
+pub fn cast_word(nm: str) -> bool {
+    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -259,7 +273,7 @@ pub fn drop_unused(mut g: Gen, root: u64) {
     loop {
         let more = false
         for nm in kut.keys() {
-            if used.contains(nm) && !taken.contains(nm) && nm != "kosh_raw" && nm != "kosh_mk" {
+            if used.contains(nm) && !taken.contains(nm) && !cast_word(nm) {
                 taken.insert(nm.clone(), true)
                 names_used(g, kut.lookup(nm) ?? 0, mut used)
                 more = true
@@ -310,9 +324,16 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         let l = new_label(mut g.a)
         g.fn_label.insert(nm.clone(), l)
     }
-    // the run-time helpers call these two with koshes
-    if g.fn_pty.contains("kosh_show") { g.fn_pty.insert("kosh_show", [TK]) }
-    if g.fn_pty.contains("kosh_eq") { g.fn_pty.insert("kosh_eq", [TK, TK]) }
+    // memories some code calls (only those are made); the run-time helpers call these two
+    g.called = Map.new()
+    if g.fn_pty.contains("kosh_show") {
+        g.fn_pty.insert("kosh_show", [TK])
+        g.called.insert("kosh_show", true)
+    }
+    if g.fn_pty.contains("kosh_eq") {
+        g.fn_pty.insert("kosh_eq", [TK, TK])
+        g.called.insert("kosh_eq", true)
+    }
     g.l_n2s = new_label(mut g.a)
     g.l_inc = new_label(mut g.a)
     g.l_dec = new_label(mut g.a)
@@ -377,11 +398,21 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     set_frame(mut g.a, fp, frame_size(g))
     // functions
     g.in_main = false
-    let fi: u64 = 0
-    while fi < g.fn_names.len() {
-        let nm = g.fn_names[fi].clone()
-        gen_fn(mut g, nm)?
-        fi += 1
+    // only memories something calls: making one may call more, so go round until none is new
+    let made: Map<str, bool> = Map.new()
+    loop {
+        let more = false
+        let fi: u64 = 0
+        while fi < g.fn_names.len() {
+            let nm = g.fn_names[fi].clone()
+            if g.called.contains(nm) && !made.contains(nm) {
+                made.insert(nm.clone(), true)
+                gen_fn(mut g, nm)?
+                more = true
+            }
+            fi += 1
+        }
+        if !more { break }
     }
     g.a.data_len = g.g_next
     entry
@@ -2201,7 +2232,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
 }
 
 pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
-    if nd.text == "in" { fail err(nd.line, "'in' is not native yet: use xampl run") }
+    if nd.text == "in" { return gen_in(mut g, nd)? }
     let op = nd.text.clone()
     let line = nd.line
     if op == "&&" || op == "||" {
@@ -2436,6 +2467,72 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             coerce(mut g, t, TK, "this", line)
             return TA + TL
         },
+        "kut_kind" => {
+            // the kind as a number: read off the type, or off the box while running
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if t != TA {
+                drop_x0(mut g, t)
+                let k = if t == TN { 1 } else if t == TB { 2 } else if t == TS { 3 } else if t == TK { 6 } else if is_list(t) { 4 } else { 0 }
+                bs(mut g.a, [0xB8])
+                d32(mut g.a, k)
+                bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+                return TN
+            }
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            let small = new_label(mut g.a)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+            jcc(mut g.a, 2, small)
+            bs(mut g.a, [0xB8, 4, 0, 0, 0])
+            place(mut g.a, small)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            let sr = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TA, sb)
+            movsd_load(mut g.a, 0, sr)
+            return TN
+        },
+        "kut_list" => {
+            // a box holding a list -> that list as a list of boxes (stops when it holds no list)
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if t != TA {
+                if is_list(t) { coerce(mut g, t, TA + TL, "", line) }
+                return TA + TL
+            }
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            let l_ok = new_label(mut g.a)
+            let l_same = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+            jcc(mut g.a, 3, l_ok)
+            coerce(mut g, TA, TA + TL, "this", line)
+            place(mut g.a, l_ok)
+            g.max_out = std.num.max(g.max_out, 16)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+            bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8])
+            b1(mut g.a, (TA + TL).to_u64())
+            jcc(mut g.a, 4, l_same)
+            bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+            call_label(mut g.a, g.l_inc)
+            bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+            bs(mut g.a, [0x48, 0x8B, 0x00, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
+            call_label(mut g.a, g.l_lbox)
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_same)
+            bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+            call_label(mut g.a, g.l_inc)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC1])
+            place(mut g.a, l_done)
+            let sr = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TA, sb)
+            movsd_load(mut g.a, 0, sr)
+            return TA + TL
+        },
         "kosh_mk" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
@@ -2523,6 +2620,7 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
             sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64())
         }
         g.max_out = std.num.max(g.max_out, 8 * nargs)
+        g.called.insert(name.clone(), true)
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
         return g.fn_ret.lookup(name) ?? TU
     }
@@ -2787,6 +2885,16 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         movsd_store(mut g.a, 0, sk)
         return call_mem(mut g, "kosh_get", [TK, TS], [sb, sk], nd.line)?
     }
+    if tb == TA {
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        let tk = gen_expr(mut g, nd.kids[1])?
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        // a text key can only be a kosh's; a number may be a list's place or a kosh's key
+        if tk == TS { return call_mem(mut g, "kosh_get", [TA, TS], [sb, sk], nd.line)? }
+        return call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)?
+    }
     if !is_list(tb) {
         if tb != TU && g.last { fail err(nd.line, "${tname(tb)} has no parts inside") }
         let _ = gen_expr(mut g, nd.kids[1])?
@@ -2830,6 +2938,44 @@ pub fn take_var(mut g: Gen, name: str, t: u8) -> bool {
         return true
     }
     false
+}
+
+// x in a..b, x in xs, x in t (text), k in p (kosh): the std/kut.xa words
+pub fn gen_in(mut g: Gen, nd: Node) -> u8 fails { XErr } {
+    let line = nd.line
+    let tx = gen_expr(mut g, nd.kids[0])?
+    let sx = new_slot(mut g)
+    movsd_store(mut g.a, 0, sx)
+    let r = g.nodes[nd.kids[1]].clone()
+    if r.kind == "range" {
+        let ta = gen_expr(mut g, r.kids[0])?
+        let sa = new_slot(mut g)
+        movsd_store(mut g.a, 0, sa)
+        let tb = gen_expr(mut g, r.kids[1])?
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        return call_mem(mut g, "kut_inr", [tx, ta, tb], [sx, sa, sb], line)?
+    }
+    let ts = gen_expr(mut g, nd.kids[1])?
+    let ss = new_slot(mut g)
+    movsd_store(mut g.a, 0, ss)
+    if ts == TS { return call_mem(mut g, "kut_intext", [tx, TS], [sx, ss], line)? }
+    if ts == TK {
+        movsd_load(mut g.a, 0, sx)
+        to_text(mut g, tx)
+        movsd_store(mut g.a, 0, sx)
+        return call_mem(mut g, "kosh_has", [TK, TS], [ss, sx], line)?
+    }
+    if ts == TN + TL {
+        // a tensor holds numbers only (as in xampl run)
+        movsd_load(mut g.a, 0, sx)
+        coerce(mut g, tx, TN, "left side of in", line)
+        if tx != TN && tx != TA && tx != TU && g.last { fail err(line, "left side of in should be a number but is ${tname(tx)}") }
+        movsd_store(mut g.a, 0, sx)
+        return call_mem(mut g, "kut_in", [TN, ts], [sx, ss], line)?
+    }
+    if is_list(ts) || ts == TU { return call_mem(mut g, "kut_in", [tx, ts], [sx, ss], line)? }
+    fail err(line, "in needs a range a..b, a list, a kosh, a tensor or a text on its right, not ${tname(ts)}")
 }
 
 pub fn mk_node(mut g: Gen, kind: str, text: str, kids: Vec<u64>, line: u64) -> u64 {
