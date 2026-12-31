@@ -1,0 +1,40 @@
+# 38: values whose kind is only known while running, in native builds: a list of mixed values, a
+# name given values of different kinds, a memory giving different kinds, nil; each such value
+# lives in a box [kind][value] with an owner count (no leaks over 100k rounds)
+#! native
+#! out [1, "two", true, nil, [3, 4]] 5 two nil
+#! out five
+#! out pos -3
+#! out [1, "a", [true]] 3
+#! out nil is nil false true true false
+#! out 11 n=1 true
+#! out truth by kind
+#! out 300000
+xs := [1, "two", true, nil, [3, 4]]
+say(xs, len(xs), xs[1], xs[3])
+x := 5
+x <- "five"
+say(x)
+mem pick(n) {
+    on n > 0 { ^ "pos" }
+    ^ n
+}
+say(pick(2), pick(-3))
+ys := []
+ys <- push(ys, 1)
+ys <- push(ys, "a")
+ys <- push(ys, [true])
+say(ys, len(ys))
+v := nil
+on v == nil { say("nil is nil", v != nil, xs[0] == 1, xs[1] == "two", xs[0] == "1") }
+say(xs[0] + 10, "n=" + xs[0], xs[4] == [3, 4])
+z := xs[2]
+on z && !xs[3] { say("truth by kind") }
+n := 0
+rep i in 0..100000 {
+    q := [i, "t", nil]
+    w := q[1]
+    on i % 2 == 0 { w <- i }
+    n <- n + len(q)
+}
+say(n)
