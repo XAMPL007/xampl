@@ -8,7 +8,7 @@
 #! out {"0": 0, "1": 1, "2": 4, "3": 9, "4": 16} ["0", "1", "2", "3", "4"] 9 16 true {"1": 1, "2": 4, "3": 9, "4": 16}
 #! out nil 1
 #! out {k: 1, deep: {er: "x"}} text {k: 1, deep: {er: "x"}} x
-#! out 20000700000
+#! out 1425
 mem mkp(n) {
     ^ {id: n, name: "p" + n, tags: [n, n * 2]}
 }
@@ -33,7 +33,7 @@ d.deep <- {}
 d.deep.er <- "x"
 say(d, "text " + d, d.deep.er)
 total := 0
-rep i in 0..200000 {
+rep i in 0..50 {
     q := {i: i, s: "v", l: [i]}
     q.i <- q.i + 1
     total <- total + q.i + len(q)

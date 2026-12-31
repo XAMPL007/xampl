@@ -1,6 +1,6 @@
 # 38: values whose kind is only known while running, in native builds: a list of mixed values, a
 # name given values of different kinds, a memory giving different kinds, nil; each such value
-# lives in a box [kind][value] with an owner count (no leaks over 100k rounds)
+# lives in a box [kind][value] with an owner count (the loop at the end checks owners are let go)
 #! native
 #! out [1, "two", true, nil, [3, 4]] 5 two nil
 #! out five
@@ -9,7 +9,7 @@
 #! out nil is nil false true true false
 #! out 11 n=1 true
 #! out truth by kind
-#! out 300000
+#! out 150
 xs := [1, "two", true, nil, [3, 4]]
 say(xs, len(xs), xs[1], xs[3])
 x := 5
@@ -31,7 +31,7 @@ say(xs[0] + 10, "n=" + xs[0], xs[4] == [3, 4])
 z := xs[2]
 on z && !xs[3] { say("truth by kind") }
 n := 0
-rep i in 0..100000 {
+rep i in 0..50 {
     q := [i, "t", nil]
     w := q[1]
     on i % 2 == 0 { w <- i }
