@@ -1,0 +1,39 @@
+# 35: lists in native builds print the same as xampl run: one kind of value per list (nested
+# lists too), t[i] <- v copies what is shared, xs <- push(xs, v) adds in place, rep walks its own copy
+#! native
+#! out [10, 2, 3] [[0, 0], [7, 0]]
+#! out x z 2
+#! out [0, 1, 4, 9, 16] 30
+#! out ["a\"b", "c", "d"] [true, false]
+#! out [1, 2, 3, 4, 5, 6, 7, 8, ... (10 values)]
+#! out [1, 2, 10, 20] ["ram", "sita"] 4
+t := [1, 2, 3]
+t[0] <- 10
+g := [[0, 0], [0, 0]]
+g[1][0] <- 7
+say(t, g)
+a := ["x", "y"]
+b := a
+b[0] <- "z"
+say(a[0], b[0], len(a))
+sq := []
+rep i in 0..5 { sq <- push(sq, i * i) }
+n := 0
+rep v in sq { n <- n + v }
+say(sq, n)
+w := ["a\"b", "c"]
+w <- push(w, "d")
+say(w, [true, false])
+say([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+xs := [1, 2]
+rep x in xs { xs <- push(xs, x * 10) }
+names := []
+mem add(nm: str) { names <- push(names, nm) }
+add("ram")
+add("sita")
+mem total(ys) -> num {
+    s := 0
+    rep y in ys { s <- s + y }
+    ^ s
+}
+say(xs, names, total([1.5, 2.5]))
