@@ -40,7 +40,14 @@ pub const I_SETMODE: u64 = 16
 pub const I_FREE: u64 = 17
 pub const I_REALLOC: u64 = 18
 pub const I_MSIZE: u64 = 19
-// at most 23: the IAT and its end mark must stay below D_TRSP (192) in .data
+// ucrtbase.dll functions (the Windows 10+ C runtime): correctly rounded number text. Their IAT
+// slots follow msvcrt's slots and its end mark: slot = N_IMPORTS + 1 + j.
+pub fn imports_u() -> Vec<str> {
+    ["__stdio_common_vsprintf", "strtod"]
+}
+pub const I_VSPRINTF: u64 = 21
+pub const I_STRTOD_U: u64 = 22
+// both IATs and their end marks must stay below D_TRSP (256) in .data: at most 30 slots
 pub const N_IMPORTS: u64 = 20
 
 pub struct Asm {
@@ -245,42 +252,61 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     }
     let text_rva: u64 = 4096
     let rdata_rva = text_rva + align_to(std.num.max(text.len(), 1), 4096)
-    // import structures go after the constants in .rdata
+    // import structures go after the constants in .rdata: two DLLs, msvcrt.dll then ucrtbase.dll.
+    // ILT and IAT share one slot layout: msvcrt names, 0, ucrtbase names, 0.
     let names = imports()
+    let names_u = imports_u()
     let n = names.len()
+    let slots: Vec<str> = []
+    for nm in names { slots.push(nm.clone()) }
+    slots.push("")
+    for nm in names_u { slots.push(nm.clone()) }
+    slots.push("")
+    let ns = slots.len()
     let rd = a.rdata.clone()
     while rd.len() % 8 != 0 { rd.push(0) }
     let desc_off = rd.len()
-    let ilt_off = desc_off + 40
+    let ilt_off = desc_off + 60
     let hn: Vec<u64> = []
-    let cur = ilt_off + 8 * (n + 1)
-    for nm in names {
+    let cur = ilt_off + 8 * ns
+    for nm in slots {
         hn.push(cur)
-        cur = cur + 2 + nm.len() + 1
-        if cur % 2 == 1 { cur += 1 }
+        if nm.len() > 0 {
+            cur = cur + 2 + nm.len() + 1
+            if cur % 2 == 1 { cur += 1 }
+        }
     }
     let dll_off = cur
-    let rd_len = dll_off + 11
+    let dll2_off = dll_off + 11
+    let rd_len = dll2_off + 13
     let data_rva = rdata_rva + align_to(rd_len, 4096)
-    // descriptor + terminator
+    // two descriptors + terminator
     put(mut rd, rdata_rva + ilt_off, 4)
     put(mut rd, 0, 4)
     put(mut rd, 0, 4)
     put(mut rd, rdata_rva + dll_off, 4)
     put(mut rd, data_rva, 4)
+    put(mut rd, rdata_rva + ilt_off + 8 * (n + 1), 4)
+    put(mut rd, 0, 4)
+    put(mut rd, 0, 4)
+    put(mut rd, rdata_rva + dll2_off, 4)
+    put(mut rd, data_rva + 8 * (n + 1), 4)
     put(mut rd, 0, 20)
-    for i in 0..n { put(mut rd, rdata_rva + hn[i], 8) }
-    put(mut rd, 0, 8)
-    for i in 0..n {
+    for i in 0..ns { put(mut rd, if slots[i].len() > 0 { rdata_rva + hn[i] } else { 0 }, 8) }
+    for i in 0..ns {
+        if slots[i].len() == 0 { continue }
         while rd.len() < hn[i] { rd.push(0) }
         put(mut rd, 0, 2)
-        let nb = std.bytes.of_str(names[i])
+        let nb = std.bytes.of_str(slots[i])
         for j in 0..nb.len() { rd.push(nb[j]) }
         rd.push(0)
     }
     while rd.len() < dll_off { rd.push(0) }
     let dn = std.bytes.of_str("msvcrt.dll")
     for j in 0..dn.len() { rd.push(dn[j]) }
+    rd.push(0)
+    let dn2 = std.bytes.of_str("ucrtbase.dll")
+    for j in 0..dn2.len() { rd.push(dn2[j]) }
     rd.push(0)
     // data fixups
     for i in 0..a.dpos.len() {
@@ -291,10 +317,9 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
         patch32(mut text, p, u32_of(target.to_i64() - from.to_i64()))
     }
     // .data: IAT (filled like the ILT) then zeros
-    let data_len = std.num.max(a.data_len, 8 * (n + 1))
+    let data_len = std.num.max(a.data_len, 8 * ns)
     let dat: Vec<u8> = []
-    for i in 0..n { put(mut dat, rdata_rva + hn[i], 8) }
-    put(mut dat, 0, 8)
+    for i in 0..ns { put(mut dat, if slots[i].len() > 0 { rdata_rva + hn[i] } else { 0 }, 8) }
     while dat.len() < data_len { dat.push(0) }
 
     let t_raw = align_to(text.len(), 512)
@@ -346,10 +371,10 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     for i in 0..16 {
         if i == 1 {
             put(mut f, rdata_rva + desc_off, 4)
-            put(mut f, 40, 4)
+            put(mut f, 60, 4)
         } else if i == 12 {
             put(mut f, data_rva, 4)
-            put(mut f, 8 * (n + 1), 4)
+            put(mut f, 8 * ns, 4)
         } else {
             put(mut f, 0, 8)
         }
