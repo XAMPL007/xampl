@@ -1,0 +1,28 @@
+# 36: the text words in native builds (written in Xampl in std/kut.xa, on ank and cut) print the
+# same as xampl run; a memory called with other types gets its own copy; s <- s + x adds in place
+#! native
+#! out 3 ["  the quick brown fox", "jumps over", "the lazy dog "]
+#! out the|quick|brown|fox|jumps|over|the|lazy|dog 9
+#! out 18 true true -1
+#! out ["a", "b", "", "c"] b,, 65 -1
+#! out 1 a [3, 3] ["o", "o"]
+#! out xy x 10000
+text := "  the quick brown fox\njumps over\r\nthe lazy dog \n"
+ls := lines(text)
+say(len(ls), ls)
+words := []
+rep l in ls {
+    rep w in split(trim(l), " ") { words <- push(words, w) }
+}
+say(glue(words, "|"), len(words))
+say(find(text, "fox"), starts(trim(text), "the"), ends(trim(text), "dog"), find(text, "cat"))
+say(split("a,b,,c", ","), cut("a,b,,c", 2, 5), ank("A", 0), ank("A", 3))
+mem first(xs) { ^ xs[0] }
+mem twice(x) { ^ [x, x] }
+say(first([1, 2]), first(["a"]), twice(3), twice("o"))
+a := "x"
+b := a
+a <- a + "y"
+t := ""
+rep i in 0..5000 { t <- t + "ab" }
+say(a, b, len(t))
