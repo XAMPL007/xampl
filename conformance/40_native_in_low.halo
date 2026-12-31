@@ -1,0 +1,13 @@
+# 40: native in (ranges, lists, tensors, texts, koshes), low (A-Z and 2-byte capitals), parts of
+# values known only while running (p.t[0], xs[0][1] on mixed lists)
+#! native
+#! out 1 deep 2
+#! out 2 3
+#! out true false true true false true false true true false true true
+#! out hello àç σω д plain
+p := {t: [1, 2], k: {z: "deep"}}
+say(p.t[0], p.k["z"], p["t"][1])
+xs := [[1, 2], "a", {q: 3}]
+say(xs[0][1], xs[2]["q"])
+say(2 in 0..3, 3 in 0..3, 1.5 in 1..2, 2 in [1, 2, 3], 5 in [1, 2], "b" in "abc", "d" in "abc", 1 in "a1", "k" in {k: 1}, "v" in {k: 1}, "a" in [1, "a"], nil in [1, nil])
+say(low("HeLLo ÀÇ ΣΩ Д"), low("plain"))
