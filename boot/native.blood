@@ -34,11 +34,14 @@ priv const TV: u8 = 4
 priv const TA: u8 = 5
 // a list adds 16 to the type of its items: list of num = 17, list of list of str = 35
 priv const TL: u8 = 16
+// a kosh: at run time a list [key, value, key, value, ...] of boxes; its words (kosh_get,
+// kosh_put, kosh_show, ...) are Xampl memories in std/kut.xa
+priv const TK: u8 = 6
 priv const TCLASH: u8 = 255
 
 pub fn is_list(t: u8) -> bool { t >= TL && t != TCLASH }
 // values that live in memory with an owner count: text and lists
-pub fn is_rc(t: u8) -> bool { t == TS || t == TA || is_list(t) }
+pub fn is_rc(t: u8) -> bool { t == TS || t == TA || t == TK || is_list(t) }
 
 // like refine, but values of different kinds meet in a box (TA) instead of clashing; lists of
 // different items become lists of boxes
@@ -74,7 +77,7 @@ priv const D_GLOBALS: u64 = 304
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
-    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", _ => "unknown" }
+    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", _ => "unknown" }
 }
 
 pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
@@ -93,6 +96,7 @@ pub struct Gen {
     fn_names: Vec<str>,
     fn_node: Map<str, u64>,
     fn_label: Map<str, u64>,
+    kosh_lower: Map<u64, u64>,
     fn_pty: Map<str, Vec<u8>>,
     fn_ret: Map<str, u8>,
     fn_pure: Map<str, bool>,
@@ -169,7 +173,7 @@ pub struct Gen {
 // ---------------------------------------------------------------- entry point
 pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64) -> Vec<u8> fails { XErr } {
     let g = Gen {
-        a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(),
+        a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
         cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
@@ -225,7 +229,16 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
 pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     let nd = g.nodes[n].clone()
     if nd.kind == "var" { out.insert(nd.text.clone(), true) }
+    if nd.kind == "kosh" || nd.kind == "field" {
+        for w in kosh_words() { out.insert(w.clone(), true) }
+    }
     for k in nd.kids { names_used(g, k, mut out) }
+}
+
+// the std/kut.xa memories a program with koshes may need (the compiler calls them itself)
+pub fn kosh_words() -> Vec<str> {
+    ["kosh_get", "kosh_put", "kosh_has", "kosh_len", "kosh_keys", "kosh_drop", "kosh_eq", "kosh_show",
+     "kosh_lget", "kosh_lput"]
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -245,7 +258,7 @@ pub fn drop_unused(mut g: Gen, root: u64) {
     loop {
         let more = false
         for nm in kut.keys() {
-            if used.contains(nm) && !taken.contains(nm) {
+            if used.contains(nm) && !taken.contains(nm) && nm != "kosh_raw" && nm != "kosh_mk" {
                 taken.insert(nm.clone(), true)
                 names_used(g, kut.lookup(nm) ?? 0, mut used)
                 more = true
@@ -296,6 +309,9 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         let l = new_label(mut g.a)
         g.fn_label.insert(nm.clone(), l)
     }
+    // the run-time helpers call these two with koshes
+    if g.fn_pty.contains("kosh_show") { g.fn_pty.insert("kosh_show", [TK]) }
+    if g.fn_pty.contains("kosh_eq") { g.fn_pty.insert("kosh_eq", [TK, TK]) }
     g.l_n2s = new_label(mut g.a)
     g.l_inc = new_label(mut g.a)
     g.l_dec = new_label(mut g.a)
@@ -648,6 +664,8 @@ pub fn emit_rc_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x3F])
     jcc(mut g.a, 3, d_nobox)
     bs(mut g.a, [0x48, 0x89, 0x4D, 0xF0, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x03])
+    jcc(mut g.a, 4, d_boxrel)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
     jcc(mut g.a, 4, d_boxrel)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
     jcc(mut g.a, 2, d_items)
@@ -1022,6 +1040,13 @@ pub fn emit_any_helpers(mut g: Gen) {
     }
     let kn_l = new_label(mut g.a)
     let kn_u = new_label(mut g.a)
+    let kn_k = new_label(mut g.a)
+    let k_kosh = rd_str(mut g.a, "kosh")
+    bs(mut g.a, [0x48, 0x83, 0xF9, 0x06])
+    jcc(mut g.a, 5, kn_k)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, k_kosh)
+    bs(mut g.a, [0xC3])
+    place(mut g.a, kn_k)
     bs(mut g.a, [0x48, 0x83, 0xF9, 17])
     jcc(mut g.a, 5, kn_l)
     rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, k_ten)
@@ -1060,6 +1085,8 @@ pub fn emit_any_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x01, 0x48, 0x3B, 0x45, 0x18])
     jcc(mut g.a, 5, u_bad)
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x83, 0xF8, 0x03])
+    jcc(mut g.a, 4, u_inc)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
     jcc(mut g.a, 4, u_inc)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
     jcc(mut g.a, 2, u_noinc)
@@ -1116,6 +1143,18 @@ pub fn emit_any_helpers(mut g: Gen) {
     jcc(mut g.a, 4, a_bool)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
     jcc(mut g.a, 4, a_txt)
+    if g.fn_label.contains("kosh_show") {
+        // a kosh: kosh_show takes over one more owner of it
+        let a_nk = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+        jcc(mut g.a, 5, a_nk)
+        bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
+        call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        bs(mut g.a, [0xC9, 0xC3])
+        place(mut g.a, a_nk)
+    }
     bs(mut g.a, [0x48, 0x8B, 0x51, 0x08, 0x48, 0x89, 0x14, 0x24, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
     call_label(mut g.a, g.l_l2s)
     bs(mut g.a, [0xC9, 0xC3])
@@ -1184,6 +1223,19 @@ pub fn emit_any_helpers(mut g: Gen) {
     jcc(mut g.a, 5, e_f)
     jmp(mut g.a, e_t)
     place(mut g.a, e_nn)
+    if g.fn_label.contains("kosh_eq") {
+        let e_nk = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+        jcc(mut g.a, 5, e_nk)
+        bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x0C, 0x24, 0x48, 0x8B, 0x55, 0x18, 0x48, 0x8B, 0x4A, 0x08])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x4C, 0x24, 0x08])
+        call_label(mut g.a, g.fn_label.lookup("kosh_eq") ?? 0)
+        bs(mut g.a, [0xC9, 0xC3])
+        place(mut g.a, e_nk)
+    }
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
     jcc(mut g.a, 5, e_lst)
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x8B, 0x52, 0x08])
@@ -1596,6 +1648,17 @@ pub fn emit_list_helpers(mut g: Gen) {
     let s_any = new_label(mut g.a)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x05])
     jcc(mut g.a, 4, s_any)
+    if g.fn_label.contains("kosh_show") {
+        let s_nk = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+        jcc(mut g.a, 5, s_nk)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
+        call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        jmp(mut g.a, s_piece)
+        place(mut g.a, s_nk)
+    }
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
     jcc(mut g.a, 4, s_str)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x02])
@@ -1696,6 +1759,14 @@ pub fn al_to_num(mut g: Gen) {
 // value of type t in xmm0 -> text pointer in xmm0
 pub fn to_text(mut g: Gen, t: u8) {
     if t == TS { return }
+    if t == TK && g.fn_label.contains("kosh_show") {
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        g.max_out = std.num.max(g.max_out, 8)
+        call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        return
+    }
     if t == TA {
         let sb = new_slot(mut g)
         movsd_store(mut g.a, 0, sb)
@@ -1913,7 +1984,21 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             place(mut g.a, l_end)
             pop_scope(mut g)
         },
-        "setat" => gen_setat(mut g, nd)?,
+        "setat" => {
+            if kosh_setat(g, nd) {
+                let a = match g.kosh_lower.lookup(n) {
+                    .Some(a) => a,
+                    .None => {
+                        let a = lower_setat(mut g, nd.kids[0], nd.kids[1], nd.line)
+                        g.kosh_lower.insert(n, a)
+                        a
+                    },
+                }
+                gen_stmt(mut g, a)?
+            } else {
+                gen_setat(mut g, nd)?
+            }
+        },
         "each" => gen_each(mut g, nd)?,
         "test" => {
             if !g.in_main || g.sc_disp.len() != 1 {
@@ -2041,6 +2126,41 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
         "call" => gen_call(mut g, nd)?,
         "arr" => gen_arr(mut g, nd, n)?,
         "index" => gen_index(mut g, nd)?,
+        "kosh" => {
+            // {k: v, ...}: the list ["k", v, ...] of boxes
+            let arr = match g.kosh_lower.lookup(n) {
+                .Some(a) => a,
+                .None => {
+                    let kids: Vec<u64> = []
+                    let i: u64 = 0
+                    while i + 1 < nd.kids.len() {
+                        kids.push(mk_node(mut g, "str", g.nodes[nd.kids[i]].text.clone(), [], nd.line))
+                        kids.push(nd.kids[i + 1])
+                        i += 2
+                    }
+                    let a = mk_node(mut g, "arr", "", kids, nd.line)
+                    g.kosh_lower.insert(n, a)
+                    a
+                },
+            }
+            let t = gen_arr(mut g, g.nodes[arr].clone(), arr)?
+            if is_list(t) { coerce(mut g, t, TA + TL, "", nd.line) }
+            TK
+        },
+        "field" => {
+            let tb = gen_expr(mut g, nd.kids[0])?
+            if tb != TK && tb != TA && tb != TU {
+                fail err(nd.line, "'.${nd.text}' needs a kosh, not ${tname(tb)}")
+            }
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            let off = rd_rcstr(mut g.a, nd.text)
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, off)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            let sk = new_slot(mut g)
+            movsd_store(mut g.a, 0, sk)
+            call_mem(mut g, "kosh_get", [if tb == TU { TK } else { tb }, TS], [sb, sk], nd.line)?
+        },
         "nil" => {
             rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
@@ -2076,7 +2196,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
-    if ta == TA || tb == TA {
+    if ta == TA || tb == TA || ta == TK || tb == TK {
         if op == "==" || op == "!=" {
             // both in boxes, compared by kind and value
             coerce(mut g, tb, TA, "", line)
@@ -2246,6 +2366,68 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, s)
             slots.push(s)
         }
+        return call_mem(mut g, name, ts, slots, line)?
+    }
+    match name {
+        "kosh_raw" => {
+            // a kosh as its list of boxes: only the type changes (a box must hold a kosh)
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            coerce(mut g, t, TK, "this", line)
+            return TA + TL
+        },
+        "kosh_mk" => {
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if is_list(t) { coerce(mut g, t, TA + TL, "", line) }
+            return TK
+        },
+        "part_get" | "part_put" => {
+            // a part of a kosh or a list (from t.k <- v and t[k] <- v on koshes)
+            let tc = gen_expr(mut g, nd.kids[1])?
+            let sc = new_slot(mut g)
+            movsd_store(mut g.a, 0, sc)
+            let tk = gen_expr(mut g, nd.kids[2])?
+            let lst = is_list(tc)
+            if !lst && tk != TS { to_text(mut g, tk) }
+            let sk = new_slot(mut g)
+            movsd_store(mut g.a, 0, sk)
+            let ts: Vec<u8> = [tc, if lst { tk } else { TS }]
+            let slots: Vec<i64> = [sc, sk]
+            if name == "part_put" {
+                ts.push(gen_expr(mut g, nd.kids[3])?)
+                let sv = new_slot(mut g)
+                movsd_store(mut g.a, 0, sv)
+                slots.push(sv)
+            }
+            let w = if name == "part_get" { if lst { "kosh_lget" } else { "kosh_get" } } else { if lst { "kosh_lput" } else { "kosh_put" } }
+            return call_mem(mut g, w, ts, slots, line)?
+        },
+        _ => {},
+    }
+    if g.fn_node.contains("kosh_keys") && (name == "keys" || name == "has" || name == "drop") {
+        let t = gen_expr(mut g, nd.kids[1])?
+        let s0 = new_slot(mut g)
+        movsd_store(mut g.a, 0, s0)
+        if name == "keys" {
+            need_n(nargs, 1, name, line)?
+            return call_mem(mut g, "kosh_keys", [t], [s0], line)?
+        }
+        need_n(nargs, 2, name, line)?
+        let tk = gen_expr(mut g, nd.kids[2])?
+        to_text(mut g, tk)
+        let s1 = new_slot(mut g)
+        movsd_store(mut g.a, 0, s1)
+        return call_mem(mut g, if name == "has" { "kosh_has" } else { "kosh_drop" }, [t, TS], [s0, s1], line)?
+    }
+    gen_builtin(mut g, nd, name, nargs, line)?
+}
+
+// call memory name with the values in slots (of types ts); the memory takes over their owners
+pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) -> u8 fails { XErr } {
+    let nargs = ts.len()
+    if !g.fn_node.contains(name) { fail err(line, "'$name' is missing from this native build") }
+    {
         // values of other types than an earlier call gave, on parameters without a written type:
         // this call gets its own copy of the memory, made for these types
         let name = pick_copy(mut g, name, ts)
@@ -2268,6 +2450,9 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
         return g.fn_ret.lookup(name) ?? TU
     }
+}
+
+pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8 fails { XErr } {
     match name {
         "ank" => {
             need_n(nargs, 2, name, line)?
@@ -2372,6 +2557,11 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         "len" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
+            if t == TK {
+                let ks = new_slot(mut g)
+                movsd_store(mut g.a, 0, ks)
+                return call_mem(mut g, "kosh_len", [TK], [ks], line)?
+            }
             if is_list(t) {
                 let ls = new_slot(mut g)
                 movsd_store(mut g.a, 0, ls)
@@ -2512,6 +2702,15 @@ pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
 pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let tb = gen_expr(mut g, nd.kids[0])?
     if tb == TS { fail err(nd.line, "a character of a text by index is not native yet: use cut(t, i, i + 1)") }
+    if tb == TK {
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        let tk = gen_expr(mut g, nd.kids[1])?
+        to_text(mut g, tk)
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        return call_mem(mut g, "kosh_get", [TK, TS], [sb, sk], nd.line)?
+    }
     if !is_list(tb) {
         if tb != TU && g.last { fail err(nd.line, "${tname(tb)} has no parts inside") }
         let _ = gen_expr(mut g, nd.kids[1])?
@@ -2527,6 +2726,36 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     inc_x0(mut g, et)
     drop_slot(mut g, tb, sb)
     et
+}
+
+pub fn mk_node(mut g: Gen, kind: str, text: str, kids: Vec<u64>, line: u64) -> u64 {
+    g.nodes.push(Node { kind: kind.clone(), text: text.clone(), ty: "", num: 0.0, kids: kids.clone(), line })
+    g.nodes.len() - 1
+}
+
+// does this t.k <- v / t[k] <- v change a kosh (a field on the way, or a kosh name)
+pub fn kosh_setat(g: Gen, nd: Node) -> bool {
+    let p = nd.kids[0]
+    while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
+        if g.nodes[p].kind == "field" { return true }
+        p = g.nodes[p].kids[0]
+    }
+    let b = g.nodes[p].clone()
+    if b.kind != "var" { return false }
+    let (_, vt, depth) = lookup_local(g, b.text)
+    let t = if depth == NONE { g.g_ty.lookup(b.text) ?? TU } else { vt }
+    t == TK || t == TA
+}
+
+// t.a[k].b <- v  as  t <- part_put(t, "a", part_put(part_get(t, "a"), k, part_put(..., "b", v)))
+pub fn lower_setat(mut g: Gen, target: u64, value: u64, line: u64) -> u64 {
+    let nd = g.nodes[target].clone()
+    if nd.kind == "var" { return mk_node(mut g, "assign", nd.text.clone(), [value], line) }
+    let key = if nd.kind == "field" { mk_node(mut g, "str", nd.text.clone(), [], line) } else { nd.kids[1] }
+    let base = nd.kids[0]
+    let fput = mk_node(mut g, "var", "part_put", [], line)
+    let put = mk_node(mut g, "call", "", [fput, base, key, value], line)
+    lower_setat(mut g, base, put, line)
 }
 
 // t[i] <- v, g[1][0] <- v: copy what is shared on the way down, then change one cell
