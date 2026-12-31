@@ -230,7 +230,12 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
 // names called (or named) anywhere under node n
 pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     let nd = g.nodes[n].clone()
-    if nd.kind == "var" { out.insert(nd.text.clone(), true) }
+    if nd.kind == "var" {
+        out.insert(nd.text.clone(), true)
+        // built-in words native builds take from std/kut.xa under another name
+        if nd.text == "val" || nd.text == "json" || nd.text == "unjson" { out.insert("kut_${nd.text}", true) }
+        if nd.text == "len" { out.insert("kut_len", true) }
+    }
     if nd.kind == "kosh" || nd.kind == "field" {
         for w in kosh_words() { out.insert(w.clone(), true) }
     }
@@ -253,7 +258,7 @@ pub fn kosh_words() -> Vec<str> {
 
 // std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
 pub fn cast_word(nm: str) -> bool {
-    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list"
+    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -2467,6 +2472,81 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             coerce(mut g, t, TK, "this", line)
             return TA + TL
         },
+        "kut_strtod" => {
+            // a checked text -> its number, correctly rounded (strtod)
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            want(g, t, TS, "kut_strtod's text", line)?
+            let st = new_slot(mut g)
+            movsd_store(mut g.a, 0, st)
+            g.max_out = std.num.max(g.max_out, 32)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x31, 0xD2])
+            call_imp(mut g.a, I_STRTOD_U)
+            let sr = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TS, st)
+            movsd_load(mut g.a, 0, sr)
+            return TN
+        },
+        "kut_chr" => {
+            // code point -> the letter's UTF-8 bytes as a new text
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            want(g, t, TN, "kut_chr's number", line)?
+            let sc = new_slot(mut g)
+            movsd_store(mut g.a, 0, sc)
+            bs(mut g.a, [0xB9, 8, 0, 0, 0])
+            call_label(mut g.a, g.l_new)
+            movsd_load(mut g.a, 0, sc)
+            let c2 = new_label(mut g.a)
+            let c3 = new_label(mut g.a)
+            let c4 = new_label(mut g.a)
+            let cd = new_label(mut g.a)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xD0, 0x48, 0x81, 0xFA, 0x80, 0, 0, 0])
+            jcc(mut g.a, 3, c2)
+            bs(mut g.a, [0x88, 0x10, 0xC6, 0x40, 0x01, 0x00])
+            jmp(mut g.a, cd)
+            place(mut g.a, c2)
+            bs(mut g.a, [0x48, 0x81, 0xFA, 0x00, 0x08, 0, 0])
+            jcc(mut g.a, 3, c3)
+            bs(mut g.a, [0x89, 0xD1, 0xC1, 0xE9, 0x06, 0x80, 0xC9, 0xC0, 0x88, 0x08,
+                         0x80, 0xE2, 0x3F, 0x80, 0xCA, 0x80, 0x88, 0x50, 0x01, 0xC6, 0x40, 0x02, 0x00])
+            jmp(mut g.a, cd)
+            place(mut g.a, c3)
+            bs(mut g.a, [0x48, 0x81, 0xFA, 0x00, 0x00, 0x01, 0])
+            jcc(mut g.a, 3, c4)
+            bs(mut g.a, [0x89, 0xD1, 0xC1, 0xE9, 0x0C, 0x80, 0xC9, 0xE0, 0x88, 0x08,
+                         0x89, 0xD1, 0xC1, 0xE9, 0x06, 0x80, 0xE1, 0x3F, 0x80, 0xC9, 0x80, 0x88, 0x48, 0x01,
+                         0x80, 0xE2, 0x3F, 0x80, 0xCA, 0x80, 0x88, 0x50, 0x02, 0xC6, 0x40, 0x03, 0x00])
+            jmp(mut g.a, cd)
+            place(mut g.a, c4)
+            bs(mut g.a, [0x89, 0xD1, 0xC1, 0xE9, 0x12, 0x80, 0xC9, 0xF0, 0x88, 0x08,
+                         0x89, 0xD1, 0xC1, 0xE9, 0x0C, 0x80, 0xE1, 0x3F, 0x80, 0xC9, 0x80, 0x88, 0x48, 0x01,
+                         0x89, 0xD1, 0xC1, 0xE9, 0x06, 0x80, 0xE1, 0x3F, 0x80, 0xC9, 0x80, 0x88, 0x48, 0x02,
+                         0x80, 0xE2, 0x3F, 0x80, 0xCA, 0x80, 0x88, 0x50, 0x03, 0xC6, 0x40, 0x04, 0x00])
+            place(mut g.a, cd)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return TS
+        },
+        "dosh" => {
+            // stop here with this message
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            to_text(mut g, t)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2, 0xB9])
+            d32(mut g.a, line_of(line).to_i64())
+            call_label(mut g.a, g.l_err)
+            return TV
+        },
+        "val" | "json" | "unjson" => {
+            if !g.fn_node.contains("kut_${name}") { fail err(line, "'kut_$name' is missing from this native build") }
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if name == "json" { coerce(mut g, t, TA, "", line) }
+            let s0 = new_slot(mut g)
+            movsd_store(mut g.a, 0, s0)
+            return call_mem(mut g, "kut_${name}", [if name == "json" { TA } else { t }], [s0], line)?
+        },
         "kut_kind" => {
             // the kind as a number: read off the type, or off the box while running
             need_n(nargs, 1, name, line)?
@@ -2605,16 +2685,32 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         // this call gets its own copy of the memory, made for these types
         let name = pick_copy(mut g, name, ts)
         let newp = g.fn_pty.lookup(name) ?? []
+        // a box given for a typed parameter is opened (its kind checked), a plain value given for a
+        // box parameter is boxed
+        let conv: Vec<bool> = []
         for i in 0..nargs {
             let r = refine(newp[i], ts[i])
+            conv.push(false)
             if r == TCLASH {
-                want(g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)?
+                if ts[i] == TA || newp[i] == TA || newp[i] == TA + TL {
+                    conv[i] = true
+                } else {
+                    want(g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)?
+                }
             } else if r != newp[i] {
                 newp[i] = r
                 g.changed = true
             }
         }
-        g.fn_pty.insert(name.clone(), newp)
+        g.fn_pty.insert(name.clone(), newp.clone())
+        // conversions first: they call helpers that use the outgoing area
+        for i in 0..nargs {
+            if conv[i] {
+                movsd_load(mut g.a, 0, slots[i])
+                coerce(mut g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)
+                movsd_store(mut g.a, 0, slots[i])
+            }
+        }
         for i in 0..nargs {
             movsd_load(mut g.a, 0, slots[i])
             sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64())
@@ -2731,10 +2827,10 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         "len" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
-            if t == TK {
+            if t == TK || t == TA {
                 let ks = new_slot(mut g)
                 movsd_store(mut g.a, 0, ks)
-                return call_mem(mut g, "kosh_len", [TK], [ks], line)?
+                return call_mem(mut g, if t == TK { "kosh_len" } else { "kut_len" }, [t], [ks], line)?
             }
             if is_list(t) {
                 let ls = new_slot(mut g)
