@@ -70,7 +70,8 @@ Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI mode
 - [ ] Column numbers in errors; deeper type checking in `check` (types of expressions, not only literals).
 - [x] Lists of any value, koshes and text words in the interpreter.
 - [x] Native lists (E6, part 1): one kind of value per list, nested lists, copy on change, in-place push (2M pushes in 0.37 s), no leaks.
-- [ ] Native koshes and text words (split, find, cut, trim, glue), written in Xampl on small native primitives.
+- [x] Native text words (E6, part 2): `split lines trim find starts ends glue` written in Xampl (`std/kut.xa`) on `ank` and `cut`; memories copied per argument types; in-place `s <- s + x` (100k-word glue+split: 24 s → 0.31 s).
+- [ ] Native koshes, `val sort low json`, mixed lists.
 - [ ] Interpreter uses the same math library as native, so both give identical last digits.
 
 ### 2. Fast for AI models

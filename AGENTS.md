@@ -123,7 +123,7 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 | Standard library | `rem "std/nn"`: relu gelu silu cosine rms · `rem "std/quality"`: snr_db effective_bits wasted_bits |
 | u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr gcd inv ncr` (2 values), `bnot ones tz blen pnext hex idx` (1 value), `mulmod powmod kut pat` (3 values) |
 | kot | `kot(x)`, `join(a, b)`, `meet(a, b)`, constants `both none` |
-| Text | `json(v) unjson(t) low(t) mudra(t)` (escapes `\n \t \r \0`), `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t)` |
+| Text | `json(v) unjson(t) low(t) mudra(t)` (escapes `\n \t \r \0`), `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t) ank(t, i)` (`cut` never splits a letter; `ank` is the byte at i, -1 outside) |
 | Kosh | `{x: 1}`, `p.x`, `p["k"]`, `keys(p) has(p, k) drop(p, k) len`, `rep k in p {}` (keys in first-set order) |
 | Lists | `["a", 1]` any values; `push(xs, v) sort(xs) glue(xs, sep) len xs[i] in`, `rep x in xs {}`; `seed(n) rand(n)` |
 | System (`.rite` only, else X0303) | `cmd(argv)` → `[code, out, err, ms]`, `cmdin(dir, argv)`, `cmds(list)` (parallel), `xcheck(p) xrun(p) xtest(p)` (inside, no new program), `serve(host, port) port(l) wait(l) link(host, port) send(c, t) recv(c) shut(c)` (network; `rem "std/web"` for HTTP: `ask answer fetch`), `fread fwrite files(dir, ending) exists nest(dir) env now() args() bye(code)` |
@@ -138,8 +138,12 @@ Supported: numbers, bools, text, `:=`/`<-`, memories, recursion, top-level value
 `rep`, the math built-ins, `say str len`, `ok`, `pro`, and lists of one kind of value (nested
 lists too): `[a, b]`, `xs[i]`, `t[i] <- v`, `push`, `len`, `rep x in xs`. `xs <- push(xs, v)` adds
 in place; changing a list that another name shares copies it first, the same as `xampl run`.
+Text words are native too: `split lines trim find starts ends glue` are written in Xampl
+(`std/kut.xa`) on two primitives, `ank(t, i)` (the byte at i, -1 outside) and `cut(t, a, b)`; a
+build takes in only the ones a program uses. A memory called with other types than before gets its
+own copy for those types. `s <- s + x` adds onto s in place when no other name shares it.
 Not yet native (use `xampl run`): lists of mixed values, tensor math, koshes, quantization, `nil`,
-`u256`, `kot`, text words other than `len`, and system words.
+`u256`, `kot`, `val sort low json`, and system words.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
 than once is remembered automatically: identical results, repeated work skipped.

@@ -357,7 +357,8 @@ Measured on 65,536 heavy-tailed weights at 4.5 bits: chatur 19.5 dB, chatur~ 19.
 |---|---|
 | `[a, b]` | a list of any values (only numbers: a tensor) |
 | `rep x in xs { }` | once for each item of a list, number of a tensor or character of a text |
-| `split lines trim find cut starts ends val` | text words (every file) |
+| `split lines trim find cut starts ends val` | text words (every file); `cut` never splits a letter (a cut point inside one moves back to its start) |
+| `ank(t, i)` | the byte at i as a number, -1 outside the text: the primitive the text words in `std/kut.xa` are written on |
 | `push sort glue seed rand` | list words (every file); `xs <- push(xs, v)` adds in place |
 | `.rite` | a script file: the only kind that may use system words |
 | `cmd cmdin cmds` | run a program, run it in a folder, run many at once |
@@ -385,3 +386,6 @@ on total > 10 { say("big:", total) } el { say("small:", total) }
 pro "area" { ok area(2, 3) == 6 }
 pro "relu from std/nn" { ok relu(-1) == 0 }
 ```
+
+*Why "ank":* अङ्क (aṅka), a mark, a number, a digit: the number that one byte of a text is.
+*Why "kut":* `std/kut.xa`, from कूट (kūṭa), a heap, the core: the text words written in Xampl itself.
