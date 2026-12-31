@@ -116,11 +116,73 @@ pub struct Env {
     keep: bool,
 }
 
+// a number as text: the shortest digits that read back as the same number, laid out as %g lays
+// them out (native builds write numbers with "%.*g", and both tiers must agree): plain when
+// -4 <= exponent < number of digits, else d.ddd e exponent
 pub fn num_text(x: f64) -> str {
     if is_int(x) && x.abs() < 1e15 {
         return "${x.to_i64()}"
     }
-    "$x"
+    let s = "$x"
+    let sb = std.bytes.of_str(s)
+    if sb.len() == 0 || (sb[0] != 45 && (sb[0] < 48 || sb[0] > 57)) { return s }
+    let neg = sb[0] == 45
+    // digits and the exponent of the first digit, from Blood's text
+    let digits: Vec<u8> = []
+    let e: i64 = 0
+    let seen_dot = false
+    let lead = true
+    let int_digits: i64 = 0
+    let i: u64 = if neg { 1 } else { 0 }
+    while i < sb.len() && sb[i] != 101 && sb[i] != 69 {
+        let c = sb[i]
+        if c == 46 {
+            seen_dot = true
+        } else {
+            if !seen_dot { int_digits += 1 }
+            if lead && c == 48 {
+                if seen_dot { e -= 1 }
+            } else {
+                lead = false
+                digits.push(c)
+            }
+        }
+        i += 1
+    }
+    if digits.len() == 0 { return s }
+    let first_int = int_digits > 0 && !(int_digits == 1 && sb[if neg { 1u64 } else { 0u64 }] == 48)
+    e = if first_int { int_digits - 1 } else { e - 1 }
+    if i < sb.len() {
+        let ev: Option<f64> = try std.num.parse_f64(s[i + 1..s.len()].clone())
+        match ev { .Some(v) => e += v.to_i64(), .None => return s }
+    }
+    let dn = digits.len()
+    while dn > 1 && digits[dn - 1] == 48 { dn -= 1 }
+    let nd = dn.to_i64()
+    let ds = std.bytes.to_str(digits[0..dn]) ?? ""
+    let out = if neg { "-" } else { "" }
+    if e >= -4 && e < nd {
+        if e < 0 {
+            out.push("0.")
+            for _ in 0..(-1 - e).to_u64() { out.push("0") }
+            out.push(ds)
+        } else {
+            let k = (e + 1).to_u64()
+            out.push(ds[0..k].clone())
+            if k < ds.len() {
+                out.push(".")
+                out.push(ds[k..ds.len()].clone())
+            }
+        }
+        return out
+    }
+    out.push(ds[0..1].clone())
+    if ds.len() > 1 {
+        out.push(".")
+        out.push(ds[1..ds.len()].clone())
+    }
+    out.push("e$e")
+    out
 }
 
 pub fn show(v: Val) -> str {
@@ -726,6 +788,10 @@ pub fn binop_vals(op: str, a: Val, b: Val, line: u64) -> Val fails { XErr } {
         if !(op == "+" && (a is .Text(_) || b is .Text(_))) { return big_op(op, a, b, line)? }
     }
     if op == "<" || op == "<=" || op == ">" || op == ">=" {
+        // two texts compare by their bytes (the order sort uses)
+        if a is .Text(s) {
+            if b is .Text(t) { return Val.Flag(match op { "<" => s < t, "<=" => s <= t, ">" => s > t, _ => s >= t }) }
+        }
         let x = as_num(a, "left side of $op", line)?
         let y = as_num(b, "right side of $op", line)?
         return Val.Flag(match op { "<" => x < y, "<=" => x <= y, ">" => x > y, _ => x >= y })
