@@ -135,8 +135,11 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 ## Native builds (`xampl build`)
 
 Supported: numbers, bools, text, `:=`/`<-`, memories, recursion, top-level values, `on/or/el`,
-`rep`, the math built-ins, `say str len`, `ok`, `pro`.
-Not yet native (use `xampl run`): tensors, lists, quantization, `nil`, `u256`, `kot`, text and system words.
+`rep`, the math built-ins, `say str len`, `ok`, `pro`, and lists of one kind of value (nested
+lists too): `[a, b]`, `xs[i]`, `t[i] <- v`, `push`, `len`, `rep x in xs`. `xs <- push(xs, v)` adds
+in place; changing a list that another name shares copies it first, the same as `xampl run`.
+Not yet native (use `xampl run`): lists of mixed values, tensor math, koshes, quantization, `nil`,
+`u256`, `kot`, text words other than `len`, and system words.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
 than once is remembered automatically: identical results, repeated work skipped.

@@ -68,7 +68,9 @@ Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI mode
 - [x] Reading at millions of lines per second, on every core.
 - [x] Edit cache: each unit's check result kept by content hash; a one-line edit re-checks one unit.
 - [ ] Column numbers in errors; deeper type checking in `check` (types of expressions, not only literals).
-- [ ] Lists of any value, maps, text functions (split, find, slice).
+- [x] Lists of any value, koshes and text words in the interpreter.
+- [x] Native lists (E6, part 1): one kind of value per list, nested lists, copy on change, in-place push (2M pushes in 0.37 s), no leaks.
+- [ ] Native koshes and text words (split, find, cut, trim, glue), written in Xampl on small native primitives.
 - [ ] Interpreter uses the same math library as native, so both give identical last digits.
 
 ### 2. Fast for AI models
@@ -92,7 +94,8 @@ Ordered by impact on Xampl's two goals: an AI can write it reliably, and AI mode
 - [ ] License, CI, release automation.
 
 ## Known limits
-- Native builds: no tensors, `nil` or nested functions yet; deep recursion has no depth guard.
-- Strings made at run time in native builds are never freed (fine for short programs).
+- Native builds: no tensor math, koshes, `nil` or nested functions yet; deep recursion has no depth guard.
+- Native builds free text and lists when their last owner lets go (owner counts).
+- Interpreter: `xs <- push(xs, v)` in a long loop is slow (each push copies the list: 80,000 pushes take ~7 s). Native builds do not have this.
 - Interpreter: sin/cos/exp may differ from native in the last 1-2 digits.
 - No license chosen yet.
