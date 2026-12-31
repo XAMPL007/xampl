@@ -519,7 +519,8 @@ pro "math core" {
 
 # ---- koshes in native builds (xampl run has its own). A native kosh is a list
 # [key, value, key, value, ...] of boxes; kosh_raw and kosh_mk turn one into the other (in native
-# builds they cost nothing: the compiler only changes the type). Keys keep the order they came in.
+# builds they cost nothing: the compiler only changes the type, and kosh_raw(name) takes the kosh
+# out of the name, so these words never read a name again after it). Keys keep their order.
 
 #: the kosh p as its list [key, value, key, value, ...]
 mem kosh_raw(p) {
@@ -619,7 +620,9 @@ mem kosh_eq(a, b) -> bool {
     on len(xs) != len(ys) { ^ false }
     i := 0
     rep i < len(xs) {
-        on kosh_get(b, "" + xs[i]) != xs[i + 1] || !kosh_has(b, "" + xs[i]) { ^ false }
+        j := 0
+        rep j < len(ys) && ys[j] != xs[i] { j <- j + 2 }
+        on j >= len(ys) || ys[j + 1] != xs[i + 1] { ^ false }
         i <- i + 2
     }
     ^ true
