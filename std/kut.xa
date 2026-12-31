@@ -114,6 +114,355 @@ mem glue(xs, sep: str) -> str {
     ^ s
 }
 
+# ---- numbers in a list (a list of numbers is a tensor)
+
+#: the total of xs
+mem sum(xs) -> num {
+    s := 0
+    rep x in xs { s <- s + x }
+    ^ s
+}
+
+#: the average of xs (0 for an empty list)
+mem mean(xs) -> num {
+    n := len(xs)
+    on n == 0 { ^ 0 }
+    ^ sum(xs) / n
+}
+
+#: how far xs spreads from its average: the mean of the squared distances
+mem var(xs) -> num {
+    n := len(xs)
+    on n == 0 { ^ 0 }
+    m := mean(xs)
+    s := 0
+    rep x in xs { s <- s + (x - m) * (x - m) }
+    ^ s / n
+}
+
+#: the square root of var
+mem std(xs) -> num {
+    ^ sqrt(var(xs))
+}
+
+#: the length of xs as an arrow: the square root of the sum of squares
+mem norm(xs) -> num {
+    s := 0
+    rep x in xs { s <- s + x * x }
+    ^ sqrt(s)
+}
+
+#: where the biggest value of xs first is
+mem argmax(xs) -> num {
+    bi := 0
+    rep i in 0..len(xs) {
+        on xs[i] > xs[bi] { bi <- i }
+    }
+    ^ bi
+}
+
+#: the sum of a[i] * b[i]
+mem dot(a, b) -> num {
+    s := 0
+    rep i in 0..len(a) { s <- s + a[i] * b[i] }
+    ^ s
+}
+
+#: xs turned into shares that add up to 1 (the biggest value is taken off first, so exp never overflows)
+mem softmax(xs) {
+    out := []
+    n := len(xs)
+    on n == 0 { ^ out }
+    m := xs[0]
+    rep x in xs { m <- max(m, x) }
+    s := 0
+    rep x in xs {
+        v := exp(x - m)
+        s <- s + v
+        out <- push(out, v)
+    }
+    rep i in 0..n { out[i] <- out[i] / s }
+    ^ out
+}
+
+#: the mean squared difference of a and b
+mem mse(a, b) -> num {
+    s := 0
+    rep i in 0..len(a) {
+        d := a[i] - b[i]
+        s <- s + d * d
+    }
+    ^ s / max(1, len(a))
+}
+
+#: the biggest difference between a[i] and b[i]
+mem maxerr(a, b) -> num {
+    mx := 0
+    rep i in 0..len(a) { mx <- max(mx, abs(a[i] - b[i])) }
+    ^ mx
+}
+
+#: KL(p || q): how much q loses when it stands in for p (both shares that add up to 1)
+mem kl(p, q) -> num {
+    s := 0
+    rep i in 0..len(p) {
+        on p[i] > 0 { s <- s + p[i] * ln(p[i] / max(q[i], 1e-300)) }
+    }
+    ^ s
+}
+
+#: n zeros
+mem zeros(n: num) {
+    out := []
+    k := floor(n)
+    rep i in 0..k { out <- push(out, 0) }
+    ^ out
+}
+
+#: xs in order, smallest first (numbers by size, texts by their bytes); equal items keep their order
+mem sort(xs) {
+    n := len(xs)
+    on n < 2 { ^ xs }
+    a := xs
+    b := xs
+    w := 1
+    rep w < n {
+        i := 0
+        rep i < n {
+            m := min(i + w, n)
+            e := min(i + 2 * w, n)
+            p := i
+            q := m
+            k := i
+            rep k < e {
+                on p < m && (q >= e || a[p] <= a[q]) {
+                    b[k] <- a[p]
+                    p <- p + 1
+                } el {
+                    b[k] <- a[q]
+                    q <- q + 1
+                }
+                k <- k + 1
+            }
+            i <- i + 2 * w
+        }
+        t := a
+        a <- b
+        b <- t
+        w <- w * 2
+    }
+    ^ a
+}
+
+# ---- the math core (boot/xmath.blood does the same steps, so both tiers give the same digits)
+
+#: infinity (there is no literal for it)
+mem kut_inf() -> num {
+    ^ 1e308 * 10
+}
+
+#: 2^k for a whole number k (exact: only powers of two are multiplied)
+mem kut_p2(k: num) -> num {
+    on k > 1023 { ^ kut_inf() }
+    on k < -1074 { ^ 0 }
+    b := 2
+    on k < 0 { b <- 0.5 }
+    n := abs(k)
+    v := 1
+    rep n > 0 {
+        on n % 2 == 1 { v <- v * b }
+        b <- b * b
+        n <- floor(n / 2)
+    }
+    ^ v
+}
+
+#: e^x: x = k ln2 + r with ln2 in two parts (r and its low part rl stay exact), then
+#: e^r = 1 + r + r*r*P(r), the last sums done so their rounding errors are kept
+mem exp(x: num) -> num {
+    on x != x { ^ x }
+    on x > 709.79 { ^ kut_inf() }
+    on x < -745.2 { ^ 0 }
+    k := round(x / 0.6931471805599453)
+    hi := x - k * 0.6931471803691238
+    lo := k * 1.9082149292705877e-10
+    r := hi - lo
+    rl := (hi - r) - lo
+    p := 1.6059043836821613e-10
+    p <- p * r + 2.08767569878681e-09
+    p <- p * r + 2.505210838544172e-08
+    p <- p * r + 2.755731922398589e-07
+    p <- p * r + 2.7557319223985893e-06
+    p <- p * r + 2.48015873015873e-05
+    p <- p * r + 0.0001984126984126984
+    p <- p * r + 0.001388888888888889
+    p <- p * r + 0.008333333333333333
+    p <- p * r + 0.041666666666666664
+    p <- p * r + 0.16666666666666666
+    p <- p * r + 0.5
+    q := r * r * p
+    s := 1 + r
+    v := s + (((1 - s) + r) + (rl + q))
+    on k > 1023 { ^ v * kut_p2(k - 1) * 2 }
+    on k < -1021 { ^ v * kut_p2(k + 64) * 5.421010862427522e-20 }
+    ^ v * kut_p2(k)
+}
+
+#: the natural log: x = m 2^e with m in [0.71, 1.42), f = m - 1, s = f / (2 + f), then
+#: ln m = f - (f*f/2 - s (f*f/2 + R)) with R = 2 z (1/3 + z/5 + ...), z = s*s
+mem ln(x: num) -> num {
+    on x != x || x < 0 { ^ kut_inf() - kut_inf() }
+    on x == 0 { ^ 0 - kut_inf() }
+    on x == kut_inf() { ^ x }
+    m := x
+    e := 0
+    rep m >= 1.8446744073709552e19 {
+        m <- m * 5.421010862427522e-20
+        e <- e + 64
+    }
+    rep m < 5.421010862427522e-20 {
+        m <- m * 1.8446744073709552e19
+        e <- e - 64
+    }
+    rep m >= 2 {
+        m <- m * 0.5
+        e <- e + 1
+    }
+    rep m < 1 {
+        m <- m * 2
+        e <- e - 1
+    }
+    on m > 1.4142135623730951 {
+        m <- m * 0.5
+        e <- e + 1
+    }
+    f := m - 1
+    s := f / (2 + f)
+    z := s * s
+    q := 0.04
+    q <- q * z + 0.043478260869565216
+    q <- q * z + 0.047619047619047616
+    q <- q * z + 0.05263157894736842
+    q <- q * z + 0.058823529411764705
+    q <- q * z + 0.06666666666666667
+    q <- q * z + 0.07692307692307693
+    q <- q * z + 0.09090909090909091
+    q <- q * z + 0.1111111111111111
+    q <- q * z + 0.14285714285714285
+    q <- q * z + 0.2
+    q <- q * z + 0.3333333333333333
+    big := 2 * z * q
+    h := 0.5 * f * f
+    ^ e * 0.6931471803691238 - ((h - (s * (h + big) + e * 1.9082149292705877e-10)) - f)
+}
+
+#: log base 2
+mem log2(x: num) -> num {
+    ^ ln(x) / 0.6931471805599453
+}
+
+#: sin (c = 0) or cos (c = 1): x = n pi/2 + r with pi/2 in three parts (r and its low part rl
+#: kept), then a polynomial on |r| <= pi/4
+mem kut_trig(x: num, c: num) -> num {
+    on x != x || x == kut_inf() || x == 0 - kut_inf() { ^ kut_inf() - kut_inf() }
+    n := round(x / 1.5707963267948966)
+    a := x - n * 1.5707963267341256
+    b := n * 6.077100506303966e-11
+    r1 := a - b
+    rl := (a - r1) - b
+    d := n * 2.0222662487111665e-21
+    r := r1 - d
+    rl <- rl + ((r1 - r) - d)
+    q := (n + c) - 4 * floor((n + c) / 4)
+    z := r * r
+    v := 0
+    on q == 0 || q == 2 {
+        s := 2.8114572543455206e-15
+        s <- s * z - 7.647163731819816e-13
+        s <- s * z + 1.6059043836821613e-10
+        s <- s * z - 2.505210838544172e-08
+        s <- s * z + 2.7557319223985893e-06
+        s <- s * z - 0.0001984126984126984
+        s <- s * z + 0.008333333333333333
+        s <- s * z - 0.16666666666666666
+        v <- r + (rl + r * z * s)
+    } el {
+        k := -1.5619206968586225e-16
+        k <- k * z + 4.779477332387385e-14
+        k <- k * z - 1.1470745597729725e-11
+        k <- k * z + 2.08767569878681e-09
+        k <- k * z - 2.755731922398589e-07
+        k <- k * z + 2.48015873015873e-05
+        k <- k * z - 0.001388888888888889
+        k <- k * z + 0.041666666666666664
+        hz := 0.5 * z
+        w := 1 - hz
+        v <- w + ((((1 - w) - hz) + z * z * k) - r * rl)
+    }
+    on q >= 2 { ^ 0 - v }
+    ^ v
+}
+
+#: sine
+mem sin(x: num) -> num {
+    ^ kut_trig(x, 0)
+}
+
+#: cosine
+mem cos(x: num) -> num {
+    ^ kut_trig(x, 1)
+}
+
+#: x to the power y: whole-number powers (up to 1024) by repeated squaring, so 2^10 and (-2)^3
+#: are exact; others as exp(y ln x); a negative x needs a whole-number y
+mem pow(x: num, y: num) -> num {
+    on y == 0 { ^ 1 }
+    on x != x || y != y { ^ x + y }
+    on floor(y) == y && abs(y) <= 1024 {
+        n := abs(y)
+        b := x
+        v := 1
+        rep n > 0 {
+            on n % 2 == 1 { v <- v * b }
+            n <- floor(n / 2)
+            on n > 0 { b <- b * b }
+        }
+        on y < 0 {
+            on v == 0 { ^ kut_inf() }
+            ^ 1 / v
+        }
+        ^ v
+    }
+    on x == 0 {
+        on y > 0 { ^ 0 }
+        ^ kut_inf()
+    }
+    on y == 0.5 && x > 0 { ^ sqrt(x) }
+    on x < 0 {
+        on floor(y) != y { ^ kut_inf() - kut_inf() }
+        r := exp(y * ln(0 - x))
+        h := y * 0.5
+        on floor(h) == h { ^ r }
+        ^ 0 - r
+    }
+    ^ exp(y * ln(x))
+}
+
+#: tanh, from exp
+mem tanh(x: num) -> num {
+    on x > 20 { ^ 1 }
+    on x < -20 { ^ -1 }
+    e2 := exp(2 * x)
+    ^ (e2 - 1) / (e2 + 1)
+}
+
+#: 1 / (1 + e^-x), never overflowing
+mem sigmoid(x: num) -> num {
+    on x >= 0 { ^ 1 / (1 + exp(0 - x)) }
+    e := exp(x)
+    ^ e / (1 + e)
+}
+
 pro "find, starts, ends" {
     ok find("abc", "c") == 2 && find("abc", "d") == -1 && find("aab", "ab") == 1
     ok find("abc", "") == 0 && find("", "") == 0 && find("", "a") == -1
@@ -139,4 +488,31 @@ pro "lines and glue" {
     ok glue(lines("a\nb\n"), "|") == "a|b" && len(lines("")) == 0
     ok glue(lines("a\r\nb"), "|") == "a|b" && len(lines("\n")) == 1
     ok glue(["x", "y"], "-") == "x-y" && glue([1, 2.5], "-") == "1-2.5"
+}
+
+pro "numbers in a list" {
+    ok sum([1, 2, 3.5]) == 6.5 && sum([]) == 0 && mean([2, 4]) == 3 && mean([]) == 0
+    ok var([1, 3]) == 1 && std([1, 3]) == 1 && norm([3, 4]) == 5
+    ok argmax([1, 5, 5, 2]) == 1 && argmax([]) == 0 && dot([1, 2], [3, 4]) == 11
+    ok mse([1, 2], [1, 4]) == 2 && maxerr([1, 2], [3, 1]) == 2 && kl([0.5, 0.5], [0.5, 0.5]) == 0
+    ok len(zeros(3)) == 3 && sum(zeros(4)) == 0 && len(zeros(0)) == 0
+    s := softmax([1, 2, 3])
+    ok abs(sum(s) - 1) < 1e-12 && argmax(s) == 2 && len(softmax([])) == 0
+}
+
+pro "sort" {
+    ok glue(sort([3, 1, 2, 1]), ",") == "1,1,2,3" && len(sort([])) == 0
+    ok glue(sort(["b", "a", "B", "é"]), ",") == "B,a,b,é"
+    ok glue(sort([5, 4, 3, 2, 1, 0, -1]), ",") == "-1,0,1,2,3,4,5"
+}
+
+pro "math core" {
+    ok exp(0) == 1 && exp(1) == 2.718281828459045 && ln(1) == 0 && ln(2.718281828459045) == 1
+    ok abs(exp(-3.5) - 0.0301973834223185) < 1e-17 && abs(exp(50) / 5.184705528587072e21 - 1) < 1e-15
+    ok exp(709.75) < kut_inf() && exp(709.8) == kut_inf() && exp(-745.1) > 0 && exp(-746) == 0
+    ok abs(ln(1e-300) + 690.7755278982137) < 1e-12 && log2(1024) == 10 && ln(0) == 0 - kut_inf()
+    ok sin(0) == 0 && cos(0) == 1 && abs(sin(3.141592653589793 / 6) - 0.5) < 1e-16
+    ok abs(sin(100) + 0.5063656411097588) < 1e-15 && abs(cos(1e6) - 0.9367521275331447) < 1e-12
+    ok pow(2, 10) == 1024 && pow(-2, 3) == -8 && abs(pow(2, 0.5) - 1.4142135623730951) < 1e-15
+    ok abs(tanh(0.5) - 0.46211715726000974) < 1e-16 && sigmoid(0) == 0.5 && exp(0.5) == 1.6487212707001282
 }

@@ -47,19 +47,36 @@ pub fn pow2i(k: i64) -> f64 {
     }
 }
 
+// exp, ln, sin, cos, pow: the same steps as std/kut.xa (native builds run that Xampl code), op for
+// op, so both tiers give the same digits. Error at most 1 ulp (checked against a correctly
+// rounded library on 40k values each).
 pub fn exp(x: f64) -> f64 {
     if x.is_nan() { return x }
-    if x > 709.78 { return std.f64.INFINITY }
+    if x > 709.79 { return std.f64.INFINITY }
     if x < -745.2 { return 0.0 }
-    let k = round(x / LN2)
-    let r = x - k * LN2
-    let sum: f64 = 1.0
-    let term: f64 = 1.0
-    for i in 1..28 {
-        term = term * r / i.to_f64()
-        sum += term
-    }
-    sum * pow2i(k.to_i64())
+    let k = round(x / 0.6931471805599453)
+    let hi = x - k * 0.6931471803691238
+    let lo = k * 1.9082149292705877e-10
+    let r = hi - lo
+    let rl = (hi - r) - lo
+    let p: f64 = 1.6059043836821613e-10
+    p = p * r + 2.08767569878681e-09
+    p = p * r + 2.505210838544172e-08
+    p = p * r + 2.755731922398589e-07
+    p = p * r + 2.7557319223985893e-06
+    p = p * r + 2.48015873015873e-05
+    p = p * r + 0.0001984126984126984
+    p = p * r + 0.001388888888888889
+    p = p * r + 0.008333333333333333
+    p = p * r + 0.041666666666666664
+    p = p * r + 0.16666666666666666
+    p = p * r + 0.5
+    let q = r * r * p
+    let s = 1.0 + r
+    let v = s + (((1.0 - s) + r) + (rl + q))
+    if k > 1023.0 { return v * pow2i(k.to_i64() - 1) * 2.0 }
+    if k < -1021.0 { return v * pow2i(k.to_i64() + 64) * 5.421010862427522e-20 }
+    v * pow2i(k.to_i64())
 }
 
 pub fn ln(x: f64) -> f64 {
@@ -80,16 +97,24 @@ pub fn ln(x: f64) -> f64 {
         m = m * 0.5
         ef += 1.0
     }
-    // ln(m) = 2 atanh(s), s = (m-1)/(m+1), |s| < 0.1716
-    let s = (m - 1.0) / (m + 1.0)
-    let s2 = s * s
-    let term = s
-    let sum: f64 = 0.0
-    for i in 0..30 {
-        sum += term / (2 * i + 1).to_f64()
-        term = term * s2
-    }
-    ef * LN2 + 2.0 * sum
+    let f = m - 1.0
+    let s = f / (2.0 + f)
+    let z = s * s
+    let q: f64 = 0.04
+    q = q * z + 0.043478260869565216
+    q = q * z + 0.047619047619047616
+    q = q * z + 0.05263157894736842
+    q = q * z + 0.058823529411764705
+    q = q * z + 0.06666666666666667
+    q = q * z + 0.07692307692307693
+    q = q * z + 0.09090909090909091
+    q = q * z + 0.1111111111111111
+    q = q * z + 0.14285714285714285
+    q = q * z + 0.2
+    q = q * z + 0.3333333333333333
+    let big = 2.0 * z * q
+    let h = 0.5 * f * f
+    ef * 0.6931471803691238 - ((h - (s * (h + big) + ef * 1.9082149292705877e-10)) - f)
 }
 
 pub fn log2(x: f64) -> f64 {
@@ -102,7 +127,24 @@ pub fn is_int(x: f64) -> bool {
 
 pub fn pow(x: f64, y: f64) -> f64 {
     if y == 0.0 { return 1.0 }
+    if x.is_nan() || y.is_nan() { return x + y }
+    if floor(y) == y && y.abs() <= 1024.0 {
+        let n = y.abs()
+        let b = x
+        let v: f64 = 1.0
+        while n > 0.0 {
+            if n - 2.0 * floor(n / 2.0) == 1.0 { v = v * b }
+            n = floor(n / 2.0)
+            if n > 0.0 { b = b * b }
+        }
+        if y < 0.0 {
+            if v == 0.0 { return std.f64.INFINITY }
+            return 1.0 / v
+        }
+        return v
+    }
     if x == 0.0 { return if y > 0.0 { 0.0 } else { std.f64.INFINITY } }
+    if y == 0.5 && x > 0.0 { return x.sqrt() }
     if x < 0.0 {
         if !is_int(y) { return std.f64.NAN }
         let r = exp(y * ln(0.0 - x))
@@ -112,39 +154,49 @@ pub fn pow(x: f64, y: f64) -> f64 {
     exp(y * ln(x))
 }
 
-// sin/cos: reduce to [-pi, pi], then Taylor
-pub fn reduce(x: f64) -> f64 {
-    let r = x - TAU * floor((x + PI) / TAU)
-    r
+// sin (c = 0) or cos (c = 1): x = n pi/2 + r, pi/2 in three parts, r's low part kept
+pub fn trig(x: f64, c: f64) -> f64 {
+    if x.is_nan() || x.is_infinite() { return std.f64.NAN }
+    let n = round(x / 1.5707963267948966)
+    let a = x - n * 1.5707963267341256
+    let b = n * 6.077100506303966e-11
+    let r1 = a - b
+    let rl = (a - r1) - b
+    let d = n * 2.0222662487111665e-21
+    let r = r1 - d
+    rl = rl + ((r1 - r) - d)
+    let q = (n + c) - 4.0 * floor((n + c) / 4.0)
+    let z = r * r
+    let v: f64 = 0.0
+    if q == 0.0 || q == 2.0 {
+        let s: f64 = 2.8114572543455206e-15
+        s = s * z - 7.647163731819816e-13
+        s = s * z + 1.6059043836821613e-10
+        s = s * z - 2.505210838544172e-08
+        s = s * z + 2.7557319223985893e-06
+        s = s * z - 0.0001984126984126984
+        s = s * z + 0.008333333333333333
+        s = s * z - 0.16666666666666666
+        v = r + (rl + r * z * s)
+    } else {
+        let k: f64 = -1.5619206968586225e-16
+        k = k * z + 4.779477332387385e-14
+        k = k * z - 1.1470745597729725e-11
+        k = k * z + 2.08767569878681e-09
+        k = k * z - 2.755731922398589e-07
+        k = k * z + 2.48015873015873e-05
+        k = k * z - 0.001388888888888889
+        k = k * z + 0.041666666666666664
+        let hz = 0.5 * z
+        let w = 1.0 - hz
+        v = w + ((((1.0 - w) - hz) + z * z * k) - r * rl)
+    }
+    if q >= 2.0 { 0.0 - v } else { v }
 }
 
-pub fn sin(x: f64) -> f64 {
-    if x.is_nan() || x.is_infinite() { return std.f64.NAN }
-    let r = reduce(x)
-    let r2 = r * r
-    let term = r
-    let sum: f64 = 0.0
-    for i in 0..22 {
-        sum += term
-        let a = (2 * i + 2).to_f64()
-        term = (0.0 - term) * r2 / (a * (a + 1.0))
-    }
-    sum
-}
+pub fn sin(x: f64) -> f64 { trig(x, 0.0) }
 
-pub fn cos(x: f64) -> f64 {
-    if x.is_nan() || x.is_infinite() { return std.f64.NAN }
-    let r = reduce(x)
-    let r2 = r * r
-    let term: f64 = 1.0
-    let sum: f64 = 0.0
-    for i in 0..22 {
-        sum += term
-        let a = (2 * i + 1).to_f64()
-        term = (0.0 - term) * r2 / (a * (a + 1.0))
-    }
-    sum
-}
+pub fn cos(x: f64) -> f64 { trig(x, 1.0) }
 
 pub fn tanh(x: f64) -> f64 {
     if x > 20.0 { return 1.0 }
