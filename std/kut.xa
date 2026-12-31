@@ -670,3 +670,90 @@ pro "koshes" {
     ok kosh_show(kosh_drop(p, "x")) == "{name: \"a b\", \"new key\": nil}"
     ok kosh_eq(p, kosh_mk(["new key", nil, "x", 5, "name", "a b"])) && !kosh_eq(p, kosh_drop(p, "x"))
 }
+
+# ---- kinds, parts and in (native builds; xampl run has its own)
+
+#: the kind of x as a number: 0 nil, 1 num, 2 bool, 3 str, 4 list or tensor, 6 kosh (native
+#: builds read it off the value; here it is read off how x shows inside a list)
+mem kut_kind(x) -> num {
+    t := "" + [x]
+    t <- cut(t, 1, len(t) - 1)
+    c := ank(t, 0)
+    on t == "nil" { ^ 0 }
+    on c == 34 { ^ 3 }
+    on c == 91 { ^ 4 }
+    on c == 123 { ^ 6 }
+    on t == "true" || t == "false" { ^ 2 }
+    ^ 1
+}
+
+#: x (a list) as a list of boxes (native builds open the box; here nothing changes)
+mem kut_list(x) {
+    ^ x
+}
+
+#: the part of c at place or key k (a number), for a c whose kind is known only while running
+#: (a text key goes to kosh_get)
+mem kut_part(c, k) {
+    on kut_kind(c) == 6 { ^ kosh_get(c, "" + k) }
+    ^ kut_list(c)[k]
+}
+
+#: x in xs (a list): is an item equal to x
+mem kut_in(x, xs) -> bool {
+    rep y in xs {
+        on y == x { ^ true }
+    }
+    ^ false
+}
+
+#: x in a..b
+mem kut_inr(x, a, b) -> bool {
+    ^ x >= a && x < b
+}
+
+#: x in t (a text): does t hold x as text
+mem kut_intext(x, t: str) -> bool {
+    ^ find(t, "" + x) >= 0
+}
+
+#: t in small letters: A-Z, and the capitals of 2-byte letters (Latin, Greek, Cyrillic, Armenian,
+#: ...), the same as xampl run for them
+mem low(t: str) -> str {
+    up := "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮĲĴĶĹĻĽĿŁŃŅŇŊŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽƁƂƄƆƇƉƊƋƎƏƐƑƓƔƖƗƘƜƝƟƠƢƤƦƧƩƬƮƯƱƲƳƵƷƸƼǄǇǊǍǏǑǓǕǗǙǛǞǠǢǤǦǨǪǬǮǱǴǶǷǸǺǼǾȀȂȄȆȈȊȌȎȐȒȔȖȘȚȜȞȠȢȤȦȨȪȬȮȰȲȻȽɁɃɄɅɆɈɊɌɎͰͲͶͿΆΈΉΊΌΎΏΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩΪΫϏϘϚϜϞϠϢϤϦϨϪϬϮϴϷϹϺϽϾϿЀЁЂЃЄЅІЇЈЉЊЋЌЍЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯѠѢѤѦѨѪѬѮѰѲѴѶѸѺѼѾҀҊҌҎҐҒҔҖҘҚҜҞҠҢҤҦҨҪҬҮҰҲҴҶҸҺҼҾӀӁӃӅӇӉӋӍӐӒӔӖӘӚӜӞӠӢӤӦӨӪӬӮӰӲӴӶӸӺӼӾԀԂԄԆԈԊԌԎԐԒԔԖԘԚԜԞԠԢԤԦԨԪԬԮԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ"
+    lo := "àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįĳĵķĺļľŀłńņňŋōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷÿźżžɓƃƅɔƈɖɗƌǝəɛƒɠɣɩɨƙɯɲɵơƣƥʀƨʃƭʈưʊʋƴƶʒƹƽǆǉǌǎǐǒǔǖǘǚǜǟǡǣǥǧǩǫǭǯǳǵƕƿǹǻǽǿȁȃȅȇȉȋȍȏȑȓȕȗșțȝȟƞȣȥȧȩȫȭȯȱȳȼƚɂƀʉʌɇɉɋɍɏͱͳͷϳάέήίόύώαβγδεζηθικλμνξοπρστυφχψωϊϋϗϙϛϝϟϡϣϥϧϩϫϭϯθϸϲϻͻͼͽѐёђѓєѕіїјљњћќѝўџабвгдежзийклмнопрстуфхцчшщъыьэюяѡѣѥѧѩѫѭѯѱѳѵѷѹѻѽѿҁҋҍҏґғҕҗҙқҝҟҡңҥҧҩҫҭүұҳҵҷҹһҽҿӏӂӄӆӈӊӌӎӑӓӕӗәӛӝӟӡӣӥӧөӫӭӯӱӳӵӷӹӻӽӿԁԃԅԇԉԋԍԏԑԓԕԗԙԛԝԟԡԣԥԧԩԫԭԯաբգդեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքօֆ"
+    az := "abcdefghijklmnopqrstuvwxyz"
+    out := ""
+    n := len(t)
+    a := 0
+    i := 0
+    rep i < n {
+        c := ank(t, i)
+        on c >= 65 && c <= 90 {
+            out <- out + cut(t, a, i) + cut(az, c - 65, c - 64)
+            i <- i + 1
+            a <- i
+        } el {
+            on c >= 192 && c < 224 {
+                j := find(up, cut(t, i, i + 2))
+                on j >= 0 {
+                    out <- out + cut(t, a, i) + cut(lo, j, j + 2)
+                    a <- i + 2
+                }
+                i <- i + 2
+            } el {
+                i <- i + 1
+            }
+        }
+    }
+    ^ out + cut(t, a, n)
+}
+
+pro "kinds, parts, in, low" {
+    ok kut_kind(nil) == 0 && kut_kind(1) == 1 && kut_kind(true) == 2 && kut_kind("a") == 3
+    ok kut_kind([1]) == 4 && kut_kind(["a"]) == 4 && kut_kind({a: 1}) == 6 && kut_kind("nil") == 3
+    ok kut_part([5, 6], 1) == 6 && kut_part({"1": 7}, 1) == 7
+    ok kut_in(2, [1, 2]) && !kut_in(3, [1, 2]) && kut_in("a", [1, "a"]) && kut_inr(2, 0, 3) && !kut_inr(3, 0, 3)
+    ok kut_intext("b", "abc") && !kut_intext(1, "abc")
+    ok low("AbC-Z") == "abc-z" && low("ÀBÇd ΣΩ ДЖ") == "àbçd σω дж" && low("") == ""
+}
