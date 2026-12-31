@@ -1,0 +1,34 @@
+# 41: native val (sign, point, exponent, inf/nan, spaces; nil otherwise), json and unjson (escapes,
+# surrogate pairs, all-number arrays become tensors), written in Xampl in std/kut.xa
+#! native
+#! out [1] 1
+#! out [ 2 ] 2
+#! out [+3] 3
+#! out [-4] -4
+#! out [5.] 5
+#! out [.5] 0.5
+#! out [1e3] 1000
+#! out [1E+3] 1000
+#! out [1e-3] 0.001
+#! out [inf] inf
+#! out [nan] NaN
+#! out [-Infinity] -inf
+#! out [0x10] nil
+#! out [] nil
+#! out [1e] nil
+#! out [--1] nil
+#! out [007] 7
+#! out [1e400] inf
+#! out [4e-400] 0
+#! out [0.1] 0.1
+#! out [123456789012345678901234567890] 1.2345678901234568e29
+#! out [2.2250738585072011e-308] 2.225073858507201e-308
+#! out null 1e21 0.1 "a\"b\n\t" [] {} [1,"x",[true,null],{"k":{"z":2}}]
+#! out [100, -0.5, true, nil, {k: ["v"], u: "é😀/"}] v é😀/ 5
+#! out [1, 2, 3, 4, 5, 6, 7, 8, ... (10 values)] {} [] s 3 {"a":{"b":[1,{"c":null}]}}
+rep t in ["1", " 2 ", "+3", "-4", "5.", ".5", "1e3", "1E+3", "1e-3", "inf", "nan", "-Infinity", "0x10", "", "1e", "--1", "007", "1e400", "4e-400", "0.1", "123456789012345678901234567890", "2.2250738585072011e-308"] { say("[" + t + "]", val(t)) }
+say(json(nil), json(1e21), json(0.1), json("a\"b\n\t"), json([]), json({}), json([1, "x", [true, nil], {k: {z: 2}}]))
+x := unjson("[1e2, -0.5, true, null, {\"k\": [\"v\"], \"u\": \"\\u00e9\\ud83d\\ude00\\/\"}]")
+say(x, x[4].k[0], x[4].u, len(x))
+t := unjson("[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]")
+say(t, unjson("{}"), unjson(" [ ] "), unjson("\"s\""), unjson("3"), json(unjson("{\"a\": {\"b\": [1, {\"c\": null}]}}")))
