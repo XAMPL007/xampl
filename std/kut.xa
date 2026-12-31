@@ -516,3 +516,154 @@ pro "math core" {
     ok pow(2, 10) == 1024 && pow(-2, 3) == -8 && abs(pow(2, 0.5) - 1.4142135623730951) < 1e-15
     ok abs(tanh(0.5) - 0.46211715726000974) < 1e-16 && sigmoid(0) == 0.5 && exp(0.5) == 1.6487212707001282
 }
+
+# ---- koshes in native builds (xampl run has its own). A native kosh is a list
+# [key, value, key, value, ...] of boxes; kosh_raw and kosh_mk turn one into the other (in native
+# builds they cost nothing: the compiler only changes the type). Keys keep the order they came in.
+
+#: the kosh p as its list [key, value, key, value, ...]
+mem kosh_raw(p) {
+    xs := []
+    rep k in keys(p) {
+        xs <- push(xs, k)
+        xs <- push(xs, p[k])
+    }
+    ^ xs
+}
+
+#: the list [key, value, key, value, ...] as a kosh
+mem kosh_mk(xs) {
+    p := {}
+    i := 0
+    rep i < len(xs) {
+        p[xs[i]] <- xs[i + 1]
+        i <- i + 2
+    }
+    ^ p
+}
+
+#: the value at key k, or nil
+mem kosh_get(p, k: str) {
+    xs := kosh_raw(p)
+    i := 0
+    rep i < len(xs) {
+        on xs[i] == k { ^ xs[i + 1] }
+        i <- i + 2
+    }
+    ^ nil
+}
+
+#: p with key k set to v (added at the end when new)
+mem kosh_put(p, k: str, v) {
+    xs := kosh_raw(p)
+    i := 0
+    rep i < len(xs) {
+        on xs[i] == k {
+            xs[i + 1] <- v
+            ^ kosh_mk(xs)
+        }
+        i <- i + 2
+    }
+    xs <- push(xs, k)
+    xs <- push(xs, v)
+    ^ kosh_mk(xs)
+}
+
+#: does p have key k
+mem kosh_has(p, k: str) -> bool {
+    xs := kosh_raw(p)
+    i := 0
+    rep i < len(xs) {
+        on xs[i] == k { ^ true }
+        i <- i + 2
+    }
+    ^ false
+}
+
+#: how many keys p has
+mem kosh_len(p) -> num {
+    ^ len(kosh_raw(p)) / 2
+}
+
+#: the keys of p, in order
+mem kosh_keys(p) {
+    xs := kosh_raw(p)
+    out := []
+    i := 0
+    rep i < len(xs) {
+        out <- push(out, "" + xs[i])
+        i <- i + 2
+    }
+    ^ out
+}
+
+#: p without key k
+mem kosh_drop(p, k: str) {
+    xs := kosh_raw(p)
+    out := []
+    i := 0
+    rep i < len(xs) {
+        on xs[i] != k {
+            out <- push(out, xs[i])
+            out <- push(out, xs[i + 1])
+        }
+        i <- i + 2
+    }
+    ^ kosh_mk(out)
+}
+
+#: same keys with the same values (in any order)
+mem kosh_eq(a, b) -> bool {
+    xs := kosh_raw(a)
+    ys := kosh_raw(b)
+    on len(xs) != len(ys) { ^ false }
+    i := 0
+    rep i < len(xs) {
+        on kosh_get(b, "" + xs[i]) != xs[i + 1] || !kosh_has(b, "" + xs[i]) { ^ false }
+        i <- i + 2
+    }
+    ^ true
+}
+
+#: a value as it shows inside a list (texts in quotes)
+mem kosh_item(v) -> str {
+    t := "" + [v]
+    ^ cut(t, 1, len(t) - 1)
+}
+
+#: a key as it shows: bare when it is a plain name, else in quotes
+mem kosh_key(k: str) -> str {
+    n := len(k)
+    on n == 0 { ^ kosh_item(k) }
+    i := 0
+    rep i < n {
+        c := ank(k, i)
+        fit := (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || (i > 0 && c >= 48 && c <= 57)
+        on !fit { ^ kosh_item(k) }
+        i <- i + 1
+    }
+    ^ k
+}
+
+#: p as it shows: {x: 1, name: "a b"}
+mem kosh_show(p) -> str {
+    xs := kosh_raw(p)
+    s := "{"
+    i := 0
+    rep i < len(xs) {
+        on i > 0 { s <- s + ", " }
+        s <- s + kosh_key("" + xs[i]) + ": " + kosh_item(xs[i + 1])
+        i <- i + 2
+    }
+    ^ s + "}"
+}
+
+pro "koshes" {
+    p := kosh_mk(["x", 1, "name", "a b"])
+    ok kosh_get(p, "name") == "a b" && kosh_get(p, "zz") == nil && kosh_len(p) == 2
+    ok glue(kosh_keys(p), ",") == "x,name" && kosh_has(p, "x") && !kosh_has(p, "y")
+    p <- kosh_put(kosh_put(p, "x", 5), "new key", nil)
+    ok kosh_show(p) == "{x: 5, name: \"a b\", \"new key\": nil}"
+    ok kosh_show(kosh_drop(p, "x")) == "{name: \"a b\", \"new key\": nil}"
+    ok kosh_eq(p, kosh_mk(["new key", nil, "x", 5, "name", "a b"])) && !kosh_eq(p, kosh_drop(p, "x"))
+}

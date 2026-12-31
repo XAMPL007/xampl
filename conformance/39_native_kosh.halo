@@ -1,0 +1,41 @@
+# 39: koshes in native builds: {k: v} literals, t.k and t[k], t.a.b <- v (made inside as
+# t <- kosh_put(...)), len, keys, has, drop, ==, koshes in lists and lists in koshes, shown as
+# xampl run shows them; the kosh words are Xampl memories in std/kut.xa
+#! native
+#! out [{id: 0, name: "p0", tags: [0, 0]}, {id: 1, name: "p1", tags: [1, 2]}, {id: 2, name: "p2", tags: [2, 4]}]
+#! out 3 p1 {id: 102, name: "p2", tags: [2, 4]} 2
+#! out {x: [1, {y: "z"}], n: nil} [1, {y: "z"}] true false
+#! out {"0": 0, "1": 1, "2": 4, "3": 9, "4": 16} ["0", "1", "2", "3", "4"] 9 16 true {"1": 1, "2": 4, "3": 9, "4": 16}
+#! out nil 1
+#! out {k: 1, deep: {er: "x"}} text {k: 1, deep: {er: "x"}} x
+#! out 20000700000
+mem mkp(n) {
+    ^ {id: n, name: "p" + n, tags: [n, n * 2]}
+}
+mem bump(p) {
+    p.id <- p.id + 100
+    ^ p
+}
+ps := []
+rep i in 0..3 { ps <- push(ps, mkp(i)) }
+say(ps)
+say(len(ps), ps[1].name, bump(ps[2]), ps[2].id)
+a := {x: [1, {y: "z"}], n: nil}
+say(a, a.x, a == {n: nil, x: [1, {y: "z"}]}, a != a)
+b := {}
+rep i in 0..5 { b[i] <- i * i }
+say(b, keys(b), b[3], b["4"], has(b, 2), drop(b, 0))
+c := a
+c.n <- 1
+say(a.n, c.n)
+d := {k: 1}
+d.deep <- {}
+d.deep.er <- "x"
+say(d, "text " + d, d.deep.er)
+total := 0
+rep i in 0..200000 {
+    q := {i: i, s: "v", l: [i]}
+    q.i <- q.i + 1
+    total <- total + q.i + len(q)
+}
+say(total)
