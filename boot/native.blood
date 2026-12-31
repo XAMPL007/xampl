@@ -28,6 +28,27 @@ priv const TN: u8 = 1
 priv const TB: u8 = 2
 priv const TS: u8 = 3
 priv const TV: u8 = 4
+// a list adds 16 to the type of its items: list of num = 17, list of list of str = 35
+priv const TL: u8 = 16
+priv const TCLASH: u8 = 255
+
+pub fn is_list(t: u8) -> bool { t >= TL && t != TCLASH }
+// values that live in memory with an owner count: text and lists
+pub fn is_rc(t: u8) -> bool { t == TS || is_list(t) }
+
+// the more exact of two types (an empty list's items are unknown until something goes in);
+// TCLASH when they cannot both be true
+pub fn refine(a: u8, b: u8) -> u8 {
+    if a == b { return a }
+    if a == TU { return b }
+    if b == TU { return a }
+    if is_list(a) && is_list(b) {
+        let r = refine(a - TL, b - TL)
+        if r == TCLASH { return TCLASH }
+        return r + TL
+    }
+    TCLASH
+}
 
 // .data layout after the import table
 priv const D_TRSP: u64 = 192
@@ -39,6 +60,7 @@ priv const D_FAIL: u64 = 232
 priv const D_GLOBALS: u64 = 240
 
 pub fn tname(t: u8) -> str {
+    if is_list(t) { return "list of ${tname(t - TL)}" }
     match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", _ => "unknown" }
 }
 
@@ -102,6 +124,20 @@ pub struct Gen {
     f_sum: u64,
     m_divz: u64,
     m_assert: u64,
+    m_index: u64,
+    lt_hint: Map<str, u8>,
+    l_lnew: u64,
+    l_clone: u64,
+    l_uniq: u64,
+    l_lpush: u64,
+    l_l2s: u64,
+    l_jq: u64,
+    s_lb: u64,
+    s_rb: u64,
+    s_comma: u64,
+    s_dots: u64,
+    s_vals: u64,
+    each_n: u64,
 }
 
 // ---------------------------------------------------------------- entry point
@@ -114,6 +150,8 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> 
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_assert: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0,
+        s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
     }
     // collect functions
     let top = g.nodes[root].kids.clone()
@@ -178,6 +216,13 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.f_sum = rd_str(mut g.a, "tests: %I64d passed, %I64d failed\n")
     g.m_divz = rd_str(mut g.a, "division by zero")
     g.m_assert = rd_str(mut g.a, "assertion failed")
+    g.m_index = rd_str(mut g.a, "index outside the list")
+    g.s_lb = rd_rcstr(mut g.a, "[")
+    g.s_rb = rd_rcstr(mut g.a, "]")
+    g.s_comma = rd_rcstr(mut g.a, ", ")
+    g.s_dots = rd_rcstr(mut g.a, "... (")
+    g.s_vals = rd_rcstr(mut g.a, " values)")
+    g.each_n = 0
     g.fn_label = Map.new()
     for nm in g.fn_names.clone() {
         let l = new_label(mut g.a)
@@ -189,7 +234,14 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_new = new_label(mut g.a)
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
+    g.l_lnew = new_label(mut g.a)
+    g.l_clone = new_label(mut g.a)
+    g.l_uniq = new_label(mut g.a)
+    g.l_lpush = new_label(mut g.a)
+    g.l_l2s = new_label(mut g.a)
+    g.l_jq = new_label(mut g.a)
     emit_helpers(mut g)
+    emit_list_helpers(mut g)
     // main: the top-level statements
     let entry = new_label(mut g.a)
     place(mut g.a, entry)
@@ -257,7 +309,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let np = f.kids.len() - 1
     let rt = g.fn_ret.lookup(nm) ?? TU
     let memo = (g.fn_pure.lookup(nm) ?? false) && np >= 1 && np <= 4
-        && self_calls(g, f.kids[np], nm) >= 2 && rt != TS && rt != TV && !has_text(pts)
+        && self_calls(g, f.kids[np], nm) >= 2 && !is_rc(rt) && rt != TV && !has_text(pts)
     let d_e: i64 = 0
     if memo {
         d_e = new_slot(mut g)
@@ -273,7 +325,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
 }
 
 pub fn has_text(pts: Vec<u8>) -> bool {
-    for t in pts { if t == TS { return true } }
+    for t in pts { if is_rc(t) { return true } }
     false
 }
 
@@ -448,7 +500,25 @@ pub fn emit_rc_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0xFF, 0x49, 0xF0])
     jcc(mut g.a, 5, d_done)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30])
-    bs(mut g.a, [0xF2, 0x0F, 0x11, 0x45, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
+    bs(mut g.a, [0xF2, 0x0F, 0x11, 0x45, 0xF8])
+    // a list whose items have owners (bit 0 of the flags word) lets go of every item first
+    let d_free = new_label(mut g.a)
+    let d_loop = new_label(mut g.a)
+    let d_items = new_label(mut g.a)
+    bs(mut g.a, [0xF6, 0x41, 0xF8, 0x01])
+    jcc(mut g.a, 4, d_free)
+    bs(mut g.a, [0x48, 0x89, 0x4D, 0xF0, 0x48, 0xC7, 0x45, 0xE8, 0, 0, 0, 0])
+    place(mut g.a, d_loop)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xE8, 0x48, 0x8B, 0x4D, 0xF0, 0x48, 0x3B, 0x01])
+    jcc(mut g.a, 3, d_items)
+    bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC1, 0x10])
+    call_label(mut g.a, g.l_dec)
+    bs(mut g.a, [0x48, 0xFF, 0x45, 0xE8])
+    jmp(mut g.a, d_loop)
+    place(mut g.a, d_items)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF0])
+    place(mut g.a, d_free)
+    bs(mut g.a, [0x48, 0x8D, 0x49, 0xF0])
     call_imp(mut g.a, I_FREE)
     bs(mut g.a, [0xF2, 0x0F, 0x10, 0x45, 0xF8, 0xC9])
     place(mut g.a, d_done)
@@ -463,26 +533,26 @@ pub fn emit_rc_helpers(mut g: Gen) {
 
 // release the text in xmm0 (xmm0 is kept)
 pub fn drop_x0(mut g: Gen, t: u8) {
-    if t != TS { return }
+    if !is_rc(t) { return }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
     call_label(mut g.a, g.l_dec)
 }
 
 pub fn drop_slot(mut g: Gen, t: u8, d: i64) {
-    if t != TS { return }
+    if !is_rc(t) { return }
     rbp_op(mut g.a, [0x48, 0x8B], 1, d)
     call_label(mut g.a, g.l_dec)
 }
 
 pub fn drop_global(mut g: Gen, t: u8, off: u64) {
-    if t != TS { return }
+    if !is_rc(t) { return }
     rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, off)
     call_label(mut g.a, g.l_dec)
 }
 
 // one more owner for the text in xmm0
 pub fn inc_x0(mut g: Gen, t: u8) {
-    if t != TS { return }
+    if !is_rc(t) { return }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
     call_label(mut g.a, g.l_inc)
 }
@@ -492,7 +562,7 @@ pub fn drop_scope(mut g: Gen, i: u64) {
     let names = g.sc_ty[i].keys()
     for nm in names {
         let t = g.sc_ty[i].lookup(nm) ?? TU
-        if t == TS {
+        if is_rc(t) {
             let d = g.sc_disp[i].lookup(nm) ?? 0
             drop_slot(mut g, t, d)
         }
@@ -643,6 +713,255 @@ pub fn emit_helpers(mut g: Gen) {
     call_imp(mut g.a, I_EXIT)
 }
 
+
+// ---------------------------------------------------------------- lists
+// A list is a block with an owner count like text: [count][flags] then, where its pointer
+// points, [len][cap][cells...], 8 bytes a cell (a number's bits, or the pointer of a text or
+// list). Flags: bit 0 = cells have owners (text or lists), bit 1 = made as a tensor (shown with
+// at most 8 values, the same as `xampl run`). Changing a list that has other owners copies it
+// first, so copies always stay apart.
+pub fn emit_list_helpers(mut g: Gen) {
+    // lnew(cap in rcx) -> rax: an empty list with room for cap cells
+    place(mut g.a, g.l_lnew)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x4D, 0xF8,
+                 0x48, 0x8D, 0x0C, 0xCD, 0x10, 0, 0, 0])
+    call_label(mut g.a, g.l_new)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0xC7, 0x00, 0, 0, 0, 0, 0x48, 0x89, 0x48, 0x08, 0xC9, 0xC3])
+
+    // clone(old in rcx, cap in rdx, owners in r8) -> rax: a new list with the same cells and
+    // flags; with r8 != 0 every owned cell gets one more owner
+    place(mut g.a, g.l_clone)
+    let c_loop = new_label(mut g.a)
+    let c_next = new_label(mut g.a)
+    let c_done = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0x4D, 0xF8,
+                 0x4C, 0x89, 0x45, 0xE8, 0x48, 0x89, 0xD1])
+    call_label(mut g.a, g.l_lnew)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF0, 0x48, 0x8B, 0x55, 0xF8, 0x48, 0x8B, 0x0A, 0x48, 0x89, 0x08,
+                 0x48, 0x8B, 0x4A, 0xF8, 0x48, 0x89, 0x48, 0xF8, 0x48, 0xC7, 0x45, 0xE0, 0, 0, 0, 0])
+    place(mut g.a, c_loop)
+    bs(mut g.a, [0x4C, 0x8B, 0x4D, 0xE0, 0x48, 0x8B, 0x55, 0xF8, 0x4C, 0x3B, 0x0A])
+    jcc(mut g.a, 3, c_done)
+    bs(mut g.a, [0x4A, 0x8B, 0x4C, 0xCA, 0x10, 0x48, 0x8B, 0x45, 0xF0, 0x4A, 0x89, 0x4C, 0xC8, 0x10,
+                 0x48, 0x83, 0x7D, 0xE8, 0x00])
+    jcc(mut g.a, 4, c_next)
+    bs(mut g.a, [0xF6, 0x42, 0xF8, 0x01])
+    jcc(mut g.a, 4, c_next)
+    call_label(mut g.a, g.l_inc)
+    place(mut g.a, c_next)
+    bs(mut g.a, [0x48, 0xFF, 0x45, 0xE0])
+    jmp(mut g.a, c_loop)
+    place(mut g.a, c_done)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xF0, 0xC9, 0xC3])
+
+    // uniq(address of a list in rcx) -> rax: that list with no other owner (copied if shared,
+    // and the copy stored back at the address)
+    place(mut g.a, g.l_uniq)
+    let u_copy = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0x78, 0xF0, 0x01])
+    jcc(mut g.a, 5, u_copy)
+    bs(mut g.a, [0xC3])
+    place(mut g.a, u_copy)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x4D, 0xF8,
+                 0x48, 0x89, 0x45, 0xF0, 0x48, 0x89, 0xC1, 0x48, 0x8B, 0x50, 0x08,
+                 0x41, 0xB8, 0x01, 0, 0, 0])
+    call_label(mut g.a, g.l_clone)
+    bs(mut g.a, [0x48, 0x8B, 0x55, 0xF0, 0x48, 0xFF, 0x4A, 0xF0, 0x48, 0x8B, 0x4D, 0xF8,
+                 0x48, 0x89, 0x01, 0xC9, 0xC3])
+
+    // lpush(list in rcx, cell in rdx, owned in r8) -> rax: the list with the cell added; takes
+    // over the caller's owner of the list and of the cell. In place when nothing else owns it.
+    place(mut g.a, g.l_lpush)
+    let p_shared = new_label(mut g.a)
+    let p_add = new_label(mut g.a)
+    let p_cap1 = new_label(mut g.a)
+    let p_cap2 = new_label(mut g.a)
+    let p_nf = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0x4D, 0xF8,
+                 0x48, 0x89, 0x55, 0xF0, 0x4C, 0x89, 0x45, 0xE8, 0x48, 0x83, 0x79, 0xF0, 0x01])
+    jcc(mut g.a, 5, p_shared)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x3B, 0x41, 0x08])
+    jcc(mut g.a, 2, p_add)
+    // full and ours alone: move the cells to a block twice as big
+    bs(mut g.a, [0x48, 0x8B, 0x51, 0x08, 0x48, 0x01, 0xD2, 0x48, 0x83, 0xFA, 0x04])
+    jcc(mut g.a, 3, p_cap1)
+    bs(mut g.a, [0xBA, 0x04, 0, 0, 0])
+    place(mut g.a, p_cap1)
+    bs(mut g.a, [0x45, 0x31, 0xC0])
+    call_label(mut g.a, g.l_clone)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
+    call_imp(mut g.a, I_FREE)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xE0])
+    jmp(mut g.a, p_add)
+    // shared: our own copy, one owner less on the old one
+    place(mut g.a, p_shared)
+    bs(mut g.a, [0x48, 0x8B, 0x51, 0x08, 0x48, 0x01, 0xD2, 0x48, 0x83, 0xFA, 0x04])
+    jcc(mut g.a, 3, p_cap2)
+    bs(mut g.a, [0xBA, 0x04, 0, 0, 0])
+    place(mut g.a, p_cap2)
+    bs(mut g.a, [0x41, 0xB8, 0x01, 0, 0, 0])
+    call_label(mut g.a, g.l_clone)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0xFF, 0x49, 0xF0,
+                 0x48, 0x8B, 0x4D, 0xE0])
+    place(mut g.a, p_add)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x8B, 0x55, 0xF0, 0x48, 0x89, 0x54, 0xC1, 0x10,
+                 0x48, 0xFF, 0x01, 0x48, 0x83, 0x7D, 0xE8, 0x00])
+    jcc(mut g.a, 4, p_nf)
+    bs(mut g.a, [0x80, 0x49, 0xF8, 0x01])
+    place(mut g.a, p_nf)
+    bs(mut g.a, [0x48, 0x89, 0xC8, 0xC9, 0xC3])
+
+    // jq(text) -> new text in quotes with \" \\ \n \t \r escaped (other control bytes: a space),
+    // the same as a text inside a list in `xampl run`
+    place(mut g.a, g.l_jq)
+    let fq = prologue(mut g.a)
+    set_frame(mut g.a, fq, 64)
+    let q_loop = new_label(mut g.a)
+    let q_end = new_label(mut g.a)
+    let q_q = new_label(mut g.a)
+    let q_b = new_label(mut g.a)
+    let q_n = new_label(mut g.a)
+    let q_t = new_label(mut g.a)
+    let q_r = new_label(mut g.a)
+    let q_sp = new_label(mut g.a)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, 16)
+    call_imp(mut g.a, I_STRLEN)
+    bs(mut g.a, [0x48, 0x8D, 0x0C, 0x45, 0x03, 0, 0, 0])
+    call_label(mut g.a, g.l_new)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF8, 0x48, 0x8B, 0x55, 0x10, 0x48, 0x89, 0xC1,
+                 0xC6, 0x01, 0x22, 0x48, 0xFF, 0xC1])
+    place(mut g.a, q_loop)
+    bs(mut g.a, [0x0F, 0xB6, 0x02, 0x48, 0xFF, 0xC2, 0x84, 0xC0])
+    jcc(mut g.a, 4, q_end)
+    bs(mut g.a, [0x3C, 34])
+    jcc(mut g.a, 4, q_q)
+    bs(mut g.a, [0x3C, 92])
+    jcc(mut g.a, 4, q_b)
+    bs(mut g.a, [0x3C, 10])
+    jcc(mut g.a, 4, q_n)
+    bs(mut g.a, [0x3C, 9])
+    jcc(mut g.a, 4, q_t)
+    bs(mut g.a, [0x3C, 13])
+    jcc(mut g.a, 4, q_r)
+    bs(mut g.a, [0x3C, 32])
+    jcc(mut g.a, 2, q_sp)
+    bs(mut g.a, [0x88, 0x01, 0x48, 0xFF, 0xC1])
+    jmp(mut g.a, q_loop)
+    let pairs: Vec<(u64, u64)> = [(q_q, 34), (q_b, 92), (q_n, 110), (q_t, 116), (q_r, 114)]
+    for pr in pairs {
+        let (lb, ch) = pr
+        place(mut g.a, lb)
+        bs(mut g.a, [0x66, 0xC7, 0x01, 92, ch, 0x48, 0x83, 0xC1, 0x02])
+        jmp(mut g.a, q_loop)
+    }
+    place(mut g.a, q_sp)
+    bs(mut g.a, [0xC6, 0x01, 32, 0x48, 0xFF, 0xC1])
+    jmp(mut g.a, q_loop)
+    place(mut g.a, q_end)
+    bs(mut g.a, [0xC6, 0x01, 0x22, 0xC6, 0x41, 0x01, 0x00])
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0xC9, 0xC3])
+
+    // l2s(list, item type) -> new text like "[1, 2]" or ["a", "b"] (nested lists too)
+    place(mut g.a, g.l_l2s)
+    let fl = prologue(mut g.a)
+    set_frame(mut g.a, fl, 96)
+    let s_loop = new_label(mut g.a)
+    let s_end = new_label(mut g.a)
+    let s_nosep = new_label(mut g.a)
+    let s_nocap = new_label(mut g.a)
+    let s_nest = new_label(mut g.a)
+    let s_str = new_label(mut g.a)
+    let s_bool = new_label(mut g.a)
+    let s_false = new_label(mut g.a)
+    let s_piece = new_label(mut g.a)
+    // s = "["; i = 0
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.s_lb)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF8, 0x48, 0xC7, 0x45, 0xF0, 0, 0, 0, 0])
+    place(mut g.a, s_loop)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xF0, 0x48, 0x8B, 0x4D, 0x10, 0x48, 0x3B, 0x01])
+    jcc(mut g.a, 3, s_end)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, s_nosep)
+    l2s_static(mut g, g.s_comma)
+    place(mut g.a, s_nosep)
+    // a tensor shows its first 8 values, then ", ... (n values)"
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0xF6, 0x41, 0xF8, 0x02])
+    jcc(mut g.a, 4, s_nocap)
+    bs(mut g.a, [0x48, 0x83, 0x7D, 0xF0, 0x08])
+    jcc(mut g.a, 5, s_nocap)
+    l2s_static(mut g, g.s_dots)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x01, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+    call_label(mut g.a, g.l_n2s)
+    l2s_cat(mut g)
+    l2s_static(mut g, g.s_vals)
+    jmp(mut g.a, s_end)
+    place(mut g.a, s_nocap)
+    // the cell, shown by its type
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xF0, 0x48, 0x8B, 0x4D, 0x10, 0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10,
+                 0x48, 0x8B, 0x45, 0x18, 0x48, 0x83, 0xF8, 0x10])
+    jcc(mut g.a, 3, s_nest)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
+    jcc(mut g.a, 4, s_str)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x02])
+    jcc(mut g.a, 4, s_bool)
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+    call_label(mut g.a, g.l_n2s)
+    jmp(mut g.a, s_piece)
+    place(mut g.a, s_str)
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+    call_label(mut g.a, g.l_jq)
+    jmp(mut g.a, s_piece)
+    place(mut g.a, s_nest)
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+    bs(mut g.a, [0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
+    call_label(mut g.a, g.l_l2s)
+    jmp(mut g.a, s_piece)
+    place(mut g.a, s_bool)
+    bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, s_false)
+    jcc(mut g.a, 4, s_false)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.s_true)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    jmp(mut g.a, s_piece)
+    place(mut g.a, s_false)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.s_false)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    place(mut g.a, s_piece)
+    l2s_cat(mut g)
+    bs(mut g.a, [0x48, 0xFF, 0x45, 0xF0])
+    jmp(mut g.a, s_loop)
+    place(mut g.a, s_end)
+    l2s_static(mut g, g.s_rb)
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0xC9, 0xC3])
+}
+
+// inside l2s: s = s + the text in xmm0 (both let go afterwards)
+pub fn l2s_cat(mut g: Gen) {
+    movsd_store(mut g.a, 0, -24)
+    movsd_load(mut g.a, 0, -8)
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+    movsd_load(mut g.a, 0, -24)
+    sse_rsp(mut g.a, 0xF2, 0x11, 0, 8)
+    call_label(mut g.a, g.l_cat)
+    movsd_store(mut g.a, 0, -32)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, -8)
+    call_label(mut g.a, g.l_dec)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, -24)
+    call_label(mut g.a, g.l_dec)
+    movsd_load(mut g.a, 0, -32)
+    movsd_store(mut g.a, 0, -8)
+}
+
+// inside l2s: s = s + a fixed text
+pub fn l2s_static(mut g: Gen, off: u64) {
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, off)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    l2s_cat(mut g)
+}
+
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64) {
     b1(mut g.a, 0xB9)
     d32(mut g.a, line_of(line).to_i64())
@@ -652,7 +971,7 @@ pub fn emit_fail(mut g: Gen, line: u64, msg: u64) {
 
 // jump to `l` when the value in xmm0 is false (0, false); text is always true
 pub fn jfalsy(mut g: Gen, t: u8, l: u64) {
-    if t == TS { return }
+    if is_rc(t) { return }
     let skip = new_label(mut g.a)
     bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9, 0x66, 0x0F, 0x2E, 0xC1])
     jcc(mut g.a, 0xA, skip)
@@ -661,7 +980,7 @@ pub fn jfalsy(mut g: Gen, t: u8, l: u64) {
 }
 
 pub fn jtruthy(mut g: Gen, t: u8, l: u64) {
-    if t == TS {
+    if is_rc(t) {
         jmp(mut g.a, l)
         return
     }
@@ -678,6 +997,16 @@ pub fn al_to_num(mut g: Gen) {
 // value of type t in xmm0 -> text pointer in xmm0
 pub fn to_text(mut g: Gen, t: u8) {
     if t == TS { return }
+    if is_list(t) {
+        let sl = new_slot(mut g)
+        movsd_store(mut g.a, 0, sl)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
+        d32(mut g.a, (t - TL).to_i64())
+        call_label(mut g.a, g.l_l2s)
+        drop_slot(mut g, t, sl)
+        return
+    }
     if t == TB {
         let lf = new_label(mut g.a)
         let ld = new_label(mut g.a)
@@ -696,7 +1025,7 @@ pub fn to_text(mut g: Gen, t: u8) {
 }
 
 pub fn want(g: Gen, t: u8, need: u8, what: str, line: u64) fails { XErr } {
-    if g.last && t != need && t != TU {
+    if g.last && refine(t, need) == TCLASH {
         fail err(line, "$what should be ${tname(need)} but is ${tname(t)}")
     }
 }
@@ -728,6 +1057,11 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let at = ann_type(nd.ty, nd.line)?
             if at != TU { want(g, t, at, "'${nd.text}'", nd.line)? }
             let ty = if at != TU { at } else { t }
+            if is_list(ty) {
+                let h = g.lt_hint.lookup("${g.cur_fn}/${nd.text}") ?? TU
+                let r = refine(ty, h)
+                if r != TCLASH { ty = r }
+            }
             if ty == TV && g.last { fail err(nd.line, "'${nd.text}' gets nothing (that call returns no value)") }
             if g.in_main && g.sc_disp.len() == 1 {
                 let off = if g.g_off.lookup(nd.text) is .Some(o) { o } else {
@@ -751,13 +1085,16 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             }
         },
         "assign" => {
+            if self_push(g, nd) && gen_self_push(mut g, nd)? { return }
             let t = gen_expr(mut g, nd.kids[0])?
             let (d, vt, depth) = lookup_local(g, nd.text)
             if depth != NONE {
-                if vt == TU {
-                    g.sc_ty[depth].insert(nd.text.clone(), t)
-                } else {
+                let r = refine(vt, t)
+                if r == TCLASH {
                     want(g, t, vt, "'${nd.text}'", nd.line)?
+                } else if r != vt {
+                    g.sc_ty[depth].insert(nd.text.clone(), r)
+                    if is_list(r) { hint_local(mut g, nd.text, r) }
                 }
                 drop_slot(mut g, t, d)
                 movsd_store(mut g.a, 0, d)
@@ -787,10 +1124,11 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 drop_scope(mut g, sc)
             }
             let cur = g.fn_ret.lookup(g.cur_fn) ?? TU
-            if cur == TU && t != TU {
-                g.fn_ret.insert(g.cur_fn.clone(), t)
+            let rr = refine(cur, t)
+            if rr != TCLASH && rr != cur {
+                g.fn_ret.insert(g.cur_fn.clone(), rr)
                 g.changed = true
-            } else if t != TU && cur != t && g.last {
+            } else if rr == TCLASH && g.last {
                 fail err(nd.line, "'${g.cur_fn}' returns ${tname(cur)} elsewhere but ${tname(t)} here")
             }
             jmp(mut g.a, g.epi)
@@ -854,6 +1192,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             place(mut g.a, l_end)
             pop_scope(mut g)
         },
+        "setat" => gen_setat(mut g, nd)?,
+        "each" => gen_each(mut g, nd)?,
         "test" => {
             if !g.in_main || g.sc_disp.len() != 1 {
                 fail err(nd.line, "test blocks must be at the top level")
@@ -896,12 +1236,23 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
     }
 }
 
+pub fn hint_local(mut g: Gen, name: str, t: u8) {
+    let k = "${g.cur_fn}/$name"
+    let h = g.lt_hint.lookup(k) ?? TU
+    let r = refine(h, t)
+    if r != TCLASH && r != h {
+        g.lt_hint.insert(k, r)
+        g.changed = true
+    }
+}
+
 pub fn set_global_type(mut g: Gen, name: str, t: u8, line: u64) fails { XErr } {
     let cur = g.g_ty.lookup(name) ?? TU
-    if cur == TU && t != TU {
-        g.g_ty.insert(name.clone(), t)
+    let r = refine(cur, t)
+    if r != TCLASH && r != cur {
+        g.g_ty.insert(name.clone(), r)
         g.changed = true
-    } else if t != TU && cur != t && g.last {
+    } else if r == TCLASH && g.last {
         fail err(line, "'$name' is ${tname(cur)} elsewhere but ${tname(t)} here")
     }
 }
@@ -949,7 +1300,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
         "un" => {
             let t = gen_expr(mut g, nd.kids[0])?
             if nd.text == "!" {
-                if t == TS {
+                if is_rc(t) {
                     drop_x0(mut g, t)
                     movsd_rd(mut g.a, 0, g.c_zero)
                 } else {
@@ -967,7 +1318,8 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
         },
         "bin" => gen_bin(mut g, nd)?,
         "call" => gen_call(mut g, nd)?,
-        "arr" | "index" => fail err(nd.line, "tensors are not in native builds yet (use xampl run)"),
+        "arr" => gen_arr(mut g, nd)?,
+        "index" => gen_index(mut g, nd)?,
         "nil" => fail err(nd.line, "nil is not in native builds yet"),
         _ => fail err(nd.line, "'${nd.kind}' is not available in native builds yet"),
     }
@@ -1012,6 +1364,10 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         drop_slot(mut g, TS, sa)
         drop_slot(mut g, TS, sb)
         return TS
+    }
+    if is_list(ta) || is_list(tb) {
+        if g.last { fail err(line, "'$op' on lists (tensor math, comparing lists) is not native yet: use xampl run") }
+        return if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { TB } else { TU }
     }
     let sb2 = new_slot(mut g)
     movsd_store(mut g.a, 0, sb2)
@@ -1107,11 +1463,12 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let newp = pts.clone()
         for i in 0..nargs {
             let t = gen_expr(mut g, nd.kids[i + 1])?
-            if newp[i] == TU && t != TU {
-                newp[i] = t
-                g.changed = true
-            } else {
+            let r = refine(newp[i], t)
+            if r == TCLASH {
                 want(g, t, newp[i], "value ${i + 1} of '$name'", line)?
+            } else if r != newp[i] {
+                newp[i] = r
+                g.changed = true
             }
             let s = new_slot(mut g)
             movsd_store(mut g.a, 0, s)
@@ -1127,6 +1484,27 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return g.fn_ret.lookup(name) ?? TU
     }
     match name {
+        "push" => {
+            need_n(nargs, 2, name, line)?
+            let tl = gen_expr(mut g, nd.kids[1])?
+            if !is_list(tl) && tl != TU && g.last { fail err(line, "push needs a list, not ${tname(tl)}") }
+            let sl = new_slot(mut g)
+            movsd_store(mut g.a, 0, sl)
+            let tv = gen_expr(mut g, nd.kids[2])?
+            let lt = if is_list(tl) { tl } else { TL }
+            let r = refine(lt, tv + TL)
+            if r == TCLASH {
+                if g.last { fail err(line, "a list of mixed values is not native yet (use xampl run): ${tname(lt)} gets a ${tname(tv)}") }
+                return lt
+            }
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
+            bs(mut g.a, [0x41, 0xB8])
+            d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
+            call_label(mut g.a, g.l_lpush)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return r
+        },
         "say" => {
             let slots: Vec<i64> = []
             for i in 0..nargs {
@@ -1155,6 +1533,13 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         "len" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
+            if is_list(t) {
+                let ls = new_slot(mut g)
+                movsd_store(mut g.a, 0, ls)
+                bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+                drop_slot(mut g, t, ls)
+                return TN
+            }
             want(g, t, TS, "len's value", line)?
             let sl = new_slot(mut g)
             movsd_store(mut g.a, 0, sl)
@@ -1226,6 +1611,229 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         },
         _ => fail err(line, "'$name' is not available in native builds yet (use xampl run)"),
     }
+}
+
+
+// ---------------------------------------------------------------- list code
+// [a, b, c]: a list of one kind of value (a list of only numbers is made as a tensor)
+pub fn gen_arr(mut g: Gen, nd: Node) -> u8 fails { XErr } {
+    let n = nd.kids.len()
+    bs(mut g.a, [0xB9])
+    d32(mut g.a, std.num.max(n, 4).to_i64())
+    call_label(mut g.a, g.l_lnew)
+    let sl = new_slot(mut g)
+    rbp_op(mut g.a, [0x48, 0x89], 0, sl)
+    let et = TU
+    for i in 0..n {
+        let t = gen_expr(mut g, nd.kids[i])?
+        let r = refine(et, t)
+        if r == TCLASH {
+            if g.last { fail err(nd.line, "a list of mixed values is not native yet (use xampl run): ${tname(et)} and ${tname(t)}") }
+        } else {
+            et = r
+        }
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
+        bs(mut g.a, [0xF2, 0x0F, 0x11, 0x81])
+        d32(mut g.a, (16 + 8 * i).to_i64())
+    }
+    if et >= 14 * TL { fail err(nd.line, "lists nested more than 13 deep are not native") }
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sl)
+    bs(mut g.a, [0x48, 0xC7, 0x00])
+    d32(mut g.a, n.to_i64())
+    if is_rc(et) { bs(mut g.a, [0x80, 0x48, 0xF8, 0x01]) }
+    if n > 0 && et == TN { bs(mut g.a, [0x80, 0x48, 0xF8, 0x02]) }
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    et + TL
+}
+
+// the number in xmm0 as a cell number in rax, checked against the list in rcx (a whole number
+// inside 0..len, or the program stops with X0401)
+pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
+    let l_bad = new_label(mut g.a)
+    let l_ok = new_label(mut g.a)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l_bad)
+    jcc(mut g.a, 5, l_bad)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot)
+    bs(mut g.a, [0x48, 0x3B, 0x01])
+    jcc(mut g.a, 2, l_ok)
+    place(mut g.a, l_bad)
+    emit_fail(mut g, line, g.m_index)
+    place(mut g.a, l_ok)
+}
+
+// xs[i]
+pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
+    let tb = gen_expr(mut g, nd.kids[0])?
+    if tb == TS { fail err(nd.line, "a character of a text by index is not native yet: use cut(t, i, i + 1)") }
+    if !is_list(tb) {
+        if tb != TU && g.last { fail err(nd.line, "${tname(tb)} has no parts inside") }
+        let _ = gen_expr(mut g, nd.kids[1])?
+        return TU
+    }
+    let sb = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb)
+    let ti = gen_expr(mut g, nd.kids[1])?
+    want(g, ti, TN, "the index", nd.line)?
+    cell_index(mut g, nd.line, sb)
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
+    let et = tb - TL
+    inc_x0(mut g, et)
+    drop_slot(mut g, tb, sb)
+    et
+}
+
+// t[i] <- v, g[1][0] <- v: copy what is shared on the way down, then change one cell
+pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
+    let tv = gen_expr(mut g, nd.kids[1])?
+    let sv = new_slot(mut g)
+    movsd_store(mut g.a, 0, sv)
+    let path: Vec<u64> = []
+    let p = nd.kids[0]
+    while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
+        if g.nodes[p].kind == "field" { fail err(nd.line, "kosh parts are not native yet: use xampl run") }
+        path.push(p)
+        p = g.nodes[p].kids[0]
+    }
+    let base = g.nodes[p].clone()
+    if base.kind != "var" { fail err(nd.line, "only a kept name can have a part changed") }
+    let (d, vt, depth) = lookup_local(g, base.text)
+    let t = vt
+    let sa = new_slot(mut g)
+    if depth != NONE {
+        rbp_op(mut g.a, [0x48, 0x8D], 0, d)
+    } else if g.g_off.lookup(base.text) is .Some(off) {
+        t = g.g_ty.lookup(base.text) ?? TU
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_DATA, off)
+    } else {
+        if g.last { fail err(nd.line, "'${base.text}' was never kept (use :=)") }
+        return
+    }
+    rbp_op(mut g.a, [0x48, 0x89], 0, sa)
+    let sp = new_slot(mut g)
+    let k = path.len()
+    while k > 0 {
+        k -= 1
+        if !is_list(t) {
+            if t != TU && g.last { fail err(nd.line, "cannot change a part of ${tname(t)}") }
+            return
+        }
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+        call_label(mut g.a, g.l_uniq)
+        rbp_op(mut g.a, [0x48, 0x89], 0, sp)
+        let ti = gen_expr(mut g, g.nodes[path[k]].kids[1])?
+        want(g, ti, TN, "the index", nd.line)?
+        cell_index(mut g, nd.line, sp)
+        bs(mut g.a, [0x48, 0x8D, 0x44, 0xC1, 0x10])
+        rbp_op(mut g.a, [0x48, 0x89], 0, sa)
+        t = t - TL
+    }
+    let r = refine(t, tv)
+    if r == TCLASH {
+        if g.last { fail err(nd.line, "this part is ${tname(t)} but gets ${tname(tv)}") }
+        return
+    }
+    if is_rc(r) {
+        rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+        bs(mut g.a, [0x48, 0x8B, 0x08])
+        call_label(mut g.a, g.l_dec)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sp)
+        bs(mut g.a, [0x80, 0x49, 0xF8, 0x01])
+    }
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+    movsd_load(mut g.a, 0, sv)
+    bs(mut g.a, [0xF2, 0x0F, 0x11, 0x00])
+}
+
+// is this `xs <- push(xs, v)`?
+pub fn self_push(g: Gen, nd: Node) -> bool {
+    let c = g.nodes[nd.kids[0]].clone()
+    if c.kind != "call" || c.kids.len() != 3 { return false }
+    let f = g.nodes[c.kids[0]].clone()
+    let a = g.nodes[c.kids[1]].clone()
+    f.kind == "var" && f.text == "push" && !g.fn_node.contains("push") && a.kind == "var" && a.text == nd.text
+}
+
+// xs <- push(xs, v) adds in place: the name hands its list to push and takes the result back
+// (no extra owner, so nothing is copied unless another name shares the list)
+pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
+    let (d, vt, depth) = lookup_local(g, nd.text)
+    let gl = depth == NONE
+    if gl && !g.g_off.contains(nd.text) { return false }
+    let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
+    if !is_list(t) { return false }
+    let c = g.nodes[nd.kids[0]].clone()
+    let tv = gen_expr(mut g, c.kids[2])?
+    let r = refine(t, tv + TL)
+    if r == TCLASH {
+        if g.last { fail err(nd.line, "a list of mixed values is not native yet (use xampl run): ${tname(t)} gets a ${tname(tv)}") }
+        return true
+    }
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
+    if gl {
+        rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+    } else {
+        rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    }
+    bs(mut g.a, [0x41, 0xB8])
+    d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
+    call_label(mut g.a, g.l_lpush)
+    if gl {
+        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+        set_global_type(mut g, nd.text, r, nd.line)?
+    } else {
+        rbp_op(mut g.a, [0x48, 0x89], 0, d)
+        if r != t {
+            g.sc_ty[depth].insert(nd.text.clone(), r)
+            hint_local(mut g, nd.text, r)
+        }
+    }
+    true
+}
+
+// rep x in xs { }: the loop keeps its own owner of the list, so changing xs inside the loop
+// never changes what the loop walks (the same as xampl run)
+pub fn gen_each(mut g: Gen, nd: Node) fails { XErr } {
+    g.sc_disp.push(Map.new())
+    g.sc_ty.push(Map.new())
+    let tl = gen_expr(mut g, nd.kids[0])?
+    if tl == TS { fail err(nd.line, "rep over the characters of a text is not native yet: use xampl run") }
+    if !is_list(tl) && tl != TU && g.last { fail err(nd.line, "rep x in needs a list, not ${tname(tl)}") }
+    let lt = if is_list(tl) { tl } else { TL }
+    let top = g.sc_disp.len() - 1
+    // hidden names (a space cannot be in a real name): the list and the cell number
+    g.each_n += 1
+    let sl = new_slot(mut g)
+    movsd_store(mut g.a, 0, sl)
+    g.sc_disp[top].insert(" each${g.each_n}", sl)
+    g.sc_ty[top].insert(" each${g.each_n}", lt)
+    let sc = new_slot(mut g)
+    rbp_op(mut g.a, [0x48, 0xC7], 0, sc)
+    d32(mut g.a, 0)
+    let et = lt - TL
+    let sv = new_slot(mut g)
+    rbp_op(mut g.a, [0x48, 0xC7], 0, sv)
+    d32(mut g.a, 0)
+    g.sc_disp[top].insert(nd.text.clone(), sv)
+    g.sc_ty[top].insert(nd.text.clone(), et)
+    let l_top = new_label(mut g.a)
+    let l_end = new_label(mut g.a)
+    place(mut g.a, l_top)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sc)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
+    bs(mut g.a, [0x48, 0x3B, 0x01])
+    jcc(mut g.a, 3, l_end)
+    drop_slot(mut g, et, sv)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sc)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
+    inc_x0(mut g, et)
+    movsd_store(mut g.a, 0, sv)
+    gen_stmt(mut g, nd.kids[1])?
+    rbp_op(mut g.a, [0x48, 0xFF], 0, sc)
+    jmp(mut g.a, l_top)
+    place(mut g.a, l_end)
+    pop_scope(mut g)
 }
 
 pub fn need_n(got: u64, n: u64, name: str, line: u64) fails { XErr } {
