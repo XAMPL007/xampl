@@ -197,8 +197,9 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         report_errors(pr.errs, pr.files, false, "")?
         return 1
     }
+    let kf = add_kut(mut pr)
     let files = pr.files.clone()
-    let r = try compile_native(pr.nodes.clone(), pr.root, tests)
+    let r = try compile_native(pr.nodes.clone(), pr.root, tests, kf)
     match r {
         .Ok(bytes) => {
             let n = bytes.len()

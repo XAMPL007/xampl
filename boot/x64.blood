@@ -18,7 +18,7 @@ pub const SEC_DATA: u64 = 1
 // msvcrt.dll functions the generated programs may call; index = IAT slot (data offset 8*i)
 pub fn imports() -> Vec<str> {
     ["printf", "sprintf", "strtod", "malloc", "strlen", "strcpy", "strcat", "strcmp",
-     "exp", "log", "sin", "cos", "tanh", "pow", "exit", "calloc", "_setmode", "free"]
+     "exp", "log", "sin", "cos", "tanh", "pow", "exit", "calloc", "_setmode", "free", "realloc", "_msize"]
 }
 pub const I_PRINTF: u64 = 0
 pub const I_SPRINTF: u64 = 1
@@ -38,7 +38,10 @@ pub const I_EXIT: u64 = 14
 pub const I_CALLOC: u64 = 15
 pub const I_SETMODE: u64 = 16
 pub const I_FREE: u64 = 17
-pub const N_IMPORTS: u64 = 16
+pub const I_REALLOC: u64 = 18
+pub const I_MSIZE: u64 = 19
+// at most 23: the IAT and its end mark must stay below D_TRSP (192) in .data
+pub const N_IMPORTS: u64 = 20
 
 pub struct Asm {
     code: Vec<u8>,

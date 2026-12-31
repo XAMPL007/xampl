@@ -196,3 +196,28 @@ pub fn find_file(file: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
     if exists(file) { return file.clone() }
     ""
 }
+
+// Native builds: bring in the memories of std/kut.xa (the text words written in Xampl) that the
+// program does not write itself. Gives the file index they carry (the compiler drops the ones
+// nothing calls), or NONE when nothing came in.
+pub fn add_kut(mut pr: Prog) -> u64 needs { std.tasks.Tasks } {
+    let mine: Map<str, bool> = Map.new()
+    for k in pr.nodes[pr.root].kids { if pr.nodes[k].kind == "fn" { mine.insert(pr.nodes[k].text.clone(), true) } }
+    let fi = pr.files.len()
+    let src = std.bytes.of_str(kut_src())
+    let fronts = read_pieces(src, fi, false)
+    let added: Vec<u64> = []
+    for f in fronts {
+        let b: [u8] = f.src
+        for k in f.top {
+            if f.nk[k] == N_MEM && !mine.contains(name_of(f, f.nc[k].to_u64())) {
+                added.push(conv(f, b, k, mut pr.nodes))
+            }
+        }
+    }
+    if added.len() == 0 { return NONE }
+    pr.files.push("std/kut.xa (built in)")
+    for k in pr.nodes[pr.root].kids { added.push(k) }
+    pr.nodes[pr.root].kids = added
+    fi
+}

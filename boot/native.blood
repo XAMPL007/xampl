@@ -132,6 +132,10 @@ pub struct Gen {
     l_lpush: u64,
     l_l2s: u64,
     l_jq: u64,
+    l_tlen: u64,
+    l_cut: u64,
+    l_app: u64,
+    c_neg1: u64,
     s_lb: u64,
     s_rb: u64,
     s_comma: u64,
@@ -141,7 +145,7 @@ pub struct Gen {
 }
 
 // ---------------------------------------------------------------- entry point
-pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> fails { XErr } {
+pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64) -> Vec<u8> fails { XErr } {
     let g = Gen {
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
@@ -150,10 +154,11 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> 
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
     }
-    // collect functions
+    // collect functions (memories brought in from std/kut.xa only when something calls them)
+    if kut_file != NONE { drop_unused_kut(mut g, root, kut_file) }
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -191,6 +196,43 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool) -> Vec<u8> 
     g.last = true
     let entry = gen_program(mut g, root)?
     link(g.a, entry)?
+}
+
+// names called (or named) anywhere under node n
+pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "var" { out.insert(nd.text.clone(), true) }
+    for k in nd.kids { names_used(g, k, mut out) }
+}
+
+pub fn drop_unused_kut(mut g: Gen, root: u64, kf: u64) {
+    let kut: Map<str, u64> = Map.new()
+    let keep: Vec<u64> = []
+    for k in g.nodes[root].kids.clone() {
+        let nd = g.nodes[k].clone()
+        if nd.kind == "fn" && (nd.line >> 32) == kf { kut.insert(nd.text.clone(), k) } else { keep.push(k) }
+    }
+    // everything else is used; follow calls into the kut memories until nothing new comes in
+    let used: Map<str, bool> = Map.new()
+    for k in keep { names_used(g, k, mut used) }
+    let taken: Map<str, bool> = Map.new()
+    loop {
+        let more = false
+        for nm in kut.keys() {
+            if used.contains(nm) && !taken.contains(nm) {
+                taken.insert(nm.clone(), true)
+                names_used(g, kut.lookup(nm) ?? 0, mut used)
+                more = true
+            }
+        }
+        if !more { break }
+    }
+    let kids: Vec<u64> = []
+    for k in g.nodes[root].kids.clone() {
+        let nd = g.nodes[k].clone()
+        if !(nd.kind == "fn" && (nd.line >> 32) == kf) || taken.contains(nd.text) { kids.push(k) }
+    }
+    g.nodes[root].kids = kids
 }
 
 pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
@@ -240,6 +282,10 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_lpush = new_label(mut g.a)
     g.l_l2s = new_label(mut g.a)
     g.l_jq = new_label(mut g.a)
+    g.l_tlen = new_label(mut g.a)
+    g.l_cut = new_label(mut g.a)
+    g.l_app = new_label(mut g.a)
+    g.c_neg1 = rd_f64(mut g.a, -1.0)
     emit_helpers(mut g)
     emit_list_helpers(mut g)
     // main: the top-level statements
@@ -272,7 +318,12 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     set_frame(mut g.a, fp, frame_size(g))
     // functions
     g.in_main = false
-    for nm in g.fn_names.clone() { gen_fn(mut g, nm)? }
+    let fi: u64 = 0
+    while fi < g.fn_names.len() {
+        let nm = g.fn_names[fi].clone()
+        gen_fn(mut g, nm)?
+        fi += 1
+    }
     g.a.data_len = g.g_next
     entry
 }
@@ -322,6 +373,50 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     if memo { memo_leave(mut g, np, d_e) }
     bs(mut g.a, [0xC9, 0xC3])
     set_frame(mut g.a, fp, frame_size(g))
+}
+
+// a memory's name as written (copies made for other types are "name·17,3")
+pub fn shown_name(nm: str) -> str {
+    let r: Option<u64> = try std.text.find(nm, "·")
+    match r { .Some(i) => nm[0..i].clone(), .None => nm.clone() }
+}
+
+// the memory (or its copy for these argument types) that a call with types ts goes to
+pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
+    let pts = g.fn_pty.lookup(name) ?? []
+    let fits = true
+    let free = true
+    let node = g.nodes[g.fn_node.lookup(name) ?? 0].clone()
+    let ann: Vec<u8> = []
+    for i in 0..ts.len() {
+        let p = g.nodes[node.kids[i]].clone()
+        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, _ => TU }
+        ann.push(a)
+        if refine(pts[i], ts[i]) == TCLASH {
+            fits = false
+            if a != TU { free = false }
+        }
+    }
+    if fits || !free { return name.clone() }
+    let key = "${shown_name(name)}·"
+    for i in 0..ts.len() {
+        if i > 0 { key.push(",") }
+        key.push("${if ann[i] != TU { ann[i] } else { ts[i] }}")
+    }
+    if !g.fn_node.contains(key) {
+        g.fn_names.push(key.clone())
+        g.fn_node.insert(key.clone(), g.fn_node.lookup(name) ?? 0)
+        let ps: Vec<u8> = []
+        for i in 0..ts.len() { ps.push(if ann[i] != TU { ann[i] } else { ts[i] }) }
+        g.fn_pty.insert(key.clone(), ps)
+        let base = shown_name(name)
+        let rt: Option<u8> = try ann_type(node.ty, node.line)
+        g.fn_ret.insert(key.clone(), rt ?? TU)
+        g.fn_pure.insert(key.clone(), g.fn_pure.lookup(base) ?? false)
+        g.fn_label.insert(key.clone(), new_label(mut g.a))
+        g.changed = true
+    }
+    key
 }
 
 pub fn has_text(pts: Vec<u8>) -> bool {
@@ -721,6 +816,114 @@ pub fn emit_helpers(mut g: Gen) {
 // at most 8 values, the same as `xampl run`). Changing a list that has other owners copies it
 // first, so copies always stay apart.
 pub fn emit_list_helpers(mut g: Gen) {
+    // tlen(text in rcx) -> rax: its length in bytes. Texts never change, so the length is kept in
+    // the flags word as (len + 1) * 4 after the first count (bit 0 stays 0: not a list of owners);
+    // fixed texts in the program are counted each time
+    place(mut g.a, g.l_tlen)
+    let t_st = new_label(mut g.a)
+    let t_calc = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E])
+    jcc(mut g.a, 2, t_st)
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF8, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, t_calc)
+    bs(mut g.a, [0x48, 0xC1, 0xE8, 0x02, 0x48, 0xFF, 0xC8, 0xC3])
+    place(mut g.a, t_calc)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x4D, 0xF8])
+    call_imp(mut g.a, I_STRLEN)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8D, 0x14, 0x85, 0x04, 0, 0, 0, 0x48, 0x89, 0x51, 0xF8,
+                 0xC9, 0xC3])
+    place(mut g.a, t_st)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20])
+    call_imp(mut g.a, I_STRLEN)
+    bs(mut g.a, [0xC9, 0xC3])
+
+    // app(a in rcx, b in rdx) -> rax: a + b. Takes over the caller's owner of a (not of b). When
+    // nothing else owns a, b is copied onto its end in place (the block grows by doubling), so
+    // s <- s + x in a loop costs the length of x, not of s
+    place(mut g.a, g.l_app)
+    let a_slow = new_label(mut g.a)
+    let a_room = new_label(mut g.a)
+    let a_g1 = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0x4D, 0xF8, 0x48, 0x89, 0x55, 0xF0,
+                 0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E])
+    jcc(mut g.a, 2, a_slow)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x01])
+    jcc(mut g.a, 5, a_slow)
+    call_label(mut g.a, g.l_tlen)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE8, 0x48, 0x8B, 0x4D, 0xF0])
+    call_label(mut g.a, g.l_tlen)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x83, 0xE9, 0x10])
+    call_imp(mut g.a, I_MSIZE)
+    bs(mut g.a, [0x48, 0x8B, 0x55, 0xE8, 0x48, 0x03, 0x55, 0xE0, 0x48, 0x83, 0xC2, 0x11, 0x48, 0x39, 0xC2])
+    jcc(mut g.a, 6, a_room)
+    bs(mut g.a, [0x48, 0x01, 0xC0, 0x48, 0x39, 0xD0])
+    jcc(mut g.a, 3, a_g1)
+    bs(mut g.a, [0x48, 0x89, 0xD0])
+    place(mut g.a, a_g1)
+    bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x83, 0xE9, 0x10])
+    call_imp(mut g.a, I_REALLOC)
+    bs(mut g.a, [0x48, 0x83, 0xC0, 0x10, 0x48, 0x89, 0x45, 0xF8])
+    place(mut g.a, a_room)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x03, 0x4D, 0xE8, 0x48, 0x8B, 0x55, 0xF0])
+    call_imp(mut g.a, I_STRCPY)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xF8, 0x48, 0x8B, 0x4D, 0xE8, 0x48, 0x03, 0x4D, 0xE0,
+                 0x48, 0x8D, 0x0C, 0x8D, 0x04, 0, 0, 0, 0x48, 0x89, 0x48, 0xF8, 0xC9, 0xC3])
+    place(mut g.a, a_slow)
+    bs(mut g.a, [0x48, 0x89, 0x0C, 0x24, 0x48, 0x89, 0x54, 0x24, 0x08])
+    call_label(mut g.a, g.l_cat)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x89, 0x45, 0xE8, 0x48, 0x8B, 0x4D, 0xF8])
+    call_label(mut g.a, g.l_dec)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xE8, 0xC9, 0xC3])
+
+    // cut(text, a, b) -> new text: bytes s..f with s = max(0, min(a, n)), f = max(s, min(b, n))
+    place(mut g.a, g.l_cut)
+    let fk = prologue(mut g.a)
+    set_frame(mut g.a, fk, 64)
+    let k_loop = new_label(mut g.a)
+    let k_done = new_label(mut g.a)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, 16)
+    call_label(mut g.a, g.l_tlen)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xD0])
+    movsd_load(mut g.a, 0, 24)
+    bs(mut g.a, [0xF2, 0x0F, 0x5D, 0xC2, 0x66, 0x0F, 0x57, 0xDB, 0xF2, 0x0F, 0x5F, 0xC3])
+    movsd_load(mut g.a, 1, 32)
+    bs(mut g.a, [0xF2, 0x0F, 0x5D, 0xCA, 0xF2, 0x0F, 0x5F, 0xC8,
+                 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xD1, 0x48, 0x8B, 0x4D, 0x10])
+    // never split a letter: a cut point on a UTF-8 continuation byte (10xxxxxx) moves back
+    let k_s = new_label(mut g.a)
+    let k_sd = new_label(mut g.a)
+    let k_f = new_label(mut g.a)
+    let k_fd = new_label(mut g.a)
+    place(mut g.a, k_s)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, k_sd)
+    bs(mut g.a, [0x44, 0x0F, 0xB6, 0x04, 0x01, 0x41, 0x81, 0xE0, 0xC0, 0, 0, 0, 0x41, 0x81, 0xF8, 0x80, 0, 0, 0])
+    jcc(mut g.a, 5, k_sd)
+    bs(mut g.a, [0x48, 0xFF, 0xC8])
+    jmp(mut g.a, k_s)
+    place(mut g.a, k_sd)
+    place(mut g.a, k_f)
+    bs(mut g.a, [0x48, 0x85, 0xD2])
+    jcc(mut g.a, 4, k_fd)
+    bs(mut g.a, [0x44, 0x0F, 0xB6, 0x04, 0x11, 0x41, 0x81, 0xE0, 0xC0, 0, 0, 0, 0x41, 0x81, 0xF8, 0x80, 0, 0, 0])
+    jcc(mut g.a, 5, k_fd)
+    bs(mut g.a, [0x48, 0xFF, 0xCA])
+    jmp(mut g.a, k_f)
+    place(mut g.a, k_fd)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF8, 0x48, 0x29, 0xC2, 0x48, 0x89, 0x55, 0xE8, 0x48, 0x8D, 0x4A, 0x01])
+    call_label(mut g.a, g.l_new)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x4D, 0x10, 0x48, 0x03, 0x4D, 0xF8,
+                 0x48, 0x8B, 0x55, 0xE8, 0x4D, 0x31, 0xC0])
+    place(mut g.a, k_loop)
+    bs(mut g.a, [0x49, 0x39, 0xD0])
+    jcc(mut g.a, 3, k_done)
+    bs(mut g.a, [0x46, 0x8A, 0x0C, 0x01, 0x46, 0x88, 0x0C, 0x00, 0x49, 0xFF, 0xC0])
+    jmp(mut g.a, k_loop)
+    place(mut g.a, k_done)
+    bs(mut g.a, [0xC6, 0x04, 0x10, 0x00, 0x4C, 0x8D, 0x04, 0x95, 0x04, 0, 0, 0, 0x4C, 0x89, 0x40, 0xF8])
+    movsd_load(mut g.a, 0, -32)
+    bs(mut g.a, [0xC9, 0xC3])
+
     // lnew(cap in rcx) -> rax: an empty list with room for cap cells
     place(mut g.a, g.l_lnew)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x4D, 0xF8,
@@ -1086,6 +1289,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         },
         "assign" => {
             if self_push(g, nd) && gen_self_push(mut g, nd)? { return }
+            if gen_self_app(mut g, nd)? { return }
             let t = gen_expr(mut g, nd.kids[0])?
             let (d, vt, depth) = lookup_local(g, nd.text)
             if depth != NONE {
@@ -1460,19 +1664,25 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             fail err(line, "'$name' takes ${pts.len()} values but got $nargs")
         }
         let slots: Vec<i64> = []
-        let newp = pts.clone()
+        let ts: Vec<u8> = []
         for i in 0..nargs {
-            let t = gen_expr(mut g, nd.kids[i + 1])?
-            let r = refine(newp[i], t)
+            ts.push(gen_expr(mut g, nd.kids[i + 1])?)
+            let s = new_slot(mut g)
+            movsd_store(mut g.a, 0, s)
+            slots.push(s)
+        }
+        // values of other types than an earlier call gave, on parameters without a written type:
+        // this call gets its own copy of the memory, made for these types
+        let name = pick_copy(mut g, name, ts)
+        let newp = g.fn_pty.lookup(name) ?? []
+        for i in 0..nargs {
+            let r = refine(newp[i], ts[i])
             if r == TCLASH {
-                want(g, t, newp[i], "value ${i + 1} of '$name'", line)?
+                want(g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)?
             } else if r != newp[i] {
                 newp[i] = r
                 g.changed = true
             }
-            let s = new_slot(mut g)
-            movsd_store(mut g.a, 0, s)
-            slots.push(s)
         }
         g.fn_pty.insert(name.clone(), newp)
         for i in 0..nargs {
@@ -1484,6 +1694,53 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return g.fn_ret.lookup(name) ?? TU
     }
     match name {
+        "ank" => {
+            need_n(nargs, 2, name, line)?
+            let tt = gen_expr(mut g, nd.kids[1])?
+            want(g, tt, TS, "ank's text", line)?
+            let st = new_slot(mut g)
+            movsd_store(mut g.a, 0, st)
+            let ti = gen_expr(mut g, nd.kids[2])?
+            want(g, ti, TN, "ank's index", line)?
+            let si = new_slot(mut g)
+            let l_bad = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+            jcc(mut g.a, 0xA, l_bad)
+            jcc(mut g.a, 5, l_bad)
+            rbp_op(mut g.a, [0x48, 0x89], 0, si)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, st)
+            call_label(mut g.a, g.l_tlen)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, si)
+            bs(mut g.a, [0x48, 0x39, 0xC2])
+            jcc(mut g.a, 3, l_bad)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, st)
+            bs(mut g.a, [0x0F, 0xB6, 0x04, 0x11, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_bad)
+            movsd_rd(mut g.a, 0, g.c_neg1)
+            place(mut g.a, l_done)
+            drop_slot(mut g, TS, st)
+            return TN
+        },
+        "cut" => {
+            need_n(nargs, 3, name, line)?
+            let slots: Vec<i64> = []
+            for i in 0..3 {
+                let t = gen_expr(mut g, nd.kids[i + 1])?
+                want(g, t, if i == 0 { TS } else { TN }, if i == 0 { "cut's text" } else if i == 1 { "cut's start" } else { "cut's end" }, line)?
+                let sl = new_slot(mut g)
+                movsd_store(mut g.a, 0, sl)
+                slots.push(sl)
+            }
+            for i in 0..3 {
+                movsd_load(mut g.a, 0, slots[i])
+                sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64())
+            }
+            call_label(mut g.a, g.l_cut)
+            drop_slot(mut g, TS, slots[0])
+            return TS
+        },
         "push" => {
             need_n(nargs, 2, name, line)?
             let tl = gen_expr(mut g, nd.kids[1])?
@@ -1544,7 +1801,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let sl = new_slot(mut g)
             movsd_store(mut g.a, 0, sl)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
-            call_imp(mut g.a, I_STRLEN)
+            call_label(mut g.a, g.l_tlen)
             bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
             drop_slot(mut g, t, sl)
             TN
@@ -1730,7 +1987,7 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
     }
     let r = refine(t, tv)
     if r == TCLASH {
-        if g.last { fail err(nd.line, "this part is ${tname(t)} but gets ${tname(tv)}") }
+        if g.last { fail err(nd.line, "this part should be ${tname(t)} but is ${tname(tv)}") }
         return
     }
     if is_rc(r) {
@@ -1743,6 +2000,37 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
     rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
     movsd_load(mut g.a, 0, sv)
     bs(mut g.a, [0xF2, 0x0F, 0x11, 0x00])
+}
+
+// s <- s + x on a text name: add x onto the end of s in place when nothing else owns s
+pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
+    let e = g.nodes[nd.kids[0]].clone()
+    if e.kind != "bin" || e.text != "+" { return false }
+    let l = g.nodes[e.kids[0]].clone()
+    if l.kind != "var" || l.text != nd.text { return false }
+    let (d, vt, depth) = lookup_local(g, nd.text)
+    let gl = depth == NONE
+    if gl && !g.g_off.contains(nd.text) { return false }
+    let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
+    if t != TS { return false }
+    let tr = gen_expr(mut g, e.kids[1])?
+    to_text(mut g, tr)
+    let se = new_slot(mut g)
+    movsd_store(mut g.a, 0, se)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, se)
+    if gl {
+        rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+    } else {
+        rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    }
+    call_label(mut g.a, g.l_app)
+    if gl {
+        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+    } else {
+        rbp_op(mut g.a, [0x48, 0x89], 0, d)
+    }
+    drop_slot(mut g, TS, se)
+    true
 }
 
 // is this `xs <- push(xs, v)`?
