@@ -165,6 +165,15 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let r: Option<u64> = try std.text.find(t, s)
             match r { .Some(i) => Val.Num(i.to_f64()), .None => Val.Num(-1.0) }
         },
+        "ank" => {
+            // अङ्क (aṅka), a mark, a number: the byte at i as a number, -1 outside the text
+            need(args, 2, name, line)?
+            let t = as_text(args[0].clone(), "ank's text", line)?
+            let i = as_num(args[1].clone(), "ank's index", line)?
+            let b = std.bytes.of_str(t)
+            if i < 0.0 || !is_int(i) || i >= b.len().to_f64() { return Val.Num(-1.0) }
+            Val.Num(b[i.to_u64()].to_f64())
+        },
         "cut" => {
             need(args, 3, name, line)?
             let t = as_text(args[0].clone(), "cut's text", line)?
@@ -173,7 +182,10 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let n = t.len().to_f64()
             let s = std.num.max(0.0, std.num.min(a, n))
             let f = std.num.max(s, std.num.min(b, n))
-            Val.Text(t[s.to_u64()..f.to_u64()].clone())
+            // a cut never splits a letter: an end inside one moves back to where the letter starts
+            let si = t.floor_char_boundary(s.to_u64())
+            let fi = t.floor_char_boundary(f.to_u64())
+            Val.Text(t[si..fi].clone())
         },
         "starts" | "ends" => {
             need(args, 2, name, line)?
@@ -453,7 +465,7 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
 pub fn is_rite_word(name: str) -> bool {
     if is_sys_word(name) { return true }
     match name {
-        "split" | "lines" | "trim" | "find" | "cut" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "keys" | "has" | "drop" | "dosh" | "json" | "unjson" | "low" | "mudra" => true,
+        "split" | "lines" | "trim" | "find" | "cut" | "ank" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "keys" | "has" | "drop" | "dosh" | "json" | "unjson" | "low" | "mudra" => true,
         _ => false,
     }
 }
