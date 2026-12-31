@@ -51,13 +51,13 @@ pub fn refine(a: u8, b: u8) -> u8 {
 }
 
 // .data layout after the import table
-priv const D_TRSP: u64 = 192
-priv const D_TRBP: u64 = 200
-priv const D_TRES: u64 = 208
-priv const D_TNAME: u64 = 216
-priv const D_PASS: u64 = 224
-priv const D_FAIL: u64 = 232
-priv const D_GLOBALS: u64 = 240
+priv const D_TRSP: u64 = 256
+priv const D_TRBP: u64 = 264
+priv const D_TRES: u64 = 272
+priv const D_TNAME: u64 = 280
+priv const D_PASS: u64 = 288
+priv const D_FAIL: u64 = 296
+priv const D_GLOBALS: u64 = 304
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
@@ -158,7 +158,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
     }
     // collect functions (memories brought in from std/kut.xa only when something calls them)
-    if kut_file != NONE { drop_unused_kut(mut g, root, kut_file) }
+    drop_unused(mut g, root)
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -205,12 +205,15 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     for k in nd.kids { names_used(g, k, mut out) }
 }
 
-pub fn drop_unused_kut(mut g: Gen, root: u64, kf: u64) {
+// memories nothing reaches are left out (xampl run never runs them either): the built-in kut
+// words a program does not use, and a program's own memories that no code calls, whose
+// unwritten value types could not be known
+pub fn drop_unused(mut g: Gen, root: u64) {
     let kut: Map<str, u64> = Map.new()
     let keep: Vec<u64> = []
     for k in g.nodes[root].kids.clone() {
         let nd = g.nodes[k].clone()
-        if nd.kind == "fn" && (nd.line >> 32) == kf { kut.insert(nd.text.clone(), k) } else { keep.push(k) }
+        if nd.kind == "fn" { kut.insert(nd.text.clone(), k) } else { keep.push(k) }
     }
     // everything else is used; follow calls into the kut memories until nothing new comes in
     let used: Map<str, bool> = Map.new()
@@ -230,7 +233,7 @@ pub fn drop_unused_kut(mut g: Gen, root: u64, kf: u64) {
     let kids: Vec<u64> = []
     for k in g.nodes[root].kids.clone() {
         let nd = g.nodes[k].clone()
-        if !(nd.kind == "fn" && (nd.line >> 32) == kf) || taken.contains(nd.text) { kids.push(k) }
+        if nd.kind != "fn" || taken.contains(nd.text) { kids.push(k) }
     }
     g.nodes[root].kids = kids
 }
@@ -669,7 +672,7 @@ pub fn emit_helpers(mut g: Gen) {
     // num_to_str(x) -> text: whole numbers as integers, others as the shortest exact decimal
     place(mut g.a, g.l_n2s)
     let fp = prologue(mut g.a)
-    set_frame(mut g.a, fp, 96)
+    set_frame(mut g.a, fp, 224)
     movsd_load(mut g.a, 0, 16)
     movsd_store(mut g.a, 0, -8)
     bs(mut g.a, [0xB9, 40, 0, 0, 0])
@@ -696,18 +699,57 @@ pub fn emit_helpers(mut g: Gen) {
     call_imp(mut g.a, I_SPRINTF)
     jmp(mut g.a, l_done)
     place(mut g.a, l_non)
+    // NaN, inf and -inf are written as xampl run writes them (the C library would say 1.#INF)
+    let l_nan = new_label(mut g.a)
+    let l_inf = new_label(mut g.a)
+    let l_ninf = new_label(mut g.a)
+    let l_fin = new_label(mut g.a)
+    let l_word = new_label(mut g.a)
+    let c_inf = rd_f64(mut g.a, std.f64.INFINITY)
+    let w_nan = rd_str(mut g.a, "NaN")
+    let w_inf = rd_str(mut g.a, "inf")
+    let w_ninf = rd_str(mut g.a, "-inf")
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC0])
+    jcc(mut g.a, 0xA, l_nan)
+    movsd_rd(mut g.a, 1, g.c_abs)
+    bs(mut g.a, [0x66, 0x0F, 0x54, 0xC1])
+    sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, c_inf)
+    jcc(mut g.a, 5, l_fin)
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 2, l_ninf)
+    place(mut g.a, l_inf)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, w_inf)
+    jmp(mut g.a, l_word)
+    place(mut g.a, l_ninf)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, w_ninf)
+    jmp(mut g.a, l_word)
+    place(mut g.a, l_nan)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, w_nan)
+    place(mut g.a, l_word)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, -16)
+    call_imp(mut g.a, I_SPRINTF)
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_fin)
     rbp_op(mut g.a, [0x48, 0xC7], 0, -24)
     d32(mut g.a, 1)
     place(mut g.a, l_loop)
-    rbp_op(mut g.a, [0x48, 0x8B], 1, -16)
-    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_g)
-    rbp_op(mut g.a, [0x4C, 0x8B], 0, -24)
-    rbp_op(mut g.a, [0x4C, 0x8B], 1, -8)
-    movsd_load(mut g.a, 3, -8)
-    call_imp(mut g.a, I_SPRINTF)
+    // sprintf(buf, "%.*g", p, x) through the Windows C runtime (ucrtbase), whose digits are
+    // correctly rounded (the old msvcrt can be one off in the 16th digit):
+    // __stdio_common_vsprintf(0, buf, -1, "%.*g", NULL, [p, x])
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xE8, 0x48, 0x89, 0x45, 0xD8,
+                 0x48, 0x8B, 0x45, 0xF8, 0x48, 0x89, 0x45, 0xE0,
+                 0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0,
+                 0x48, 0x8D, 0x45, 0xD8, 0x48, 0x89, 0x44, 0x24, 0x28,
+                 0x31, 0xC9])
+    rbp_op(mut g.a, [0x48, 0x8B], 2, -16)
+    bs(mut g.a, [0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF])
+    rip_op(mut g.a, [0x4C, 0x8D], 1, SEC_RDATA, g.f_g)
+    call_imp(mut g.a, I_VSPRINTF)
     rbp_op(mut g.a, [0x48, 0x8B], 1, -16)
     bs(mut g.a, [0x31, 0xD2])
-    call_imp(mut g.a, I_STRTOD)
+    call_imp(mut g.a, I_STRTOD_U)
     sse_rbp(mut g.a, 0x66, 0x2E, 0, -8)
     jcc(mut g.a, 0xA, l_next)
     jcc(mut g.a, 4, l_fix)
@@ -716,8 +758,97 @@ pub fn emit_helpers(mut g: Gen) {
     rbp_op(mut g.a, [0x48, 0x83], 7, -24)
     b1(mut g.a, 17)
     jcc(mut g.a, 0xE, l_loop)
-    // tidy the exponent: e+020 -> e20, e-009 -> e-9
+    // a tie (x exactly halfway between two p-digit texts): the C runtime rounded it away from
+    // zero; the shortest-digits rule (xampl run) rounds to the even digit. Print 60 exact digits
+    // into a second buffer (rbp-176); if the digits after the first p are 5 then only zeros and
+    // the last digit is odd, step that digit down.
     place(mut g.a, l_fix)
+    let t_a = new_label(mut g.a)
+    let t_a_cnt = new_label(mut g.a)
+    let t_b = new_label(mut g.a)
+    let t_c = new_label(mut g.a)
+    let t_c_skip = new_label(mut g.a)
+    let t_tie = new_label(mut g.a)
+    let t_d = new_label(mut g.a)
+    let t_d_nd = new_label(mut g.a)
+    let t_d_end = new_label(mut g.a)
+    let t_no = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0xC7, 0x45, 0xC8, 60, 0, 0, 0,
+                 0x48, 0x8B, 0x45, 0xF8, 0x48, 0x89, 0x45, 0xD0,
+                 0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0,
+                 0x48, 0x8D, 0x45, 0xC8, 0x48, 0x89, 0x44, 0x24, 0x28,
+                 0x31, 0xC9,
+                 0x48, 0x8D, 0x95, 0x50, 0xFF, 0xFF, 0xFF,
+                 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF])
+    rip_op(mut g.a, [0x4C, 0x8D], 1, SEC_RDATA, g.f_g)
+    call_imp(mut g.a, I_VSPRINTF)
+    // rsi = digits, rcx = p significant digits to pass, r10 = a non-zero digit was seen
+    bs(mut g.a, [0x48, 0x8D, 0xB5, 0x50, 0xFF, 0xFF, 0xFF, 0x48, 0x8B, 0x4D, 0xE8, 0x4D, 0x31, 0xD2])
+    place(mut g.a, t_a)
+    bs(mut g.a, [0x8A, 0x06, 0x84, 0xC0])
+    jcc(mut g.a, 4, t_no)
+    bs(mut g.a, [0x3C, 0x65])
+    jcc(mut g.a, 4, t_no)
+    bs(mut g.a, [0x48, 0xFF, 0xC6, 0x3C, 0x30])
+    jcc(mut g.a, 2, t_a)
+    bs(mut g.a, [0x3C, 0x39])
+    jcc(mut g.a, 7, t_a)
+    bs(mut g.a, [0x4D, 0x85, 0xD2])
+    jcc(mut g.a, 5, t_a_cnt)
+    bs(mut g.a, [0x3C, 0x30])
+    jcc(mut g.a, 4, t_a)
+    bs(mut g.a, [0x41, 0xBA, 1, 0, 0, 0])
+    place(mut g.a, t_a_cnt)
+    bs(mut g.a, [0x48, 0xFF, 0xC9])
+    jcc(mut g.a, 5, t_a)
+    // the next digit (past a '.') must be 5
+    place(mut g.a, t_b)
+    bs(mut g.a, [0x8A, 0x06, 0x3C, 0x2E])
+    jcc(mut g.a, 5, t_c_skip)
+    bs(mut g.a, [0x48, 0xFF, 0xC6])
+    jmp(mut g.a, t_b)
+    place(mut g.a, t_c_skip)
+    bs(mut g.a, [0x3C, 0x35])
+    jcc(mut g.a, 5, t_no)
+    bs(mut g.a, [0x48, 0xFF, 0xC6])
+    // then only zeros (and a '.') up to the end or the exponent
+    let t_c_next = new_label(mut g.a)
+    place(mut g.a, t_c)
+    bs(mut g.a, [0x8A, 0x06, 0x84, 0xC0])
+    jcc(mut g.a, 4, t_tie)
+    bs(mut g.a, [0x3C, 0x65])
+    jcc(mut g.a, 4, t_tie)
+    bs(mut g.a, [0x3C, 0x2E])
+    jcc(mut g.a, 4, t_c_next)
+    bs(mut g.a, [0x3C, 0x30])
+    jcc(mut g.a, 5, t_no)
+    place(mut g.a, t_c_next)
+    bs(mut g.a, [0x48, 0xFF, 0xC6])
+    jmp(mut g.a, t_c)
+    // a tie: find the last digit of the p-digit text (before any exponent)
+    place(mut g.a, t_tie)
+    bs(mut g.a, [0x48, 0x8B, 0x75, 0xF0, 0x48, 0x31, 0xFF])
+    place(mut g.a, t_d)
+    bs(mut g.a, [0x8A, 0x06, 0x84, 0xC0])
+    jcc(mut g.a, 4, t_d_end)
+    bs(mut g.a, [0x3C, 0x65])
+    jcc(mut g.a, 4, t_d_end)
+    bs(mut g.a, [0x3C, 0x30])
+    jcc(mut g.a, 2, t_d_nd)
+    bs(mut g.a, [0x3C, 0x39])
+    jcc(mut g.a, 7, t_d_nd)
+    bs(mut g.a, [0x48, 0x89, 0xF7])
+    place(mut g.a, t_d_nd)
+    bs(mut g.a, [0x48, 0xFF, 0xC6])
+    jmp(mut g.a, t_d)
+    place(mut g.a, t_d_end)
+    bs(mut g.a, [0x48, 0x85, 0xFF])
+    jcc(mut g.a, 4, t_no)
+    bs(mut g.a, [0xF6, 0x07, 0x01])
+    jcc(mut g.a, 4, t_no)
+    bs(mut g.a, [0xFE, 0x0F])
+    place(mut g.a, t_no)
+    // tidy the exponent: e+020 -> e20, e-009 -> e-9
     let l_scan = new_label(mut g.a)
     let l_got = new_label(mut g.a)
     let l_plus = new_label(mut g.a)
@@ -1088,9 +1219,10 @@ pub fn emit_list_helpers(mut g: Gen) {
     jcc(mut g.a, 4, s_nosep)
     l2s_static(mut g, g.s_comma)
     place(mut g.a, s_nosep)
-    // a tensor shows its first 8 values, then ", ... (n values)"
-    bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0xF6, 0x41, 0xF8, 0x02])
-    jcc(mut g.a, 4, s_nocap)
+    // a list of numbers is a tensor (as in xampl run, however it was made): it shows its first
+    // 8 values, then ", ... (n values)"
+    bs(mut g.a, [0x48, 0x83, 0x7D, 0x18, 0x01])
+    jcc(mut g.a, 5, s_nocap)
     bs(mut g.a, [0x48, 0x83, 0x7D, 0xF0, 0x08])
     jcc(mut g.a, 5, s_nocap)
     l2s_static(mut g, g.s_dots)
@@ -1600,6 +1732,17 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             bs(mut g.a, [0x0F, 0x95, 0xC0, 0x0F, 0x9A, 0xC1, 0x08, 0xC8])
         }
         al_to_num(mut g)
+        return TB
+    }
+    if ta == TS && tb == TS && (op == "<" || op == "<=" || op == ">" || op == ">=") {
+        // two texts compare by their bytes: strcmp's sign against 0
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xCA])
+        call_imp(mut g.a, I_STRCMP)
+        bs(mut g.a, [0x85, 0xC0, 0x0F])
+        bs(mut g.a, [if op == "<" { 0x9C } else if op == "<=" { 0x9E } else if op == ">" { 0x9F } else { 0x9D }, 0xC0])
+        al_to_num(mut g)
+        drop_slot(mut g, TS, sa)
+        drop_slot(mut g, TS, sb2)
         return TB
     }
     want(g, ta, TN, "left side of $op", line)?
