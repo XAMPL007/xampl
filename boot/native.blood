@@ -166,6 +166,7 @@ pub struct Gen {
     l_aeq: u64,
     l_kname: u64,
     l_lbox: u64,
+    l_aeqv: u64,
     c_nil: u64,
     s_nil: u64,
 }
@@ -182,7 +183,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
-        l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, c_nil: 0, s_nil: 0,
+        l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
     // collect functions (memories brought in from std/kut.xa only when something calls them)
     drop_unused(mut g, root)
@@ -335,6 +336,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_aeq = new_label(mut g.a)
     g.l_kname = new_label(mut g.a)
     g.l_lbox = new_label(mut g.a)
+    g.l_aeqv = new_label(mut g.a)
     g.s_nil = rd_rcstr(mut g.a, "nil")
     // the nil box: never freed (count 2^62), flags with bit 63 (a box), tag 0, value 0
     let nb = rd_u64(mut g.a, 4611686018427387904)
@@ -1262,6 +1264,34 @@ pub fn emit_any_helpers(mut g: Gen) {
     movsd_rd(mut g.a, 0, g.c_one)
     bs(mut g.a, [0xC9, 0xC3])
     place(mut g.a, e_f)
+    movsd_rd(mut g.a, 0, g.c_zero)
+    bs(mut g.a, [0xC9, 0xC3])
+
+    // aeqv(box, value, tag) -> 1/0: does the box hold this number, bool or text (nothing made,
+    // both kept)
+    place(mut g.a, g.l_aeqv)
+    let fv = prologue(mut g.a)
+    set_frame(mut g.a, fv, 32)
+    let v_t = new_label(mut g.a)
+    let v_f = new_label(mut g.a)
+    let v_txt = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x01, 0x48, 0x3B, 0x45, 0x20])
+    jcc(mut g.a, 5, v_f)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
+    jcc(mut g.a, 4, v_txt)
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x41, 0x08, 0x66, 0x0F, 0x2E, 0x45, 0x18])
+    jcc(mut g.a, 0xA, v_f)
+    jcc(mut g.a, 5, v_f)
+    jmp(mut g.a, v_t)
+    place(mut g.a, v_txt)
+    bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x8B, 0x55, 0x18])
+    call_imp(mut g.a, I_STRCMP)
+    bs(mut g.a, [0x85, 0xC0])
+    jcc(mut g.a, 5, v_f)
+    place(mut g.a, v_t)
+    movsd_rd(mut g.a, 0, g.c_one)
+    bs(mut g.a, [0xC9, 0xC3])
+    place(mut g.a, v_f)
     movsd_rd(mut g.a, 0, g.c_zero)
     bs(mut g.a, [0xC9, 0xC3])
 
@@ -2196,6 +2226,32 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
+    let scal_b = tb == TN || tb == TB || tb == TS
+    let scal_a = ta == TN || ta == TB || ta == TS
+    if (op == "==" || op == "!=") && ((ta == TA && scal_b) || (tb == TA && scal_a)) {
+        // a box against a plain value: compared where they lie, no box made
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        let (bx, vl, tg) = if ta == TA { (sa, sb, tb) } else { (sb, sa, ta) }
+        g.max_out = std.num.max(g.max_out, 24)
+        movsd_load(mut g.a, 0, bx)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        movsd_load(mut g.a, 0, vl)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 8)
+        bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x10])
+        d32(mut g.a, tg.to_i64())
+        call_label(mut g.a, g.l_aeqv)
+        if op == "!=" {
+            movsd_rd(mut g.a, 1, g.c_one)
+            bs(mut g.a, [0xF2, 0x0F, 0x5C, 0xC8, 0x66, 0x0F, 0x28, 0xC1])
+        }
+        let sr = new_slot(mut g)
+        movsd_store(mut g.a, 0, sr)
+        drop_slot(mut g, ta, sa)
+        drop_slot(mut g, tb, sb)
+        movsd_load(mut g.a, 0, sr)
+        return TB
+    }
     if ta == TA || tb == TA || ta == TK || tb == TK {
         if op == "==" || op == "!=" {
             // both in boxes, compared by kind and value
@@ -2370,8 +2426,12 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     }
     match name {
         "kosh_raw" => {
-            // a kosh as its list of boxes: only the type changes (a box must hold a kosh)
+            // a kosh as its list of boxes: only the type changes (a box must hold a kosh). Given
+            // a name holding a kosh it takes the kosh out of the name (the std/kut.xa words never
+            // read the name again), so a change to the list needs no copy
             need_n(nargs, 1, name, line)?
+            let a0 = g.nodes[nd.kids[1]].clone()
+            if a0.kind == "var" && take_var(mut g, a0.text, TK) { return TA + TL }
             let t = gen_expr(mut g, nd.kids[1])?
             coerce(mut g, t, TK, "this", line)
             return TA + TL
@@ -2384,6 +2444,22 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         },
         "part_get" | "part_put" => {
             // a part of a kosh or a list (from t.k <- v and t[k] <- v on koshes)
+            // t <- part_put(t, k, v) (marked "move"): the key and value first, then t is taken out
+            // of its name, so the kosh is changed in place when nothing else owns it
+            let a0 = g.nodes[nd.kids[1]].clone()
+            if nd.text == "move" && a0.kind == "var" && kind_of_var(g, a0.text) == TK {
+                let tk = gen_expr(mut g, nd.kids[2])?
+                if tk != TS { to_text(mut g, tk) }
+                let sk = new_slot(mut g)
+                movsd_store(mut g.a, 0, sk)
+                let tv = gen_expr(mut g, nd.kids[3])?
+                let sv = new_slot(mut g)
+                movsd_store(mut g.a, 0, sv)
+                let _ = take_var(mut g, a0.text, TK)
+                let sc = new_slot(mut g)
+                movsd_store(mut g.a, 0, sc)
+                return call_mem(mut g, "kosh_put", [TK, TS, tv], [sc, sk, sv], line)?
+            }
             let tc = gen_expr(mut g, nd.kids[1])?
             let sc = new_slot(mut g)
             movsd_store(mut g.a, 0, sc)
@@ -2728,6 +2804,34 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     et
 }
 
+// the type a kept name has now (TU when unknown)
+pub fn kind_of_var(g: Gen, name: str) -> u8 {
+    let (_, vt, depth) = lookup_local(g, name)
+    if depth != NONE { return vt }
+    g.g_ty.lookup(name) ?? TU
+}
+
+// the value of name (of type t) into xmm0, taking its owner: the name is left empty (0, which
+// letting go skips). false when the name does not hold a t
+pub fn take_var(mut g: Gen, name: str, t: u8) -> bool {
+    let (d, vt, depth) = lookup_local(g, name)
+    if depth != NONE {
+        if vt != t { return false }
+        rbp_op(mut g.a, [0x48, 0x8B], 0, d)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x31, 0xC0])
+        rbp_op(mut g.a, [0x48, 0x89], 0, d)
+        return true
+    }
+    if g.g_off.lookup(name) is .Some(off) {
+        if (g.g_ty.lookup(name) ?? TU) != t { return false }
+        rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, off)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x31, 0xC0])
+        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, off)
+        return true
+    }
+    false
+}
+
 pub fn mk_node(mut g: Gen, kind: str, text: str, kids: Vec<u64>, line: u64) -> u64 {
     g.nodes.push(Node { kind: kind.clone(), text: text.clone(), ty: "", num: 0.0, kids: kids.clone(), line })
     g.nodes.len() - 1
@@ -2750,7 +2854,14 @@ pub fn kosh_setat(g: Gen, nd: Node) -> bool {
 // t.a[k].b <- v  as  t <- part_put(t, "a", part_put(part_get(t, "a"), k, part_put(..., "b", v)))
 pub fn lower_setat(mut g: Gen, target: u64, value: u64, line: u64) -> u64 {
     let nd = g.nodes[target].clone()
-    if nd.kind == "var" { return mk_node(mut g, "assign", nd.text.clone(), [value], line) }
+    if nd.kind == "var" {
+        // the outermost put takes the kosh out of its name (see part_put)
+        let v = g.nodes[value].clone()
+        if v.kind == "call" && v.kids.len() == 4 && g.nodes[v.kids[1]].kind == "var" && g.nodes[v.kids[1]].text == nd.text {
+            g.nodes[value].text = "move"
+        }
+        return mk_node(mut g, "assign", nd.text.clone(), [value], line)
+    }
     let key = if nd.kind == "field" { mk_node(mut g, "str", nd.text.clone(), [], line) } else { nd.kids[1] }
     let base = nd.kids[0]
     let fput = mk_node(mut g, "var", "part_put", [], line)
