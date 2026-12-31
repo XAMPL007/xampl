@@ -699,6 +699,14 @@ mem kut_part(c, k) {
     ^ kut_list(c)[k]
 }
 
+#: the length of v (a text, list or kosh) whose kind is known only while running
+mem kut_len(v) -> num {
+    k := kut_kind(v)
+    on k == 6 { ^ kosh_len(v) }
+    on k == 3 { ^ len("" + v) }
+    ^ len(kut_list(v))
+}
+
 #: x in xs (a list): is an item equal to x
 mem kut_in(x, xs) -> bool {
     rep y in xs {
@@ -752,8 +760,258 @@ mem low(t: str) -> str {
 pro "kinds, parts, in, low" {
     ok kut_kind(nil) == 0 && kut_kind(1) == 1 && kut_kind(true) == 2 && kut_kind("a") == 3
     ok kut_kind([1]) == 4 && kut_kind(["a"]) == 4 && kut_kind({a: 1}) == 6 && kut_kind("nil") == 3
+    ok kut_len([1, 2]) == 2 && kut_len("abc") == 3 && kut_len({a: 1}) == 1
     ok kut_part([5, 6], 1) == 6 && kut_part({"1": 7}, 1) == 7
     ok kut_in(2, [1, 2]) && !kut_in(3, [1, 2]) && kut_in("a", [1, "a"]) && kut_inr(2, 0, 3) && !kut_inr(3, 0, 3)
     ok kut_intext("b", "abc") && !kut_intext(1, "abc")
     ok low("AbC-Z") == "abc-z" && low("ÀBÇd ΣΩ ДЖ") == "àbçd σω дж" && low("") == ""
+}
+
+# ---- val, json, unjson (native builds call kut_val, kut_json and kut_unjson for val, json and
+# unjson; two primitives stand under them: kut_strtod(t), the number a checked text spells, and
+# kut_chr(n), the letter with code point n)
+
+#: the number t spells, with the machine's rounding (native builds parse it themselves)
+mem kut_strtod(t: str) -> num {
+    ^ val(t)
+}
+
+#: the letter with code point n (native builds write its bytes themselves)
+mem kut_chr(n: num) -> str {
+    on n < 65536 { ^ unjson("\"\\u" + kut_hex4(n) + "\"") }
+    m := n - 65536
+    ^ unjson("\"\\u" + kut_hex4(55296 + floor(m / 1024)) + "\\u" + kut_hex4(56320 + m % 1024) + "\"")
+}
+
+#: n as 4 hex digits
+mem kut_hex4(n: num) -> str {
+    h := "0123456789abcdef"
+    s := ""
+    rep i in 0..4 {
+        d := floor(n / pow(16, 3 - i)) % 16
+        s <- s + cut(h, d, d + 1)
+    }
+    ^ s
+}
+
+#: is byte c a digit
+mem kut_digit(c: num) -> bool {
+    ^ c >= 48 && c <= 57
+}
+
+#: the number t spells (spaces around it are fine), or nil: digits with an optional sign, point
+#: and exponent, or inf, infinity, nan in any case
+mem kut_val(t: str) {
+    s := trim(t)
+    w := low(s)
+    on w == "inf" || w == "+inf" || w == "infinity" || w == "+infinity" { ^ kut_inf() }
+    on w == "-inf" || w == "-infinity" { ^ -kut_inf() }
+    on w == "nan" || w == "+nan" || w == "-nan" { ^ kut_inf() - kut_inf() }
+    n := len(s)
+    i := 0
+    on i < n && (ank(s, i) == 43 || ank(s, i) == 45) { i <- i + 1 }
+    d := 0
+    rep i < n && kut_digit(ank(s, i)) {
+        i <- i + 1
+        d <- d + 1
+    }
+    on i < n && ank(s, i) == 46 {
+        i <- i + 1
+        rep i < n && kut_digit(ank(s, i)) {
+            i <- i + 1
+            d <- d + 1
+        }
+    }
+    on d == 0 { ^ nil }
+    on i < n && (ank(s, i) == 101 || ank(s, i) == 69) {
+        i <- i + 1
+        on i < n && (ank(s, i) == 43 || ank(s, i) == 45) { i <- i + 1 }
+        e := 0
+        rep i < n && kut_digit(ank(s, i)) {
+            i <- i + 1
+            e <- e + 1
+        }
+        on e == 0 { ^ nil }
+    }
+    on i != n { ^ nil }
+    ^ kut_strtod(s)
+}
+
+#: x as JSON text (numbers that are not finite become null)
+mem kut_json(x) -> str {
+    v := [x, nil][0]
+    k := kut_kind(v)
+    on k == 0 { ^ "null" }
+    on k == 3 { ^ kosh_item("" + v) }
+    on k == 4 {
+        xs := kut_list(v)
+        out := "["
+        i := 0
+        rep i < len(xs) {
+            on i > 0 { out <- out + "," }
+            out <- out + kut_json(xs[i])
+            i <- i + 1
+        }
+        ^ out + "]"
+    }
+    on k == 6 {
+        ys := kosh_raw(v)
+        out := "{"
+        i := 0
+        rep i < len(ys) {
+            on i > 0 { out <- out + "," }
+            out <- out + kosh_item("" + ys[i]) + ":" + kut_json(ys[i + 1])
+            i <- i + 2
+        }
+        ^ out + "}"
+    }
+    on k == 2 { ^ "" + v }
+    on v != v || v - v != 0 { ^ "null" }
+    ^ "" + v
+}
+
+#: stop with "unjson: what at byte i"
+mem kut_jbad(what: str, i: num) {
+    dosh("unjson: " + what + " at byte " + i)
+}
+
+#: the first byte at or after i that is not a space, tab or line break
+mem kut_jws(t: str, i: num) -> num {
+    j := i
+    rep j < len(t) && kut_blank(ank(t, j)) { j <- j + 1 }
+    ^ j
+}
+
+#: the JSON text in quotes at i: [the text, the byte after the closing quote]
+mem kut_jstr(t: str, i: num) {
+    n := len(t)
+    j := i + 1
+    a := j
+    out := ""
+    rep j < n && ank(t, j) != 34 {
+        on ank(t, j) == 92 {
+            out <- out + cut(t, a, j)
+            on j + 1 >= n { kut_jbad("text never closed", j) }
+            c := ank(t, j + 1)
+            j <- j + 2
+            on c == 110 { out <- out + "\n" } or c == 116 { out <- out + "\t" } or c == 114 { out <- out + kut_chr(13) } or c == 98 { out <- out + kut_chr(8) } or c == 102 { out <- out + kut_chr(12) } or c == 117 {
+                on j + 4 > n { kut_jbad("short \\u escape", j) }
+                cp := kut_hexval(t, j)
+                on cp < 0 { kut_jbad("bad \\u escape", j) }
+                j <- j + 4
+                on cp >= 55296 && cp < 56320 && j + 6 <= n && ank(t, j) == 92 && ank(t, j + 1) == 117 {
+                    lo := kut_hexval(t, j + 2)
+                    on lo >= 56320 && lo < 57344 {
+                        cp <- 65536 + (cp - 55296) * 1024 + (lo - 56320)
+                        j <- j + 6
+                    }
+                }
+                out <- out + kut_chr(cp)
+            } el {
+                out <- out + kut_chr(c)
+            }
+            a <- j
+        } el {
+            j <- j + 1
+        }
+    }
+    on j >= n { kut_jbad("text never closed", j) }
+    ^ [out + cut(t, a, j), j + 1]
+}
+
+#: the 4 hex digits at i as a number, or -1
+mem kut_hexval(t: str, i: num) -> num {
+    v := 0
+    rep k in 0..4 {
+        c := ank(t, i + k)
+        h := -1
+        on c >= 48 && c <= 57 { h <- c - 48 } or c >= 97 && c <= 102 { h <- c - 87 } or c >= 65 && c <= 70 { h <- c - 55 }
+        on h < 0 { ^ -1 }
+        v <- v * 16 + h
+    }
+    ^ v
+}
+
+#: does t hold word w at i (else stop)
+mem kut_jword(t: str, i: num, w: str) -> num {
+    on !kut_at(t, w, i) { kut_jbad("expected " + w, i) }
+    ^ i + len(w)
+}
+
+#: the JSON value at i: [the value, the byte after it]
+mem kut_jval(t: str, i: num, depth: num) {
+    on depth > 500 { kut_jbad("nested too deep", i) }
+    n := len(t)
+    j := kut_jws(t, i)
+    on j >= n { kut_jbad("unexpected end", j) }
+    c := ank(t, j)
+    on c == 123 {
+        p := {}
+        j <- kut_jws(t, j + 1)
+        on j < n && ank(t, j) == 125 { ^ [p, j + 1] }
+        rep true {
+            j <- kut_jws(t, j)
+            on j >= n || ank(t, j) != 34 { kut_jbad("expected a key in quotes", j) }
+            r := kut_jstr(t, j)
+            j <- kut_jws(t, r[1])
+            on j >= n || ank(t, j) != 58 { kut_jbad("expected ':'", j) }
+            r2 := kut_jval(t, j + 1, depth + 1)
+            p["" + r[0]] <- r2[0]
+            j <- kut_jws(t, r2[1])
+            on j < n && ank(t, j) == 125 { ^ [p, j + 1] }
+            on j >= n || ank(t, j) != 44 { kut_jbad("expected ',' or '}'", j) }
+            j <- j + 1
+        }
+    }
+    on c == 91 {
+        xs := []
+        nums := true
+        j <- kut_jws(t, j + 1)
+        on j < n && ank(t, j) == 93 { ^ [xs, j + 1] }
+        rep true {
+            r := kut_jval(t, j, depth + 1)
+            xs <- push(xs, r[0])
+            on kut_kind(r[0]) != 1 { nums <- false }
+            j <- kut_jws(t, r[1])
+            on j < n && ank(t, j) == 93 {
+                # all numbers: a tensor, as [1, 2] is in Xampl
+                on nums {
+                    ns := []
+                    rep x in xs { ns <- push(ns, 0 + x) }
+                    ^ [ns, j + 1]
+                }
+                ^ [xs, j + 1]
+            }
+            on j >= n || ank(t, j) != 44 { kut_jbad("expected ',' or ']'", j) }
+            j <- j + 1
+        }
+    }
+    on c == 34 { ^ kut_jstr(t, j) }
+    on c == 116 { ^ [true, kut_jword(t, j, "true")] }
+    on c == 102 { ^ [false, kut_jword(t, j, "false")] }
+    on c == 110 { ^ [nil, kut_jword(t, j, "null")] }
+    s := j
+    rep j < n && (kut_digit(ank(t, j)) || ank(t, j) == 45 || ank(t, j) == 43 || ank(t, j) == 46 || ank(t, j) == 101 || ank(t, j) == 69) { j <- j + 1 }
+    on j == s { kut_jbad("unexpected '" + cut(t, s, s + 1) + "'", s) }
+    v := kut_val(cut(t, s, j))
+    on v == nil { kut_jbad("bad number", j) }
+    ^ [v, j]
+}
+
+#: the value the JSON text t holds
+mem kut_unjson(t: str) {
+    r := kut_jval(t, 0, 0)
+    j := kut_jws(t, r[1])
+    on j < len(t) { kut_jbad("extra text after the value", j) }
+    ^ r[0]
+}
+
+pro "val, json, unjson" {
+    ok kut_val(" 12.5 ") == 12.5 && kut_val("x") == nil && kut_val("1e3") == 1000 && kut_val("-.5") == -0.5
+    ok kut_val("1e") == nil && kut_val("") == nil && kut_val("Infinity") == kut_inf() && kut_val("0x10") == nil
+    ok kut_chr(233) == "é" && kut_chr(128512) == "😀" && kut_chr(65) == "A"
+    ok kut_json([1, "a\"b", true, nil, {k: [2.5]}]) == "[1,\"a\\\"b\",true,null,{\"k\":[2.5]}]"
+    ok kut_json({}) == "{}" && kut_json([]) == "[]"
+    p := kut_unjson("{\"a\": [1, 2], \"b\": {\"c\": \"x\\u00e9\\n\"}, \"d\": null, \"e\": [true, \"s\"]}")
+    ok p.a[1] == 2 && p.b.c == "xé\n" && p.d == nil && p.e[1] == "s" && kut_json(p) == json(p)
 }
