@@ -1,0 +1,7 @@
+# 93: one module reached by two paths (this file's rem and std/shamir256's own rem "std/shamir",
+# found as ../std/shamir and ../std/../std/shamir) is brought in once
+#! out 3 true
+rem "std/shamir"
+rem "std/shamir256"
+sh := shamir_split([7, 8], 2, 3)
+say(len(sh), shamir_join([sh[2], sh[0]]) == [7, 8])

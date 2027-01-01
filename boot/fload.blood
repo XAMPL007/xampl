@@ -79,8 +79,11 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
                     x.hint = "looked next to the file, in parent folders, in XAMPL_HOME and the current folder"
                     ld.errs.push(x)
                 } else {
+                    // one file reached by two paths (tests/../std/a and tests/../std/../std/a) is
+                    // still one module: compared with its ./ and x/../ folded away
                     let seen = false
-                    for q in ld.files { if q == found { seen = true } }
+                    let key = norm_path(found)
+                    for q in ld.files { if norm_path(q) == key { seen = true } }
                     if !seen { ld.files.push(found) }
                 }
             }
@@ -192,6 +195,26 @@ pub fn exists(path: str) -> bool needs { std.sys.Fs } {
 // Xampl source names: .xa (short), .xampl (the first name, kept forever), .halo (proofs), .lore (docs)
 pub fn has_src_ext(name: str) -> bool {
     name.ends_with(".xa") || name.ends_with(".xampl") || name.ends_with(".halo") || name.ends_with(".lore")
+}
+
+// a path with "." steps and "x/.." pairs folded away (a/./b/../c -> a/c); .. at the start stays
+pub fn norm_path(p: str) -> str {
+    let parts: Vec<str> = []
+    let t = p.replace("\\", "/")
+    for seg in t.split("/") {
+        if seg == "." || (seg == "" && parts.len() > 0) { continue }
+        if seg == ".." && parts.len() > 0 && parts[parts.len() - 1] != ".." && parts[parts.len() - 1] != "" {
+            parts.truncate(parts.len() - 1)
+            continue
+        }
+        parts.push(seg.clone())
+    }
+    let out = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push("/") }
+        out.push(parts[i])
+    }
+    out
 }
 
 pub fn find_module(name: str, dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
