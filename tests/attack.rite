@@ -1,0 +1,56 @@
+# tests/attack.rite: kavach (armour). Hostile files and inputs must give a clean error, never a crash
+# (exit code 101, "blood crash") and never a hang. Each attack runs through run, check and build.
+
+fails := 0
+#: count a failed check
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := "bin/xampl.exe"
+nest("attack-out")
+f := "attack-out/a.xa"
+
+#: s written n times
+mem times(s: str, n: num) -> str {
+    l := []
+    rep i in 0..n { l <- push(l, s) }
+    ^ glue(l, "")
+}
+
+#: run, check and build f; good when none crashed and each gave the error code want (or "" for none)
+mem safe(want: str) -> bool {
+    good := true
+    rep r in [cmd([x, "run", "--interp", f]), cmd([x, "check", f]), cmd([x, "build", f, "-o", "attack-out/a.exe"])] {
+        t := r[1] + r[2]
+        on r[0] == 101 || "blood crash" in t { good <- false }
+        on want != "" && !(want in t) { good <- false }
+    }
+    ^ good
+}
+
+n := 100000
+fwrite(f, "x := " + times("(", n) + "1" + times(")", n) + "\n")
+check("100000 brackets deep: X0107, no crash", safe("X0107"))
+fwrite(f, "x := " + times("[", n) + times("]", n) + "\n")
+check("100000 lists deep: X0107, no crash", safe("X0107"))
+fwrite(f, "x := " + times("-", n) + "1\n")
+check("100000 signs deep: X0107, no crash", safe("X0107"))
+fwrite(f, "on true " + times("{ on true ", n) + "{ say(1) }" + times(" }", n) + "\n")
+check("100000 blocks deep: X0107, no crash", safe("X0107"))
+fwrite(f, "say(unjson(\"" + times("[", n) + times("]", n) + "\"))\n")
+check("unjson 100000 deep: an error, no crash", safe(""))
+fwrite(f, "x := " + times("(", 390) + "1" + times(")", 390) + "\nsay(x)\n")
+r := cmd([x, "run", "--interp", f])
+check("390 brackets deep still runs", r[0] == 0 && r[1] == "1\n")
+fwrite(f, "x := " + times("a + ", n) + "1\n")
+check("a 100000-term sum: X0107, no crash", safe("X0107"))
+fwrite(f, "a := 1\nx := " + times("a + ", 2400) + "1\nsay(x)\n")
+r <- cmd([x, "run", "--interp", f])
+check("a 2400-term sum still runs", r[0] == 0 && r[1] == "2401\n")
+
+say("tests: " + (8 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

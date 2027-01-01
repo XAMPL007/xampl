@@ -7,3 +7,4 @@ build/
 dist/
 fuzz-out/
 tez-out/
+attack-out/
