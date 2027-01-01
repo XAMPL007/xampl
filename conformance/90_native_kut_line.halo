@@ -1,0 +1,15 @@
+# 90: a stop inside a built-in word that a native build writes in Xampl (std/kut.xa) is shown at
+# the program's own calling line, as xampl run shows it, also as e.line in a bach
+#! native
+#! out 11 X0300
+#! out 13
+#! out 2
+#! stop X0300
+mem pick(s: num) -> num {
+    ^ len(randn(2, s))
+}
+xs := zeros(3)
+bach { say(randn(2, -1)) } or e { say(e.line, e.code) }
+say(val("12") + 1)
+say(pick(0))
+say(pick(0.5))
