@@ -14,7 +14,7 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 | Command | What it does |
 |---|---|
 | `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes, a value of a sure kind given for a typed parameter or from a memory with a result type. Re-checks only the parts that changed since the last check (`--no-cache` reads everything, `--time` shows how long) |
-| `xampl run FILE.xampl [--json] [--interp]` | run it. A program the native writer takes is built once (kept by a fingerprint of its source) and run natively, printing all at the end; anything else, and any run that stops, goes to the interpreter (every feature), so the output and errors are the same. `--interp` (or `XAMPL_INTERP=1`) always uses the interpreter |
+| `xampl run FILE.xampl [--json] [--interp] [--strict]` | run it (`--strict`, before FILE: keep every promise, see below; always the interpreter). A program the native writer takes is built once (kept by a fingerprint of its source) and run natively, printing all at the end; anything else, and any run that stops, goes to the interpreter (every feature), so the output and errors are the same. `--interp` (or `XAMPL_INTERP=1`) always uses the interpreter |
 | `xampl test FILE.xampl [--json]` | run and execute `pro` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
 | `xampl build FILE.xampl [-o OUT.exe]` | compile to a native Windows program (subset, see below) |
 | `xampl build --test FILE.xampl` | native build that runs the `pro` blocks |
@@ -55,6 +55,7 @@ test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok
 | X0104 | `mem` inside a block (top level only) | X0204 | `^` outside a memory (native) |
 | X0200 | unknown name | X0402 | `ok` failed |
 | X0500 | not available in native builds yet | X0403 / X0404 | loop / recursion limit |
+| X0910 | a promise (`pro NAME(..) -> r`) is broken | | |
 
 ## Files
 
@@ -90,7 +91,16 @@ rep i in 0..5 { say(i) }    # 0,1,2,3,4 (end excluded)
 pro "area works" {
     ok area(2, 3) == 6
 }
+
+pro area(w, h) -> r {       # a promise about every call of area (its values, its result r)
+    ok r == w * h           # kept after each call by xampl test and xampl run --strict
+}
 ```
+- A promise (`pro NAME(a, b) -> r { ok ... }`) names each value of memory NAME and its result.
+  `xampl test` and `xampl run --strict` check it after every call (not from inside a promise);
+  a broken one stops with the call as it happened: `X0910 ... area(10, 1) gave -1, assertion
+  failed at line 6`. A plain run and a native build skip promises (no cost). `check` knows the
+  names and that NAME is a memory taking that many values.
 
 - Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`, lists `["a", 1]`, koshes `{x: 1}`,
   `u256` exact 256-bit whole numbers (`u256("0xff")`; `+ - *` wrap at 2^256, `/ %` exact),
