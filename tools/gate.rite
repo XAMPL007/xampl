@@ -1,4 +1,5 @@
-# tools/gate.rite: the speed gate (plan B8). Measures, best of 3 runs each:
+# tools/gate.rite: the speed gate (plan B8). Measures, best of 3 runs each (--ab: turns taken,
+# a row over the line gets 8 rounds more before it is called slower):
 #   read    1M-line file on all cores (xampl speed)      same    no-change re-check (edit cache)
 #   edit    one-line edit re-check (edit cache)           fib     native fib(30) program
 #   powmod  200 powmod on the secp256k1 prime             mem     peak MB of a native program making
@@ -175,9 +176,28 @@ on "--ab" in args() {
     rep k in ["read", "same", "fib", "fibp", "loop", "powmod", "calls", "cases", "index", "suite"] {
         bo := 1000000
         bn := 1000000
+        # the engines take turns going first, so neither always runs on a cooler or warmer PC
         rep j in 0..3 {
-            bo <- min(bo, ab_ms(k, old, "o", dir))
-            bn <- min(bn, ab_ms(k, newx, "n", dir))
+            on j % 2 == 0 {
+                bo <- min(bo, ab_ms(k, old, "o", dir))
+                bn <- min(bn, ab_ms(k, newx, "n", dir))
+            } el {
+                bn <- min(bn, ab_ms(k, newx, "n", dir))
+                bo <- min(bo, ab_ms(k, old, "o", dir))
+            }
+        }
+        # a row over the line is measured 8 rounds more before it is called slower (the same line:
+        # a real slowdown stays over it; a noisy round does not)
+        on bn > floor(bo * 1.10) + 3 {
+            rep j in 0..8 {
+                on j % 2 == 0 {
+                    bn <- min(bn, ab_ms(k, newx, "n", dir))
+                    bo <- min(bo, ab_ms(k, old, "o", dir))
+                } el {
+                    bo <- min(bo, ab_ms(k, old, "o", dir))
+                    bn <- min(bn, ab_ms(k, newx, "n", dir))
+                }
+            }
         }
         mark := "ok"
         on bn > floor(bo * 1.10) + 3 {
