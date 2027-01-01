@@ -1,0 +1,10 @@
+# 96: / by a written power of two is a multiply natively, the same number to the last bit
+# (subnormals, signs, -0, overflow to inf included); other divisors still divide
+#! native
+#! out 0.15 -0.05 0 0
+#! out 0 1.1125369292536007e-308 inf
+#! out 0.3333333333333333 12.5
+x := 0.3
+say(x / 2, (0 - 0.1) / 2, 0 / 4, (0 - 0.0) / 1024)
+say(5e-324 / 2, 2.2250738585072014e-308 / 2, 1e308 / 0.25)
+say(1 / 3, 100 / 8)

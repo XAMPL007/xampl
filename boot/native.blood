@@ -2847,6 +2847,14 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let rn = g.nodes[nd.kids[1]].clone()
     let sure_nz = rn.kind == "num" && rn.num != 0.0
     // a written whole divisor 2..2^52: % by it multiplies by 1/c (no divide) when the left is whole
+    // a written power of two (2, 4, 0.5, 1024): / by it is * by its inverse, the same number
+    // exactly (both are the one nearest double to the same real value)
+    if rn.kind == "num" && op == "/" && pow2_inv(rn.num) != 0.0 && num_kind(g, nd.kids[0]) {
+        let ta = gen_expr(mut g, nd.kids[0])?
+        if ta != TN { fail err(line, "internal: a number value changed kind") }
+        rip_op(mut g.a, [0xF2, 0x0F, 0x59], 0, SEC_RDATA, rd_f64(mut g.a, pow2_inv(rn.num)))
+        return TN
+    }
     let cv = if rn.kind == "num" && rn.num >= 2.0 && rn.num <= 4503599627370496.0 && std.f64.floor(rn.num) == rn.num { rn.num } else { 0.0 }
     if fast && !simple_num(g, nd.kids[1]) && simple_num(g, nd.kids[0]) && num_kind(g, nd.kids[1]) {
         let tb = gen_expr(mut g, nd.kids[1])?
@@ -3141,6 +3149,18 @@ pub fn cond_jump_false(mut g: Gen, n: u64, l: u64) -> bool fails { XErr } {
 // such (sure kinds only; anything else says no and takes the general way)
 // xmm0 / xmm1 or xmm0 % xmm1 into xmm0 (xmm2 used); a stop when xmm1 is 0, unless the right side
 // is a written number other than 0 (nz)
+// 1 / x when x is a power of two whose inverse is a normal number too (2^-1000..2^1000), else 0
+pub fn pow2_inv(x: f64) -> f64 {
+    let a = if x < 0.0 { 0.0 - x } else { x }
+    if !(a >= 1e-300 && a <= 1e300) { return 0.0 }
+    let m = a
+    let k: i64 = 0
+    while m >= 2.0 { m = m / 2.0; k += 1 }
+    while m < 1.0 { m = m * 2.0; k -= 1 }
+    if m != 1.0 { return 0.0 }
+    1.0 / x
+}
+
 pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool, cv: f64) {
     if !nz {
         let l_ok = new_label(mut g.a)
