@@ -104,6 +104,8 @@ pub struct Gen {
     fn_ret: Map<str, u8>,
     fn_pure: Map<str, bool>,
     fn_memo_off: Map<str, u64>,
+    // the result type a memory was written with (-> num), by its written name
+    fn_decl: Map<str, u8>,
     g_off: Map<str, u64>,
     g_ty: Map<str, u8>,
     g_next: u64,
@@ -179,7 +181,7 @@ pub struct Gen {
 pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64) -> Vec<u8> fails { XErr } {
     let g = Gen {
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
-        fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
+        fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), fn_decl: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
         cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
@@ -208,6 +210,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
             g.fn_node.insert(nd.text.clone(), k)
             g.fn_pty.insert(nd.text.clone(), pts)
             g.fn_ret.insert(nd.text.clone(), ann_type(nd.ty, nd.line)?)
+            g.fn_decl.insert(nd.text.clone(), ann_type(nd.ty, nd.line)?)
         }
     }
     analyze_pure(mut g)
@@ -489,11 +492,32 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     }
     gen_stmt(mut g, f.kids[np])?
     drop_scope(mut g, 0)
-    bs(mut g.a, [0x66, 0x0F, 0x57, 0xC0])
+    let cur = g.fn_ret.lookup(nm) ?? TU
+    if cur != TU && cur != TV && !ends_in_ret(g, f.kids[np]) {
+        // a memory that gives values but can also reach its end gives nil there, as xampl run
+        // does: its values go in boxes (a written result type then stops at the caller)
+        if cur != TA {
+            g.fn_ret.insert(nm.clone(), TA)
+            g.changed = true
+        }
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    } else {
+        bs(mut g.a, [0x66, 0x0F, 0x57, 0xC0])
+    }
     place(mut g.a, g.epi)
     if memo { memo_leave(mut g, np, d_e) }
     bs(mut g.a, [0xC9, 0xC3])
     set_frame(mut g.a, fp, frame_size(g))
+}
+
+// does statement n surely end with ^ on every path (a last ^, or an on/el whose every branch does)
+pub fn ends_in_ret(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "ret" { return true }
+    if nd.kind == "block" { return nd.kids.len() > 0 && ends_in_ret(g, nd.kids[nd.kids.len() - 1]) }
+    if nd.kind == "if" { return nd.kids.len() > 2 && ends_in_ret(g, nd.kids[1]) && ends_in_ret(g, nd.kids[2]) }
+    false
 }
 
 // a memory's name as written (copies made for other types are "name·17,3")
@@ -2968,7 +2992,15 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         g.max_out = std.num.max(g.max_out, 8 * nargs)
         g.called.insert(name.clone(), true)
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
-        return g.fn_ret.lookup(name) ?? TU
+        // mend 3: a written result type is kept to; a memory that can give other kinds gives a
+        // box, opened here with xampl run's words (the call's line)
+        let rt = g.fn_ret.lookup(name) ?? TU
+        let d = g.fn_decl.lookup(shown_name(name)) ?? TU
+        if d != TU && d != TA && rt == TA {
+            coerce(mut g, TA, d, "the result of '${shown_name(name)}'", line)
+            return d
+        }
+        return rt
     }
 }
 
