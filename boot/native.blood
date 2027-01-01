@@ -3912,10 +3912,24 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     coerce(mut g, tv0, r - TL, "the item", nd.line)
     let tv = if r - TL == TA { TA } else { tv0 }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
+    let l_done = new_label(mut g.a)
+    let fast = !gl && !is_rc(tv) && r == t
     if gl {
         rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
     } else {
         rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    }
+    if fast {
+        // a plain value onto a local list that is ours alone and has room: stored right here
+        // (lpush only when the list is shared or full)
+        let l_slow = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x83, 0x79, 0xF0, 0x01])
+        jcc(mut g.a, 5, l_slow)
+        bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x3B, 0x41, 0x08])
+        jcc(mut g.a, 3, l_slow)
+        bs(mut g.a, [0x48, 0x89, 0x54, 0xC1, 0x10, 0x48, 0xFF, 0x01])
+        jmp(mut g.a, l_done)
+        place(mut g.a, l_slow)
     }
     bs(mut g.a, [0x41, 0xB8])
     d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
@@ -3925,6 +3939,7 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
         set_global_type(mut g, nd.text, r, nd.line)?
     } else {
         rbp_op(mut g.a, [0x48, 0x89], 0, d)
+        place(mut g.a, l_done)
         if r != t {
             g.sc_ty[depth].insert(nd.text.clone(), r)
             hint_local(mut g, nd.text, r)
