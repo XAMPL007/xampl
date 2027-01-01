@@ -3218,6 +3218,54 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 coerce_op(mut g, "cannot use $opf on num and %s", line)
                 tb = TN
             }
+        } else if (op == "<" || op == "<=" || op == ">" || op == ">=") && (ta == TA || tb == TA) && (ta == TA || ta == TN || ta == TB || ta == TS) && (tb == TA || tb == TN || tb == TB || tb == TS) {
+            // order with a box: as in xampl run two texts compare by their bytes; else the left
+            // side must be a number (looked at first), then the right
+            coerce(mut g, tb, TA, "", line)
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            movsd_load(mut g.a, 0, sa)
+            coerce(mut g, ta, TA, "", line)
+            movsd_store(mut g.a, 0, sa)
+            let l_num = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            let sr = new_slot(mut g)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+            bs(mut g.a, [0x48, 0x83, 0x38, 0x03])
+            jcc(mut g.a, 5, l_num)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+            bs(mut g.a, [0x48, 0x83, 0x38, 0x03])
+            jcc(mut g.a, 5, l_num)
+            // two texts: [box+8] is each text
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+            bs(mut g.a, [0x48, 0x8B, 0x48, 0x08])
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+            bs(mut g.a, [0x48, 0x8B, 0x50, 0x08])
+            call_imp(mut g.a, I_STRCMP)
+            bs(mut g.a, [0x85, 0xC0, 0x0F])
+            bs(mut g.a, [if op == "<" { 0x9C } else if op == "<=" { 0x9E } else if op == ">" { 0x9F } else { 0x9D }, 0xC0])
+            al_to_num(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TA, sa)
+            drop_slot(mut g, TA, sb)
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_num)
+            movsd_load(mut g.a, 0, sa)
+            coerce(mut g, TA, TN, "left side of $op", line)
+            let sx = new_slot(mut g)
+            movsd_store(mut g.a, 0, sx)
+            movsd_load(mut g.a, 0, sb)
+            coerce(mut g, TA, TN, "right side of $op", line)
+            bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
+            movsd_load(mut g.a, 0, sx)
+            let cc: u64 = if op == "<" || op == ">" { 0x97 } else { 0x93 }
+            let mr: u64 = if op == "<" || op == "<=" { 0xC8 } else { 0xC1 }
+            bs(mut g.a, [0x66, 0x0F, 0x2E, mr, 0x0F, cc, 0xC0])
+            al_to_num(mut g)
+            movsd_store(mut g.a, 0, sr)
+            place(mut g.a, l_done)
+            movsd_load(mut g.a, 0, sr)
+            return TB
         } else if !(op == "+" && (ta == TS || tb == TS)) {
             // order: the boxes must hold numbers
             if tb == TA {

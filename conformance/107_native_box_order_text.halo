@@ -1,0 +1,14 @@
+# 107: < <= > >= with a value known only while running: two texts compare by their bytes, as in
+# xampl run; otherwise the left side must be a number (looked at first), then the right
+#! native
+#! out true false true true false true
+#! out X0300 right side of < should be a number but is str
+#! out X0300 left side of < should be a number but is nil
+#! out X0300 left side of <= should be a number but is str
+#! stop X0300
+mem m(k) { ^ [nil, "a", true, 3, 2.5, [1, 2]][k] }
+say(m(1) < "b", "b" < m(1), m(1) >= "a", m(1) <= "a", m(1) < m(1), m(3) > 2)
+bach { say(m(3) < "b") } or e { say(e.code, e.msg) }
+bach { say(m(0) < m(1)) } or e { say(e.code, e.msg) }
+bach { say("b" <= m(3)) } or e { say(e.code, e.msg) }
+say(m(5) < "a")
