@@ -100,5 +100,22 @@ check("a native exe has ASLR, high-entropy addresses, NX and no written-and-run 
 r <- cmd([x, "pe", x])
 check("the engine itself has the same armour", r[0] == 0 && "nx yes" in r[1])
 
-say("tests: " + (24 - fails) + " passed, " + fails + " failed")
+g := "attack-out/g.rite"
+fwrite(g, "nest(\"attack-out/box\")\nguard([\"attack-out/box\"], [\"git\"], false)\nfwrite(\"attack-out/box/a.txt\", \"hi\")\nsay(fread(\"attack-out/box/a.txt\"))\nsay(fread(\"attack-out/box/../../README.md\"))\n")
+r <- cmd([x, g])
+check("guard: inside the box works, .. out of it is X0304", r[1] == "hi\n" && "X0304" in r[2])
+fwrite(g, "guard([\"attack-out\"], [\"git\"], true)\nsay(cmd([\"git\", \"--version\"])[0])\ncmd([\"powershell\", \"-c\", \"echo\"])\n")
+r <- cmd([x, g])
+check("guard: an allowed program runs, any other is X0304", r[1] == "0\n" && "X0304" in r[2])
+fwrite(g, "guard([\"attack-out\"], [], false)\nlink(\"127.0.0.1\", 80)\n")
+r <- cmd([x, g])
+check("guard: net false shuts the network words", "network is shut" in r[2])
+fwrite(g, "guard([\"attack-out/box\"], [], false)\nguard([\"attack-out\"], [], false)\n")
+r <- cmd([x, g])
+check("guard: a second guard cannot widen", "can only narrow" in r[2])
+fwrite(f, "guard([\"x\"], [], false)\n")
+r <- cmd([x, "run", "--interp", f])
+check("guard outside a .rite file is X0303", "X0303" in r[2])
+
+say("tests: " + (29 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
