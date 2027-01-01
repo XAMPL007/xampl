@@ -74,6 +74,7 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
     let use_cache = true
     let timing = false
     let grip = false
+    let interp = false
     let path = ""
     let rargs: Vec<str> = []
     let start: u64 = if mode == a[0] { 1 } else { 0 }
@@ -82,6 +83,7 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
         else if a[i] == "--no-cache" { use_cache = false }
         else if a[i] == "--time" { timing = true }
         else if a[i] == "--grip" && path == "" { grip = true }
+        else if a[i] == "--interp" && path == "" { interp = true }
         else if path == "" { path = a[i].clone() }
         else { rargs.push(a[i].clone()) }
     }
@@ -95,7 +97,68 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
         report_errors(pr.errs, pr.files, json, "")?
         return 1
     }
+    // tez (तेज़, quick): a plain run of a program the native writer takes is built once (kept by a
+    // fingerprint of its source and of this engine) and run as a native program; anything else,
+    // and any run that stops with an error, goes to the interpreter, so what is printed is the same
+    if mode == "run" && !json && !grip && !interp && rargs.len() == 0 && !path.ends_with(".rite") {
+        let t = tez_run(path, pr.clone())?
+        if t != 255 { return t }
+    }
     run_program(pr, mode == "test", json, rargs, grip)?
+}
+
+// 255 = not run natively (the caller runs the interpreter)
+pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    if (std.os.env("XAMPL_INTERP") ?? "") != "" { return 255 }
+    let all: Vec<u8> = []
+    all.push_u64_le(BUILD_STAMP)
+    for f in pr.files {
+        let rb: Option<Vec<u8>> = try std.sys.Fs.read(f)
+        let b = rb ?? []
+        all.push_u64_le(b.len())
+        for x in b { all.push(x) }
+    }
+    let h = mudra_of(all)
+    let dir = std.os.env("XAMPL_CACHE") ?? ""
+    if dir == "" {
+        let la = std.os.env("LOCALAPPDATA") ?? ""
+        dir = if la != "" { "$la/xampl/cache" } else { ".xampl-cache" }
+    }
+    dir = "$dir/tez"
+    // one kept build per program file: <file fingerprint>-<source fingerprint>
+    let full: Option<str> = try std.sys.Fs.resolve(path)
+    let pf = mudra_of(std.bytes.of_str(full ?? path.clone()))
+    let exe = "$dir/$pf-$h.exe"
+    let no = "$dir/$pf-$h.no"
+    if std.sys.Fs.exists(no) ?? false { return 255 }
+    if !(std.sys.Fs.exists(exe) ?? false) {
+        let _ = try std.sys.Fs.make_dir_all(dir)
+        let old: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(dir)
+        if old is .Some(es) {
+            for x in es { if x.name.starts_with("$pf-") { let _ = try std.sys.Fs.remove("$dir/${x.name}") } }
+        }
+        let kf = add_kut(mut pr)
+        let r = try compile_native(pr.nodes.clone(), pr.root, false, kf)
+        match r {
+            .Ok(bytes) => {
+                let tmp = "$exe.part"
+                let w = try std.sys.Fs.write(tmp, bytes)
+                if w is .Err(_) { return 255 }
+                let m = try std.sys.Fs.rename(tmp, exe)
+                if m is .Err(_) { return 255 }
+            },
+            .Err(_) => {
+                let _ = try std.sys.Fs.write(no, std.bytes.of_str("not native\n"))
+                return 255
+            },
+        }
+    }
+    let c = std.sys.command(exe)
+    let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+    let o = r ?? { return 255 }
+    if exit_num(o.status) != 0.0 { return 255 }
+    std.sys.Stdio.write_out(std.bytes.of_str(o.stdout))?
+    0
 }
 
 pub fn report_errors(errs: Vec<XErr>, files: Vec<str>, json: bool, extra: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
