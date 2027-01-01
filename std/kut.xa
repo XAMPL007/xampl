@@ -604,7 +604,7 @@ pro "math core" {
 # builds they cost nothing: the compiler only changes the type, and kosh_raw(name) takes the kosh
 # out of the name, so these words never read a name again after it). Keys keep their order.
 
-#: the kosh p as its list [key, value, key, value, ...]
+#: the kosh p as its list [key, value, key, value, ...] (an odd length: item 0 is its index)
 mem kosh_raw(p) {
     xs := []
     rep k in keys(p) {
@@ -614,10 +614,10 @@ mem kosh_raw(p) {
     ^ xs
 }
 
-#: the list [key, value, key, value, ...] as a kosh
+#: the list [key, value, key, value, ...] as a kosh (an index at item 0 is left out)
 mem kosh_mk(xs) {
     p := {}
-    i := 0
+    i := len(xs) % 2
     rep i < len(xs) {
         p[xs[i]] <- xs[i + 1]
         i <- i + 2
@@ -625,54 +625,116 @@ mem kosh_mk(xs) {
     ^ p
 }
 
+#: a number for text k, the same every run (where its key starts looking in an index)
+mem kosh_h(k: str) -> num {
+    h := 5381
+    n := len(k)
+    i := 0
+    rep i < n {
+        h <- (h * 33 + ank(k, i)) % 16777213
+        i <- i + 1
+    }
+    ^ h
+}
+
+#: a kosh of 16 keys or more keeps an index at item 0: a tensor of m places (a power of two, at
+#: least twice the keys), each 0 or the item where a key stands; a key looks from kosh_h(k) % m on
+#: pairs xs (from item o) as a list with a fresh index in front
+mem kosh_ix(xs, o) {
+    np := (len(xs) - o) / 2
+    m := 32
+    rep m < np * 2 { m <- m * 2 }
+    t := zeros(m)
+    i := o
+    rep i < len(xs) {
+        j := kosh_h("" + xs[i]) % m
+        rep t[j] != 0 { j <- (j + 1) % m }
+        t[j] <- i - o + 1
+        i <- i + 2
+    }
+    ys := [t]
+    i <- o
+    rep i < len(xs) {
+        ys <- push(ys, xs[i])
+        ys <- push(ys, xs[i + 1])
+        i <- i + 2
+    }
+    ^ ys
+}
+
+#: where key k stands in the pairs xs, or -1
+mem kosh_at(xs, k: str) -> num {
+    n := len(xs)
+    on n % 2 == 0 {
+        i := 0
+        rep i < n {
+            on xs[i] == k { ^ i }
+            i <- i + 2
+        }
+        ^ -1
+    }
+    m := len(xs[0])
+    j := kosh_h(k) % m
+    rep true {
+        q := xs[0][j]
+        on q == 0 { ^ -1 }
+        on xs[q] == k { ^ q }
+        j <- (j + 1) % m
+    }
+    ^ -1
+}
+
 #: the value at key k, or nil
 mem kosh_get(p, k: str) {
     xs := kosh_raw(p)
-    i := 0
-    rep i < len(xs) {
-        on xs[i] == k { ^ xs[i + 1] }
-        i <- i + 2
-    }
-    ^ nil
+    i := kosh_at(xs, k)
+    on i < 0 { ^ nil }
+    ^ xs[i + 1]
 }
 
 #: p with key k set to v (added at the end when new)
 mem kosh_put(p, k: str, v) {
     xs := kosh_raw(p)
-    i := 0
-    rep i < len(xs) {
-        on xs[i] == k {
-            xs[i + 1] <- v
-            ^ kosh_mk(xs)
-        }
-        i <- i + 2
+    i := kosh_at(xs, k)
+    on i >= 0 {
+        xs[i + 1] <- v
+        ^ kosh_mk(xs)
     }
     xs <- push(xs, k)
     xs <- push(xs, v)
+    n := len(xs)
+    on n % 2 == 0 {
+        on n >= 32 { ^ kosh_mk(kosh_ix(xs, 0)) }
+        ^ kosh_mk(xs)
+    }
+    m := len(xs[0])
+    on (n - 1) > m { ^ kosh_mk(kosh_ix(xs, 1)) }
+    j := kosh_h(k) % m
+    rep xs[0][j] != 0 { j <- (j + 1) % m }
+    # the index is taken out of the list first, so its change needs no copy
+    t := xs[0]
+    xs[0] <- 0
+    t[j] <- n - 2
+    xs[0] <- t
     ^ kosh_mk(xs)
 }
 
 #: does p have key k
 mem kosh_has(p, k: str) -> bool {
-    xs := kosh_raw(p)
-    i := 0
-    rep i < len(xs) {
-        on xs[i] == k { ^ true }
-        i <- i + 2
-    }
-    ^ false
+    ^ kosh_at(kosh_raw(p), k) >= 0
 }
 
 #: how many keys p has
 mem kosh_len(p) -> num {
-    ^ len(kosh_raw(p)) / 2
+    xs := kosh_raw(p)
+    ^ floor(len(xs) / 2)
 }
 
 #: the keys of p, in order
 mem kosh_keys(p) {
     xs := kosh_raw(p)
     out := []
-    i := 0
+    i := len(xs) % 2
     rep i < len(xs) {
         out <- push(out, "" + xs[i])
         i <- i + 2
@@ -684,7 +746,7 @@ mem kosh_keys(p) {
 mem kosh_drop(p, k: str) {
     xs := kosh_raw(p)
     out := []
-    i := 0
+    i := len(xs) % 2
     rep i < len(xs) {
         on xs[i] != k {
             out <- push(out, xs[i])
@@ -692,6 +754,7 @@ mem kosh_drop(p, k: str) {
         }
         i <- i + 2
     }
+    on len(out) >= 32 { ^ kosh_mk(kosh_ix(out, 0)) }
     ^ kosh_mk(out)
 }
 
@@ -699,12 +762,11 @@ mem kosh_drop(p, k: str) {
 mem kosh_eq(a, b) -> bool {
     xs := kosh_raw(a)
     ys := kosh_raw(b)
-    on len(xs) != len(ys) { ^ false }
-    i := 0
+    on floor(len(xs) / 2) != floor(len(ys) / 2) { ^ false }
+    i := len(xs) % 2
     rep i < len(xs) {
-        j := 0
-        rep j < len(ys) && ys[j] != xs[i] { j <- j + 2 }
-        on j >= len(ys) || ys[j + 1] != xs[i + 1] { ^ false }
+        j := kosh_at(ys, "" + xs[i])
+        on j < 0 || ys[j + 1] != xs[i + 1] { ^ false }
         i <- i + 2
     }
     ^ true
@@ -734,9 +796,10 @@ mem kosh_key(k: str) -> str {
 mem kosh_show(p) -> str {
     xs := kosh_raw(p)
     s := "{"
-    i := 0
+    o := len(xs) % 2
+    i := o
     rep i < len(xs) {
-        on i > 0 { s <- s + ", " }
+        on i > o { s <- s + ", " }
         s <- s + kosh_key("" + xs[i]) + ": " + kosh_item(xs[i + 1])
         i <- i + 2
     }
@@ -1103,9 +1166,10 @@ mem kut_json(x) -> str {
     on k == 6 {
         ys := kosh_raw(v)
         out := "{"
-        i := 0
+        o := len(ys) % 2
+        i := o
         rep i < len(ys) {
-            on i > 0 { out <- out + "," }
+            on i > o { out <- out + "," }
             out <- out + kosh_item("" + ys[i]) + ":" + kut_json(ys[i + 1])
             i <- i + 2
         }
