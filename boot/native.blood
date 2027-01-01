@@ -85,7 +85,9 @@ priv const D_BCODE: u64 = 352
 // the line of the program's own call into a std/kut.xa word (a stop inside the word is shown at
 // that line, as xampl run, whose words are built in, shows it)
 priv const D_ULINE: u64 = 360
-priv const D_GLOBALS: u64 = 368
+// seed/rand's splitmix64 state, kept as state xor 1 (so the zeroed start is state 1, as xampl run)
+priv const D_RNG: u64 = 368
+priv const D_GLOBALS: u64 = 376
 
 // a sure type's kind in xampl run's words (nil num bool str list tensor kosh)
 pub fn run_kind(t: u8) -> str {
@@ -272,12 +274,29 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         if pass >= 12 { fail err(1, "the kinds of values never settle (a list that holds itself, nested deeper each time?): not native yet, use xampl run") }
     }
     // anything still unknown: parameters become num, results become nothing
+    let fixedup = false
     for nm in g.fn_names.clone() {
         let pts = g.fn_pty.lookup(nm) ?? []
         let fixed: Vec<u8> = []
-        for t in pts { fixed.push(if t == TU { TN } else { t }) }
+        for t in pts {
+            if t == TU { fixedup = true }
+            fixed.push(if t == TU { TN } else { t })
+        }
         g.fn_pty.insert(nm.clone(), fixed)
-        if (g.fn_ret.lookup(nm) ?? TU) == TU { g.fn_ret.insert(nm.clone(), TV) }
+        if (g.fn_ret.lookup(nm) ?? TU) == TU {
+            g.fn_ret.insert(nm.clone(), TV)
+            fixedup = true
+        }
+    }
+    // those kinds settle the rest again (a name given a call's missing value becomes nil's box)
+    if fixedup {
+        loop {
+            g.changed = false
+            gen_program(mut g, root)?
+            pass += 1
+            if !g.changed { break }
+            if pass >= 24 { fail err(1, "the kinds of values never settle (a list that holds itself, nested deeper each time?): not native yet, use xampl run") }
+        }
     }
     g.last = true
     let entry = gen_program(mut g, root)?
@@ -1734,7 +1753,12 @@ pub fn coerce_words(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
 pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     if from == to || to == TU || from == TU { return }
     if to == TA {
-        if from == TV { return }
+        if from == TV {
+            // no value as a box: nil
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return
+        }
         g.max_out = std.num.max(g.max_out, 32)
         sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
         bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
@@ -2526,6 +2550,36 @@ pub fn index_num(mut g: Gen, ti: u8, line: u64) {
     emit_fail(mut g, line, rd_str(mut g.a, "index should be a number but is ${run_kind(ti)}"), "X0300")
 }
 
+// mov rdx, v
+pub fn mov_rdx_imm(mut g: Gen, v: u64) {
+    bs(mut g.a, [0x48, 0xBA])
+    for i in 0..8 { b1(mut g.a, v >> (8 * i)) }
+}
+
+// the number in xmm0 as a whole 64-bit word in rax, as xampl run's u64_sat: below 1 or not a
+// number gives 0, 2^64 or more gives 2^64 - 1, else the part before the point
+pub fn u64_sat_rax(mut g: Gen) {
+    let l_done = new_label(mut g.a)
+    let l_big = new_label(mut g.a)
+    let l_max = new_label(mut g.a)
+    bs(mut g.a, [0x31, 0xC0])
+    sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, g.c_one)
+    jcc(mut g.a, 2, l_done)
+    sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, rd_f64(mut g.a, 18446744073709551616.0))
+    jcc(mut g.a, 3, l_max)
+    sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, rd_f64(mut g.a, 9223372036854775808.0))
+    jcc(mut g.a, 3, l_big)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_max)
+    bs(mut g.a, [0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF])
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_big)
+    sse_rip(mut g.a, 0xF2, 0x5C, 0, SEC_RDATA, rd_f64(mut g.a, 9223372036854775808.0))
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x0F, 0xBA, 0xF8, 0x3F])
+    place(mut g.a, l_done)
+}
+
 pub fn math1_code(n: str) -> f64 {
     match n {
         "sqrt" => 1.0, "abs" => 2.0, "floor" => 3.0, "round" => 4.0, "exp" => 5.0, "ln" => 6.0,
@@ -2569,6 +2623,12 @@ pub fn al_to_num(mut g: Gen) {
 // value of type t in xmm0 -> text pointer in xmm0
 pub fn to_text(mut g: Gen, t: u8) {
     if t == TS { return }
+    // no value (a memory that gives none, seed) shows as nil, as xampl run
+    if t == TV {
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.s_nil)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        return
+    }
     if t == TK && g.fn_label.contains("kosh_show") {
         let sk = new_slot(mut g)
         movsd_store(mut g.a, 0, sk)
@@ -2670,7 +2730,11 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 if h != TU { ty = join(ty, h) }
                 coerce(mut g, t, ty, "'${nd.text}'", nd.line)
             }
-            if ty == TV && g.last { fail err(nd.line, "'${nd.text}' gets nothing (that call returns no value)") }
+            // a call that gives no value keeps nil, as xampl run (in a box)
+            if ty == TV {
+                coerce(mut g, TV, TA, "", nd.line)
+                ty = TA
+            }
             if g.in_main && g.sc_disp.len() == 1 {
                 let off = if g.g_off.lookup(nd.text) is .Some(o) { o } else {
                     let o = g.g_next
@@ -2907,7 +2971,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             place(mut g.a, l_ok)
         },
         "expr" => {
-            let t = gen_expr(mut g, nd.kids[0])?
+            let en = g.nodes[nd.kids[0]].clone()
+            let t = if en.kind == "call" { gen_call(mut g, en)? } else { gen_expr(mut g, nd.kids[0])? }
             drop_x0(mut g, t)
         },
         _ => fail err(nd.line, "'${nd.kind}' is not available in native builds yet"),
@@ -3033,7 +3098,15 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             TN
         },
         "bin" => gen_bin(mut g, nd)?,
-        "call" => gen_call(mut g, nd)?,
+        "call" => {
+            // a call used as a value that gives none is nil, as xampl run (a box); statements
+            // call gen_call themselves and skip this
+            let t = gen_call(mut g, nd)?
+            if t == TV {
+                coerce(mut g, TV, TA, "", nd.line)
+                TA
+            } else { t }
+        },
         "arr" => gen_arr(mut g, nd, n)?,
         "index" => gen_index(mut g, nd)?,
         "kosh" => {
@@ -4296,7 +4369,10 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             if !is_list(tl) && tl != TU && g.last { fail err(line, "push needs a list, not ${tname(tl)}") }
             let sl = new_slot(mut g)
             movsd_store(mut g.a, 0, sl)
-            let tv = gen_expr(mut g, nd.kids[2])?
+            let tv0 = gen_expr(mut g, nd.kids[2])?
+            // an item from a call that gives no value is nil (a box)
+            if tv0 == TV { coerce(mut g, TV, TA, "", line) }
+            let tv = if tv0 == TV { TA } else { tv0 }
             let lt = if is_list(tl) { tl } else { TL }
             let r = join(lt, tv + TL)
             if r != lt && lt != TL {
@@ -4567,6 +4643,55 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             bs(mut g.a, [0x89, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
             TN
         },
+        "seed" => {
+            // the state becomes (the number as a whole word) * 2 + 1, wrapping, as xampl run
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            num_arg_run(mut g, t, "seed's number", line)
+            u64_sat_rax(mut g)
+            bs(mut g.a, [0x48, 0x8D, 0x44, 0x00, 0x01, 0x48, 0x83, 0xF0, 0x01])
+            rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_RNG)
+            movsd_rd(mut g.a, 0, g.c_zero)
+            TV
+        },
+        "rand" => {
+            // splitmix64, the same numbers as xampl run for the same seed
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            num_arg_run(mut g, t, "rand's limit", line)
+            let l_bad = new_label(mut g.a)
+            let l_go = new_label(mut g.a)
+            let l_big = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, g.c_one)
+            jcc(mut g.a, 2, l_bad)
+            jmp(mut g.a, l_go)
+            place(mut g.a, l_bad)
+            emit_fail(mut g, line, rd_str(mut g.a, "rand needs a limit of 1 or more"), "X0407")
+            place(mut g.a, l_go)
+            u64_sat_rax(mut g)
+            bs(mut g.a, [0x48, 0x89, 0xC1])
+            rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, D_RNG)
+            bs(mut g.a, [0x48, 0x83, 0xF0, 0x01])
+            mov_rdx_imm(mut g, 11400714819323198485)
+            bs(mut g.a, [0x48, 0x01, 0xD0, 0x49, 0x89, 0xC0, 0x49, 0x83, 0xF0, 0x01])
+            rip_op(mut g.a, [0x4C, 0x89], 0, SEC_DATA, D_RNG)
+            bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 30, 0x48, 0x31, 0xD0])
+            mov_rdx_imm(mut g, 13787848793156543929)
+            bs(mut g.a, [0x48, 0x0F, 0xAF, 0xC2, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 27, 0x48, 0x31, 0xD0])
+            mov_rdx_imm(mut g, 10723151780598845931)
+            bs(mut g.a, [0x48, 0x0F, 0xAF, 0xC2, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 31, 0x48, 0x31, 0xD0])
+            // z % limit, then the remainder as a number (rounded to nearest past 2^63)
+            bs(mut g.a, [0x31, 0xD2, 0x48, 0xF7, 0xF1, 0x48, 0x85, 0xD2])
+            jcc(mut g.a, 8, l_big)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC2])
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_big)
+            bs(mut g.a, [0x48, 0x89, 0xD0, 0x48, 0xD1, 0xE8, 0x83, 0xE2, 0x01, 0x48, 0x09, 0xD0,
+                         0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0xF2, 0x0F, 0x58, 0xC0])
+            place(mut g.a, l_done)
+            TN
+        },
         "pow" | "min" | "max" => {
             need_n(nargs, 2, name, line)?
             // both values are worked out first, then looked at in order, in run's words
@@ -4612,7 +4737,10 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     let et = TU
     let kinds: Vec<u8> = []
     for i in 0..n {
-        let t = gen_expr(mut g, nd.kids[i])?
+        let t0 = gen_expr(mut g, nd.kids[i])?
+        // an item from a call that gives no value is nil (a box)
+        if t0 == TV { coerce(mut g, TV, TA, "", nd.line) }
+        let t = if t0 == TV { TA } else { t0 }
         kinds.push(t)
         et = join(et, t)
         if h != TU { coerce(mut g, t, h, "an item", nd.line) }

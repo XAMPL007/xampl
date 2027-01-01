@@ -1,0 +1,32 @@
+# 113: seed and rand are native, the same splitmix64 numbers as xampl run (a number as a whole word:
+# below 1 or not a number gives 0, 2^64 or more gives 2^64 - 1); a call that gives no value used
+# as a value is nil natively too (it was 0, a crash, or a build refusal)
+#! native
+#! out [[5, 0, 7.91183929028289e18, 8.19698075382178e18, 1, 4.849545566009755e18], [3, 0, 1.3073870926009377e18, 1.3441540447154857e18, 0, 2.51285819535598e18], [1, 0, 3.3961615326853894e17, 3.9830183039187267e18, 0, 7.586508564247088e18], [5, 0, 7.91183929028289e18, 8.19698075382178e18, 1, 4.849545566009755e18], [8, 0, 4.292726422858613e18, 1.8324886971748006e18, 1, 7.020995479949754e18], [6, 0, 4.048727598324417e18, 7.862637804313478e18, 0, 5.989134109488233e18], [0, 0, 7.566903737084247e18, 1.6240384997860198e19, 0, 3.08481782684647e18], [6, 0, 4.048727598324417e18, 7.862637804313478e18, 0, 5.989134109488233e18], [3, 0, 2.0359600452472983e18, 1.0364930656079237e19, 0, 2.926515993940734e18]]
+#! out 4970627 nil 2
+#! out X0407 rand needs a limit of 1 or more
+#! out X0407 rand needs a limit of 1 or more
+#! out X0300 seed's number should be a number but is str
+#! out 65
+#! out nil [1, nil] [nil] {k: nil} [nil] nil true anil
+mem f() { x := 1 }
+out := []
+rep sd in [0, 1, 7, -3, 2.7, 1e30, 9007199254740993, 18446744073709551616, 12345678901234567890] {
+    seed(sd)
+    out <- push(out, [rand(10), rand(1), rand(1e19), rand(1e300), rand(2.9), rand(9223372036854775808)])
+}
+say(out)
+s := 0
+rep i in 0..10000 { s <- s + rand(1000) }
+say(s, seed(3), rand(5))
+bach { rand(0.99) } or e { say(e.code, e.msg) }
+bach { rand(sqrt(-1)) } or e { say(e.code, e.msg) }
+bach { seed("a") } or e { say(e.code, e.msg) }
+seed(sqrt(-1))
+say(rand(100))
+x := 1
+x <- f()
+xs := [1]
+xs <- push(xs, f())
+mem g(v) { ^ [v] }
+say(x, xs, [f()], {k: f()}, g(f()), kind(f()), f() == nil, "a" + f())

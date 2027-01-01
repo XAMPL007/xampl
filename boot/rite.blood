@@ -505,20 +505,20 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
         },
         "seed" => {
             need(args, 1, name, line)?
-            e.rng = as_num(args[0].clone(), "seed's number", line)?.to_u64() * 2 + 1
+            e.rng = std.u64.wrapping_add(std.u64.wrapping_mul(u64_sat(as_num(args[0].clone(), "seed's number", line)?), 2), 1)
             Val.Nil
         },
         "rand" => {
             need(args, 1, name, line)?
             let n = as_num(args[0].clone(), "rand's limit", line)?
-            if n < 1.0 { fail err(line, "rand needs a limit of 1 or more") }
+            if !(n >= 1.0) { fail err(line, "rand needs a limit of 1 or more") }
             // splitmix64: the same seed always gives the same numbers
             e.rng = std.u64.wrapping_add(e.rng, 0x9E3779B97F4A7C15)
             let z = e.rng
             z = std.u64.wrapping_mul(z ^ (z >> 30), 0xBF58476D1CE4E5B9)
             z = std.u64.wrapping_mul(z ^ (z >> 27), 0x94D049BB133111EB)
             z = z ^ (z >> 31)
-            Val.Num((z % n.to_u64()).to_f64())
+            Val.Num((z % u64_sat(n)).to_f64())
         },
         "cmds" => {
             need(args, 1, name, line)?
@@ -862,4 +862,12 @@ pub fn mudra_of(b: [u8]) -> u64 {
     let h: u64 = 14695981039346656037
     for c in b { h = (h ^ c.to_u64()) * 1099511628211 }
     h
+}
+
+// a number as a whole 64-bit word, the same on every machine (native builds do this too): the
+// part before the point; below 0 or not a number gives 0, 2^64 or more gives 2^64 - 1
+pub fn u64_sat(x: f64) -> u64 {
+    if !(x >= 1.0) { return 0 }
+    if x >= 18446744073709551616.0 { return 18446744073709551615 }
+    x.to_u64()
 }

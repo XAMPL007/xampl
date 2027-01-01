@@ -168,7 +168,7 @@ Cases, guards, sut and roles are native too (a role value that must be worked ou
 
 Supported: numbers, bools, text, `nil`, `:=`/`<-`, memories, recursion, top-level values,
 `on/or/el`, `rep` (over ranges, lists, a kosh's keys, a text's letters), the math built-ins,
-`say str len`, `ok`, `pro`, `dosh`, `in`, lists (`[a, b]`, `xs[i]`, `t[i] <- v`, `push`, nested,
+`say str len seed rand`, `ok`, `pro`, `dosh`, `in`, lists (`[a, b]`, `xs[i]`, `t[i] <- v`, `push`, nested,
 mixed values too) and koshes (`{k: v}`, `p.k`, `p[k]`, `p.a.b <- v`, `keys has drop`, `==`).
 A value whose kind is known only while running (a mixed list, a name given a number and then a
 text, `nil`) lives in a box and is checked when used: `left side of + should be a number but is
