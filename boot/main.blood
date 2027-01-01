@@ -46,7 +46,7 @@ pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str(s))?
 }
 
-pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
+pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
     let a = std.os.args()
     if a.len() == 0 || a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
         out(usage())?
@@ -252,7 +252,7 @@ pub fn check_cmd(path: str, json: bool, use_cache: bool, timing: bool) -> u8 nee
     1
 }
 
-pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
+pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool) -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
     let files = pr.files.clone()
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
     e.rite = files.len() > 0 && files[0].ends_with(".rite")

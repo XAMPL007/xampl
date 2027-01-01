@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" | "guard" | "gupt" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "kal" | "args" | "bye" | "guard" | "gupt" => true,
         _ => false,
     }
 }
@@ -208,7 +208,7 @@ pub fn guard_check(e: Env, name: str, args: Vec<Val>, line: u64) needs { std.sys
 }
 
 // a system word, timed as one crossing of its junction (a batch counts once per program)
-pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     if name == "guard" {
         if !e.rite {
             let x = err(line, "'guard' is a system word: it works only in .rite files")
@@ -253,7 +253,7 @@ pub fn started_badly(v: Val) -> bool {
     }
 }
 
-pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     if is_sys_word(name) && !e.rite {
         let x = err(line, "'$name' is a system word: it works only in .rite files")
         x.code = "X0303"
@@ -590,6 +590,14 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             need(args, 0, name, line)?
             Val.Num((std.perf.now_ns() / 1000).to_f64() / 1000.0)
         },
+        "kal" => {
+            // काल: the calendar clock, [seconds since 1970-01-01 UTC, this place's offset from UTC
+            // in seconds]; the calendar itself is worked out in std/date (Xampl)
+            need(args, 0, name, line)?
+            let w = std.sys.Clock.wall()
+            let z = std.sys.Clock.zone_offset(w) catch { _ => 0 }
+            Val.List([Val.Num(w.ns.to_f64() / 1000000000.0), Val.Num(z.to_f64())])
+        },
         "args" => {
             need(args, 0, name, line)?
             text_list(e.args.clone())
@@ -614,7 +622,7 @@ pub fn is_rite_word(name: str) -> bool {
 // run (or test) a program inside this one, as `xampl run` / `xampl test` would, with no new
 // program started: [exit code, output, error output, milliseconds]. The program gets no system
 // words, whatever its name, so a script cannot be tricked into running one with more power.
-pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
+pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
     let t0 = std.perf.now_ns()
     let pr = load_program(path, false)
     if pr.errs.len() > 0 {
@@ -640,7 +648,7 @@ pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Stdio, std.sys.
 }
 
 // run a loaded program's top level in e; the error that stopped it, if any
-pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
+pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
     let top = e.nodes[root].kids.clone()
     for k in top {
         if e.nodes[k].kind == "fn" { add_case(mut e, k) }
