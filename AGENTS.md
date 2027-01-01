@@ -101,7 +101,7 @@ pro area(w, h) -> r {       # a promise about every call of area (its values, it
 - A promise (`pro NAME(a, b) -> r { ok ... }`) names each value of memory NAME and its result.
   `xampl test` and `xampl run --strict` check it after every call (not from inside a promise);
   a broken one stops with the call as it happened: `X0910 ... area(10, 1) gave -1, assertion
-  failed at line 6`. A plain run and a native build skip promises (no cost). `check` knows the
+  failed at line 6`. A plain run and a native build skip promises (no cost); a native `build --test` refuses them (X0500), so `xampl test` is where they are kept. `check` knows the
   names and that NAME is a memory taking that many values.
 
 - Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`, lists `["a", 1]`, koshes `{x: 1}`,
