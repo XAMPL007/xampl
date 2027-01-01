@@ -1,0 +1,13 @@
+# 88: randn in a native build gives the very numbers xampl run gives (the same 64-bit LCG, kept
+# exact in 16-bit pieces); the seed must be a whole number 0..2^53 (a huge one trapped before)
+#! native
+#! out [0.1354907586534391, -0.7772610182936738, 1.4654583387642501, 0.2882791629622478, 1.4968195345175281]
+#! out [] [] 7
+#! out -2.4296708190671183 true
+#! stop X0300
+say(randn(5, 3))
+say(randn(0, 1), randn(-2, 1), len(randn(7, 2)))
+ys := randn(999, 9007199254740992)
+zs := randn(4, 65535)
+say(ys[998], zs[0] != randn(4, 65536)[0])
+say(randn(3, 1e300))

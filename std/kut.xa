@@ -1192,3 +1192,54 @@ mem guptbytes(n: num) {
     rep i in 0..n { out <- push(out, kut_rnd8()) }
     ^ out
 }
+
+#: randn(n, seed) for a native build: normal(0, 1) samples, Box-Muller over the same 64-bit LCG as
+#: xampl run (state * 6364136223846793005 + 1442695040888963407, mod 2^64), the state kept as four
+#: 16-bit pieces so every step is exact in ordinary numbers
+mem randn(n: num, seed: num) {
+    on n > 100000000 { dosh("randn: at most 100000000 values") }
+    on seed != floor(seed) || seed < 0 || seed > 9007199254740992 { dosh("randn seed should be a whole number 0..9007199254740992") }
+    k := 0
+    on n >= 1 { k <- floor(n) }
+    # seed + 1 added on the pieces (seed + 1 itself is not exact at 2^53)
+    st := [seed % 65536 + 1, floor(seed / 65536) % 65536, floor(seed / 4294967296) % 65536, floor(seed / 281474976710656)]
+    rep i in 0..3 {
+        on st[i] == 65536 {
+            st[i] <- 0
+            st[i + 1] <- st[i + 1] + 1
+        }
+    }
+    st <- kut_lcg(st)
+    out := []
+    rep len(out) < k {
+        st <- kut_lcg(st)
+        u1 := kut_unit(st)
+        st <- kut_lcg(st)
+        u2 := kut_unit(st)
+        r := sqrt(0 - 2 * ln(u1))
+        out <- push(out, r * cos(2 * PI * u2))
+        on len(out) < k { out <- push(out, r * sin(2 * PI * u2)) }
+    }
+    ^ out
+}
+
+#: one step of randn's LCG on a state of four 16-bit pieces (lowest first)
+mem kut_lcg(s) {
+    r0 := s[0] * 32557
+    r1 := s[0] * 19605 + s[1] * 32557
+    r2 := s[0] * 62509 + s[1] * 19605 + s[2] * 32557
+    r3 := s[0] * 22609 + s[1] * 62509 + s[2] * 19605 + s[3] * 32557
+    c := r0 + 33103
+    l0 := c % 65536
+    c <- floor(c / 65536) + r1 + 63335
+    l1 := c % 65536
+    c <- floor(c / 65536) + r2 + 31614
+    l2 := c % 65536
+    c <- floor(c / 65536) + r3 + 5125
+    ^ [l0, l1, l2, c % 65536]
+}
+
+#: the state's top 53 bits as a number in (0, 1), as xampl run's unit
+mem kut_unit(s) -> num {
+    ^ (s[3] * 137438953472 + s[2] * 2097152 + s[1] * 32 + floor(s[0] / 2048) + 0.5) / 9007199254740992
+}
