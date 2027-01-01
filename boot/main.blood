@@ -66,6 +66,9 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     if a[0] == "lore" {
         return lore_cmd(a)?
     }
+    if a[0] == "tokens" && a.len() >= 2 {
+        return tokens_cmd(a[1], a.len() >= 3 && a[2] == "--time")?
+    }
     if a[0] == "speed" && a.len() >= 2 {
         return speed_cmd(a[1])?
     }
@@ -500,6 +503,33 @@ pub fn stack_cmd(path: str, mb: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
     let v: u64 = n * 1048576
     for i in 0..8 { b[pe + 24 + 72 + i] = ((v >> (8 * i)) & 0xFF).to_u8() }
     std.sys.Fs.write(path, b)?
+    0
+}
+
+// xampl tokens FILE [--time]: the reader's tokens, one "kind start end line" a line (the lexer
+// written in Xampl, std/pada, must give exactly these); --time: the best of 9 lexes in us
+pub fn tokens_cmd(path: str, timing: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let text = read_src(path)?
+    if timing {
+        let best: u64 = 18446744073709551615
+        for _ in 0..9 {
+            let t0 = std.perf.now_ns()
+            let g = new_front([], 0)
+            lex_front(mut g, text)
+            best = std.num.min(best, std.perf.now_ns() - t0)
+        }
+        out("${best / 1000}\n")?
+        return 0
+    }
+    let f = new_front([], 0)
+    let ok = lex_front(mut f, text)
+    let o = ""
+    if ok {
+        for t in 0..f.tk.len() - 4 { o.push("${f.tk[t]} ${f.ts[t]} ${f.te[t]} ${f.tline[t]}\n") }
+    } else {
+        o.push("error ${f.errs[0].line & 4294967295}\n")
+    }
+    out(o)?
     0
 }
 

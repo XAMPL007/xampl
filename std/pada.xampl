@@ -1,0 +1,191 @@
+# std/pada: Xampl's reader (the lexer) written in Xampl itself (mend 7b, self-hosting step 1).
+# पद (pada): a word. pada(t) gives the tokens of source t as four lists, kinds, starts, ends
+# and lines, the same tokens the Blood reader makes (`xampl tokens FILE` prints those); it is
+# taken into the engine only when it is also faster (see tests/pada.rite).
+# Kinds: 1 number 2 text 3 name 4 #: note; words 10 mem 11 rem 12 on 13 or 14 el 15 rep 16 in
+# 17 pro 18 ok 19 true 20 false 21 nil 22 sut 23 bach; ( ) { } [ ] , : ; 30-38;
+# + - * / % < > <= >= == != && || ! := <- ^ -> .. . 40-59.
+
+#: the kind of the name of n bytes at s in t: a word's kind, or 3 for a plain name
+mem pada_word(t: str, s: num, n: num) -> num {
+    c0 := ank(t, s)
+    on n == 2 {
+        c1 := ank(t, s + 1)
+        on c0 == 111 && c1 == 110 { ^ 12 }
+        on c0 == 111 && c1 == 114 { ^ 13 }
+        on c0 == 101 && c1 == 108 { ^ 14 }
+        on c0 == 105 && c1 == 110 { ^ 16 }
+        on c0 == 111 && c1 == 107 { ^ 18 }
+        ^ 3
+    }
+    on n == 3 {
+        c1 := ank(t, s + 1)
+        c2 := ank(t, s + 2)
+        on c0 == 109 && c1 == 101 && c2 == 109 { ^ 10 }
+        on c0 == 114 && c1 == 101 && c2 == 109 { ^ 11 }
+        on c0 == 114 && c1 == 101 && c2 == 112 { ^ 15 }
+        on c0 == 112 && c1 == 114 && c2 == 111 { ^ 17 }
+        on c0 == 110 && c1 == 105 && c2 == 108 { ^ 21 }
+        on c0 == 115 && c1 == 117 && c2 == 116 { ^ 22 }
+        ^ 3
+    }
+    on n == 4 && c0 == 98 && ank(t, s + 1) == 97 && ank(t, s + 2) == 99 && ank(t, s + 3) == 104 { ^ 23 }
+    on n == 4 && c0 == 116 && ank(t, s + 1) == 114 && ank(t, s + 2) == 117 && ank(t, s + 3) == 101 { ^ 19 }
+    on n == 5 && c0 == 102 && ank(t, s + 1) == 97 && ank(t, s + 2) == 108 && ank(t, s + 3) == 115 && ank(t, s + 4) == 101 { ^ 20 }
+    ^ 3
+}
+
+#: the kind of the two-byte sign c c1, or 0
+mem pada_two(c: num, c1: num) -> num {
+    on c == 58 && c1 == 61 { ^ 54 }
+    on c == 60 && c1 == 45 { ^ 55 }
+    on c == 61 && c1 == 61 { ^ 49 }
+    on c == 33 && c1 == 61 { ^ 50 }
+    on c == 60 && c1 == 61 { ^ 47 }
+    on c == 62 && c1 == 61 { ^ 48 }
+    on c == 38 && c1 == 38 { ^ 51 }
+    on c == 124 && c1 == 124 { ^ 52 }
+    on c == 45 && c1 == 62 { ^ 57 }
+    on c == 46 && c1 == 46 { ^ 58 }
+    ^ 0
+}
+
+#: the kind of the one-byte sign c, or 0
+mem pada_one(c: num) -> num {
+    on c == 40 { ^ 30 }
+    on c == 41 { ^ 31 }
+    on c == 123 { ^ 32 }
+    on c == 125 { ^ 33 }
+    on c == 91 { ^ 34 }
+    on c == 93 { ^ 35 }
+    on c == 44 { ^ 36 }
+    on c == 58 { ^ 37 }
+    on c == 59 { ^ 38 }
+    on c == 43 { ^ 40 }
+    on c == 45 { ^ 41 }
+    on c == 42 { ^ 42 }
+    on c == 47 { ^ 43 }
+    on c == 37 { ^ 44 }
+    on c == 60 { ^ 45 }
+    on c == 62 { ^ 46 }
+    on c == 33 { ^ 53 }
+    on c == 94 { ^ 56 }
+    on c == 46 { ^ 59 }
+    ^ 0
+}
+
+#: is byte c a digit
+mem pada_digit(c: num) -> bool {
+    ^ c >= 48 && c <= 57
+}
+
+#: is byte c part of a name
+mem pada_name_byte(c: num) -> bool {
+    ^ c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95 || c >= 48 && c <= 57
+}
+
+#: the tokens of t: [kinds, starts, ends, lines, the line of the first mistake (0: none)]
+mem pada(t: str) {
+    tk := []
+    ts := []
+    te := []
+    tl := []
+    n := len(t)
+    i := 0
+    line := 1
+    rep i < n {
+        c := ank(t, i)
+        s := i
+        on c == 10 {
+            line <- line + 1
+            i <- i + 1
+        } or c == 32 || c == 9 || c == 13 {
+            i <- i + 1
+        } or c == 35 {
+            note := i + 1 < n && ank(t, i + 1) == 58
+            rep i < n && ank(t, i) != 10 { i <- i + 1 }
+            on note {
+                tk <- push(tk, 4)
+                ts <- push(ts, s + 2)
+                te <- push(te, i)
+                tl <- push(tl, line)
+            }
+        } or c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95 {
+            i <- i + 1
+            rep i < n && pada_name_byte(ank(t, i)) { i <- i + 1 }
+            tk <- push(tk, pada_word(t, s, i - s))
+            ts <- push(ts, s)
+            te <- push(te, i)
+            tl <- push(tl, line)
+        } or pada_digit(c) || c == 46 && pada_digit(ank(t, i + 1)) && !(i > 0 && ank(t, i - 1) == 46) {
+            rep i < n && pada_digit(ank(t, i)) { i <- i + 1 }
+            on ank(t, i) == 46 && pada_digit(ank(t, i + 1)) {
+                i <- i + 1
+                rep i < n && pada_digit(ank(t, i)) { i <- i + 1 }
+            }
+            on ank(t, i) == 101 || ank(t, i) == 69 {
+                j := i + 1
+                on ank(t, j) == 43 || ank(t, j) == 45 { j <- j + 1 }
+                on pada_digit(ank(t, j)) {
+                    i <- j
+                    rep i < n && pada_digit(ank(t, i)) { i <- i + 1 }
+                }
+            }
+            tk <- push(tk, 1)
+            ts <- push(ts, s)
+            te <- push(te, i)
+            tl <- push(tl, line)
+        } or c == 34 {
+            i <- i + 1
+            sl := line
+            rep i < n && ank(t, i) != 34 {
+                b := ank(t, i)
+                on b == 92 { i <- i + 1 } or b == 10 { line <- line + 1 }
+                i <- i + 1
+            }
+            on i >= n { ^ [tk, ts, te, tl, sl] }
+            i <- i + 1
+            tk <- push(tk, 2)
+            ts <- push(ts, s + 1)
+            te <- push(te, i - 1)
+            tl <- push(tl, sl)
+        } el {
+            k2 := pada_two(c, ank(t, i + 1))
+            on k2 != 0 {
+                tk <- push(tk, k2)
+                ts <- push(ts, s)
+                te <- push(te, i + 2)
+                tl <- push(tl, line)
+                i <- i + 2
+            } el {
+                k1 := pada_one(c)
+                on k1 == 0 { ^ [tk, ts, te, tl, line] }
+                tk <- push(tk, k1)
+                ts <- push(ts, s)
+                te <- push(te, i + 1)
+                tl <- push(tl, line)
+                i <- i + 1
+            }
+        }
+    }
+    ^ [tk, ts, te, tl, 0]
+}
+
+#: the tokens of t as `xampl tokens` prints them ("kind start end line" lines, or "error LINE")
+mem pada_text(t: str) -> str {
+    p := pada(t)
+    on p[4] != 0 { ^ "error " + p[4] + "\n" }
+    out := ""
+    rep k in 0..len(p[0]) {
+        out <- out + p[0][k] + " " + p[1][k] + " " + p[2][k] + " " + p[3][k] + "\n"
+    }
+    ^ out
+}
+
+pro "pada reads" {
+    p := pada("x := 1.5e3 # c\n#: note\nmem f(a) { ^ a <- \"t\\\"x\" }")
+    ok p[0] == [3, 54, 1, 4, 10, 3, 30, 3, 31, 32, 56, 3, 55, 2, 33] && p[4] == 0
+    ok p[3][3] == 2 && p[1][13] == 42 && p[2][13] == 46
+    ok pada_text("a..b .5 x.y") == "3 0 1 1\n58 1 3 1\n3 3 4 1\n1 5 7 1\n3 8 9 1\n59 9 10 1\n3 10 11 1\n"
+    ok pada("say(\"open")[4] == 1 && pada("x\n= 2")[4] == 2
+}

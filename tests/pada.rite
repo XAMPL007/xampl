@@ -1,0 +1,47 @@
+# tests/pada.rite: the reader written in Xampl (std/pada) gives exactly the Blood reader's
+# tokens (xampl tokens) on every source and proof file of the repo, and on damaged copies
+rem "std/pada"
+rem "std/fs"
+
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+all := []
+rep d in ["std", "tools", "tests", "examples", "conformance"] {
+    rep p in fs_walk(d) {
+        on ends(p, ".xa") || ends(p, ".xampl") || ends(p, ".rite") || ends(p, ".halo") { all <- push(all, p) }
+    }
+}
+same := 0
+rep p in all {
+    on pada_text(fread(p)) == cmd(["bin/xampl.exe", "tokens", p])[1] { same <- same + 1 } el { say("    differs: " + p) }
+}
+check("the same tokens on all " + len(all) + " repo files", same == len(all) && len(all) > 80)
+
+# damaged copies: bytes cut out and odd bytes put in, so mistakes stop both readers at the same line
+nest("pada-out")
+seed(7)
+bad := 0
+tried := 0
+rep p in all {
+    t := fread(p)
+    on len(t) > 20 {
+        a := floor(rand(len(t) - 10))
+        d := cut(t, 0, a) + ["\"", "=", "@", "..", "#:", "1e", ".5."][floor(rand(7))] + cut(t, a + floor(rand(9)), len(t))
+        fwrite("pada-out/d.xa", d)
+        tried <- tried + 1
+        on pada_text(d) != cmd(["bin/xampl.exe", "tokens", "pada-out/d.xa"])[1] {
+            bad <- bad + 1
+            say("    differs when damaged: " + p)
+        }
+    }
+}
+check("the same tokens (or the same stopping line) on " + tried + " damaged files", bad == 0 && tried > 80)
+
+say("tests: " + (2 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }
