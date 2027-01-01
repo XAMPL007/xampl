@@ -22,8 +22,8 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 | `xampl guide` / `xampl version` | this page / the version |
 
 Errors look like `error X0200: line 7: unknown name 'count' (did you mean 'cont'?)` (exit code 1).
-A syntax error also names the column (letters from the line's start, from 1): `error X0100: line 2,
-col 7: unexpected ','`; in `--json` it is `"col"` (0 when not known).
+An error also names the column (letters from the line's start, from 1): `error X0100: line 2,
+col 7: unexpected ','`; for check and run errors it is where the name quoted in the message stands; in `--json` it is `"col"` (0 when not known).
 Proof failures look like `  FAIL  <proof name>: line N: message`.
 
 ### JSON (`--json`)
