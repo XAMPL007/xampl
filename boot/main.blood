@@ -80,10 +80,12 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     }
     // xampl fmt ...: the layout tool is written in Xampl (tools/fmt.rite over std/fmt); found like
     // a module (next to here, parent folders, XAMPL_HOME, the current folder) and run as a script
-    if a[0] == "fmt" {
-        let tool = find_file("tools/fmt.rite", ".")
+    // (xampl rasa, the prompt, is tools/rasa.rite the same way)
+    if a[0] == "fmt" || a[0] == "rasa" {
+        let tn = a[0].clone()
+        let tool = find_file("tools/$tn.rite", ".")
         if tool == "" {
-            out("xampl fmt: tools/fmt.rite not found (set XAMPL_HOME to the xampl folder)\n")?
+            out("xampl $tn: tools/$tn.rite not found (set XAMPL_HOME to the xampl folder)\n")?
             return 2
         }
         let b: Vec<str> = [tool]

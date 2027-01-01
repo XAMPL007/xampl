@@ -1,0 +1,22 @@
+# tests/rasa.rite: xampl rasa, fed a session through a pipe
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+nest("rasa-out")
+fwrite("rasa-out/in.txt", "2 + 3\nx := 10\nx * 2\nmem sq(n) {\n    ^ n * n\n}\nsq(x)\nsay(\"hi\")\nnope(1)\n:drop\nsq(2)\n:show\nbye\nsq(9)\n")
+r := cmd(["cmd", "/c", "bin\\xampl.exe rasa < rasa-out\\in.txt"])
+ls := lines(r[1])
+check("a value shows", ls[1] == "5" && ls[2] == "20")
+check("a block is read until it closes and is kept", ls[3] == "100")
+check("a statement's output shows once", ls[4] == "hi")
+check("a mistake is shown and not kept", starts(ls[5], "error X0202") && ls[7] == "4")
+check(":show lists what is kept (the dropped part is gone)", ls[8] == "x := 10" && ls[9] == "mem sq(n) {" && len(ls) == 12)
+check("bye stops: nothing after it runs", r[0] == 0 && !("81" in r[1]))
+
+say("tests: " + (6 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

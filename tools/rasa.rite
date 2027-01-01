@@ -1,0 +1,85 @@
+# tools/rasa.rite: xampl rasa, the try-it-now prompt, written in Xampl (mend 6).
+# रस (rasa): taste. Type Xampl a line at a time. A line that is a value (2 + 3, f(4)) shows that
+# value; statements (:=, <-, mem, on, rep ...) are kept, and later lines see them. A block is read
+# until its brackets close. :show prints what is kept, :drop forgets the last kept part, :clear
+# forgets all, and bye (or the end of the input) stops. Each line runs inside this program
+# (xrun, no new process) after everything kept, and only what the new line printed is shown.
+rem "std/fmt"
+
+kept := []
+shown := 0
+file := "rasa-session.xa"
+tmp := env("TEMP")
+on tmp != nil && tmp != "" { file <- tmp + "/rasa-session.xa" }
+
+#: does chunk c state something (kept) rather than ask for a value (shown)
+mem rasa_is_statement(c: str) -> bool {
+    t := trim(c)
+    rep w in ["mem ", "on ", "rep ", "pro ", "rem ", "bach ", "sut ", "#", "say(", "ok ", "dosh("] {
+        on starts(t, w) { ^ true }
+    }
+    ^ find(t, ":=") >= 0 || find(t, "<-") >= 0
+}
+
+#: run everything kept plus c; the run's [code, out, err]
+mem rasa_try(c: str) {
+    fwrite(file, glue(kept, "\n") + "\n" + c + "\n")
+    ^ xrun(file)
+}
+
+#: the lines of out after the first n
+mem rasa_new_lines(out: str, n: num) {
+    ls := lines(out)
+    got := []
+    rep i in n..len(ls) { got <- push(got, ls[i]) }
+    ^ got
+}
+
+say("xampl rasa: type Xampl (a value shows, a statement is kept); :show :drop :clear, bye ends")
+chunk := ""
+depth := 0
+going := true
+rep going {
+    l := sun()
+    on l == nil || (chunk == "" && trim(l) == "bye") {
+        going <- false
+    } or chunk == "" && trim(l) == "" {
+    } or chunk == "" && trim(l) == ":show" {
+        rep k in kept { say(k) }
+    } or chunk == "" && trim(l) == ":clear" {
+        kept <- []
+        shown <- 0
+        say("(forgot everything)")
+    } or chunk == "" && trim(l) == ":drop" {
+        on len(kept) > 0 {
+            rest := []
+            rep i in 0..len(kept) - 1 { rest <- push(rest, kept[i]) }
+            kept <- rest
+            r := rasa_try("")
+            shown <- len(lines(r[1]))
+            say("(forgot the last part)")
+        }
+    } el {
+        on chunk == "" { chunk <- l } el { chunk <- chunk + "\n" + l }
+        depth <- depth + fmt_count(l)[0]
+        on depth <= 0 {
+            depth <- 0
+            c := chunk
+            chunk <- ""
+            on rasa_is_statement(c) {
+                r := rasa_try(c)
+                on r[0] != 0 { say(trim(r[2])) } el {
+                    rep x in rasa_new_lines(r[1], shown) { say(x) }
+                    kept <- push(kept, c)
+                    shown <- len(lines(r[1]))
+                }
+            } el {
+                r := rasa_try("say(" + c + ")")
+                on r[0] != 0 { say(trim(r[2])) } el {
+                    rep x in rasa_new_lines(r[1], shown) { say(x) }
+                }
+            }
+        }
+    }
+}
+fdel(file)
