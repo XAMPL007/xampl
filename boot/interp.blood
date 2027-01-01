@@ -190,6 +190,8 @@ pub struct Env {
     in_pro: bool,
     // invent 10, krama (run --krama): remembered results kept on disk between runs, keyed by
     // [fingerprint of the memory and all it can call, argument bits...] -> the result as json
+    // per node: 0 not looked at, 1 `s <- s + ...` that may append in place, 2 never
+    appst: Vec<u8>,
     krama_on: bool,
     kdisk: Map<Vec<u64>, str>,
     kfp: Vec<u64>,
@@ -352,7 +354,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, krama_on: false, kdisk: Map.new(), kfp: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], krama_on: false, kdisk: Map.new(), kfp: [] }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -502,6 +504,43 @@ pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
 }
 
 // push_self for node n, read in place
+// assign node n is `s <- s + a (+ b ...)` where no part reads s or calls a memory of the program
+// (so joining onto s in place gives what the plain order gives); worked out once per node
+pub fn app_self(mut e: Env, n: u64) -> bool {
+    while e.appst.len() < e.nodes.len() { e.appst.push(0) }
+    if e.appst[n] != 0 { return e.appst[n] == 1 }
+    let me = e.nodes[n].text.clone()
+    let c = e.nodes[n].kids[0]
+    let ok = e.nodes[c].kind == "bin" && e.nodes[c].text == "+"
+    let parts: Vec<u64> = []
+    while ok && e.nodes[c].kind == "bin" && e.nodes[c].text == "+" {
+        parts.push(e.nodes[c].kids[1])
+        c = e.nodes[c].kids[0]
+    }
+    ok = ok && e.nodes[c].kind == "var" && e.nodes[c].text == me
+    for q in parts { if ok && !app_part_ok(e, q, me) { ok = false } }
+    e.appst[n] = if ok { 1 } else { 2 }
+    ok
+}
+
+pub fn app_part_ok(e: Env, n: u64, me: str) -> bool {
+    let k = e.nodes[n].kind
+    if k == "var" && e.nodes[n].text == me { return false }
+    let start: u64 = 0
+    if k == "call" {
+        let f = e.nodes[n].kids[0]
+        if e.nodes[f].kind != "var" || e.fns.contains(e.nodes[f].text) || e.cases.contains(e.nodes[f].text) { return false }
+        let b = e.nodes[f].text
+        // only a built-in word (a name holding a memory could change s)
+        if b == me || !builtin_names().contains(b) { return false }
+        start = 1
+    } else if k != "num" && k != "str" && k != "bool" && k != "var" && k != "bin" && k != "un" && k != "index" && k != "field" {
+        return false
+    }
+    for i in start..e.nodes[n].kids.len() { if !app_part_ok(e, e.nodes[n].kids[i], me) { return false } }
+    true
+}
+
 pub fn push_self_at(e: Env, n: u64) -> bool {
     let c = e.nodes[n].kids[0]
     if kc_at(e, c) != KC_CALL || e.nodes[c].kids.len() != 3 { return false }
@@ -699,6 +738,47 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
             if f is .Ret(v) { break Flow.Ret(v) }
             guard += 1
             if guard > 100_000_000 { fail err(e.nodes[n].line, "loop ran 100 million times; stopped") }
+        }
+    }
+    if kc == KC_ASSIGN && app_self(mut e, n) {
+        // s <- s + a + b ... on a text s: a, b joined onto s where it lies (linear, not quadratic)
+        let p = find_at(e, n)
+        if p != NO {
+            let cur = slot_take(mut e, p, e.nodes[n].text)
+            let acc = ""
+            let is_t = false
+            match move cur {
+                .Text(t) => {
+                    acc = t
+                    is_t = true
+                },
+                other => slot_put(mut e, p, e.nodes[n].text, other),
+            }
+            if is_t {
+                let len0 = acc.len()
+                let parts: Vec<u64> = []
+                let c = e.nodes[n].kids[0]
+                while e.nodes[c].kind == "bin" {
+                    parts.push(e.nodes[c].kids[1])
+                    c = e.nodes[c].kids[0]
+                }
+                let q = parts.len()
+                while q > 0 {
+                    q -= 1
+                    let r = try eval(mut e, parts[q])
+                    match r {
+                        .Ok(v) => acc.push(show(v)),
+                        .Err(x) => {
+                            // a stop part way leaves s as it was
+                            slot_put(mut e, p, e.nodes[n].text, Val.Text(acc[0..len0].clone()))
+                            fail x
+                        },
+                    }
+                }
+                slot_put(mut e, p, e.nodes[n].text, Val.Text(acc))
+                return Flow.Next
+            }
+            e.appst[n] = 2
         }
     }
     if kc == KC_ASSIGN && !push_self_at(e, n) {

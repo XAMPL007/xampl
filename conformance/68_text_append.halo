@@ -1,0 +1,37 @@
+# 68: s <- s + a + b on a text s joins onto s where it lies (linear: 320000 joins in ms, not 20 s),
+# the same as the plain order: parts that read s or call a memory take the plain way, a stop part
+# way leaves s as it was, and a number s is plain addition
+#! out 640000
+#! out ab1x1ab1x1
+#! out x12
+#! out a-[1, 2]-nil-true
+#! out 7
+#! out keep
+#! out 2
+s := ""
+rep i in 0..320000 { s <- s + "ab" }
+say(len(s))
+t := "ab"
+mem grow() -> num {
+    t <- t + "y"
+    ^ 1
+}
+t <- t + 1 + "x"
+t <- t + grow()
+t <- t + t
+say(t)
+u := "x"
+u <- u + 1 + 2
+say(u)
+w := "a"
+w <- w + "-" + [1, 2] + "-" + nil + "-" + (1 < 2)
+say(w)
+n := 3
+n <- n + 4
+say(n)
+k := "keep"
+bach { k <- k + "more" + [1, 2][5] } or e { }
+say(k)
+m := 1
+rep i in 0..1 { m <- m + 1 }
+say(m)
