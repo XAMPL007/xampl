@@ -1,0 +1,20 @@
+# 61: s <- s + a + b adds each piece onto s in place natively (it copied s every round), the same
+# text as xampl run, also when a later piece reads s or calls a memory
+#! native
+#! out ab1a
+#! out qq!z
+#! out u0-1-2- 2001
+mem g(x) {
+    ^ x + "!"
+}
+s := "a"
+s <- s + "b" + 1 + s
+say(s)
+t := "q"
+t <- t + g(t) + "z"
+say(t)
+u := "u"
+rep i in 0..3 { u <- u + i + "-" }
+w := ""
+rep i in 0..1000 { w <- w + "a" + "b" }
+say(u, len(w) + 1)

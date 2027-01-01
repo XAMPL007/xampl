@@ -3705,35 +3705,65 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
     bs(mut g.a, [0xF2, 0x0F, 0x11, 0x00])
 }
 
-// s <- s + x on a text name: add x onto the end of s in place when nothing else owns s
+// s <- s + x on a text name: add x onto the end of s in place when nothing else owns s; also
+// s <- s + a + b + ... (the pieces are added one after another, so nothing copies s). With more
+// than one piece, a later piece may not read s or call a memory (either could see s half done).
 pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
     let e = g.nodes[nd.kids[0]].clone()
     if e.kind != "bin" || e.text != "+" { return false }
-    let l = g.nodes[e.kids[0]].clone()
-    if l.kind != "var" || l.text != nd.text { return false }
+    // the pieces, right to left, down the chain of + to s
+    let pieces: Vec<u64> = []
+    let cur = e.clone()
+    loop {
+        pieces.push(cur.kids[1])
+        let l = g.nodes[cur.kids[0]].clone()
+        if l.kind == "var" && l.text == nd.text { break }
+        if l.kind != "bin" || l.text != "+" { return false }
+        cur = l
+    }
+    if pieces.len() > 1 {
+        for i in 0..pieces.len() - 1 {
+            if reads_name_or_calls(g, pieces[i], nd.text) { return false }
+        }
+    }
     let (d, vt, depth) = lookup_local(g, nd.text)
     let gl = depth == NONE
     if gl && !g.g_off.contains(nd.text) { return false }
     let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
     if t != TS { return false }
-    let tr = gen_expr(mut g, e.kids[1])?
-    to_text(mut g, tr)
-    let se = new_slot(mut g)
-    movsd_store(mut g.a, 0, se)
-    rbp_op(mut g.a, [0x48, 0x8B], 2, se)
-    if gl {
-        rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
-    } else {
-        rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    let k = pieces.len()
+    for j in 0..k {
+        let tr = gen_expr(mut g, pieces[k - 1 - j])?
+        to_text(mut g, tr)
+        let se = new_slot(mut g)
+        movsd_store(mut g.a, 0, se)
+        rbp_op(mut g.a, [0x48, 0x8B], 2, se)
+        if gl {
+            rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+        } else {
+            rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+        }
+        call_label(mut g.a, g.l_app)
+        if gl {
+            rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+        } else {
+            rbp_op(mut g.a, [0x48, 0x89], 0, d)
+        }
+        drop_slot(mut g, TS, se)
     }
-    call_label(mut g.a, g.l_app)
-    if gl {
-        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
-    } else {
-        rbp_op(mut g.a, [0x48, 0x89], 0, d)
-    }
-    drop_slot(mut g, TS, se)
     true
+}
+
+// does node n read the name nm anywhere, or call a memory of the program
+pub fn reads_name_or_calls(g: Gen, n: u64, nm: str) -> bool {
+    let x = g.nodes[n].clone()
+    if x.kind == "var" && x.text == nm { return true }
+    if x.kind == "call" {
+        let f = g.nodes[x.kids[0]].clone()
+        if f.kind != "var" || g.fn_node.contains(f.text) { return true }
+    }
+    for k in x.kids { if reads_name_or_calls(g, k, nm) { return true } }
+    false
 }
 
 // is this `xs <- push(xs, v)`?
