@@ -1,0 +1,7 @@
+# 48: sort has one order for every mix, the same in both tiers: numbers by size, then texts by
+# their bytes, then other values, which keep their order
+#! native
+#! out [2, "a"] [1, 2, "a", "b", true] [1, 2, 3] ["y", "z"]
+#! out [0, 1, "q", true, false] [1, "x", [2]] []
+say(sort([2, "a"]), sort(["b", 2, "a", 1, true]), sort([3, 1, 2]), sort(["z", "y"]))
+say(sort([true, 1, false, "q", 0]), sort([[2], 1, "x"]), sort([]))
