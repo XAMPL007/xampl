@@ -206,7 +206,17 @@ pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: boo
     e.args = rargs.clone()
     let a0 = std.perf.heap_allocs()
     let c0 = std.perf.buffer_copies()
-    let failure = run_env(mut e, pr.root)
+    let failure0 = run_env(mut e, pr.root)
+    // kavach: an error message never shows a secret text
+    let failure: Option<XErr> = match failure0 {
+        .Some(x) => {
+            let y = x.clone()
+            y.msg = hide(e, x.msg)
+            y.hint = hide(e, x.hint)
+            .Some(y)
+        },
+        .None => .None,
+    }
     if (std.os.env("XAMPL_PROF") ?? "") != "" { std.sys.Stdio.eprintln("allocs ${std.perf.heap_allocs() - a0} copies ${std.perf.buffer_copies() - c0}") }
     if grip { std.sys.Stdio.eprintln(std.text.trim(grip_text(e.grip))) }
     if json {

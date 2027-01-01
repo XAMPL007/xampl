@@ -168,6 +168,8 @@ pub struct Env {
     cord: Map<str, Vec<u64>>,
     // kavach guard (set by guard(dirs, progs, net) in a .rite script; it only ever narrows)
     guarded: bool,
+    // kavach: secret texts (gupt, or env values with secret-looking names); printing hides them
+    gupt: Vec<str>,
     gdirs: Vec<str>,
     gprogs: Vec<str>,
     gnet: bool,
@@ -337,10 +339,18 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
-pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
+// s with every secret text of the run replaced by [gupt]
+pub fn hide(e: Env, s: str) -> str {
+    let t = s.clone()
+    for g in e.gupt { if t.contains(g) { t = std.text.replace(t, g, "[gupt]") } }
+    t
+}
+
+pub fn emit(mut e: Env, s0: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
+    let s = if e.gupt.len() == 0 { s0.clone() } else { hide(e, s0) }
     // json output and runs inside a script keep their lines instead of printing them
     if e.json || e.keep {
         e.lines.push(s.clone())

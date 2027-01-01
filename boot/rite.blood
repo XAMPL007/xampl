@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" | "guard" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" | "guard" | "gupt" => true,
         _ => false,
     }
 }
@@ -569,7 +569,22 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
         },
         "env" => {
             need(args, 1, name, line)?
-            Val.Text(std.os.env(as_text(args[0].clone(), "env's name", line)?) ?? "")
+            let nm = as_text(args[0].clone(), "env's name", line)?
+            let v = std.os.env(nm) ?? ""
+            // kavach: a value whose name looks secret is hidden from anything the run prints
+            let low = std.text.lower(nm)
+            if v.len() >= 4 && (low.contains("key") || low.contains("token") || low.contains("secret") || low.contains("pass") || low.contains("pwd") || low.contains("auth")) {
+                e.gupt.push(v.clone())
+            }
+            Val.Text(v)
+        },
+        "gupt" => {
+            // gupt(t): t, marked secret: from here on the run never prints it (say, errors, json)
+            need(args, 1, name, line)?
+            let t = as_text(args[0].clone(), "gupt's text", line)?
+            if t.len() < 4 { fail err(line, "gupt needs a text of at least 4 bytes (shorter ones would hide too much)") }
+            e.gupt.push(t.clone())
+            Val.Text(t)
         },
         "now" => {
             need(args, 0, name, line)?
