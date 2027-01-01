@@ -1,0 +1,46 @@
+# tests/tez.rite: xampl run builds a program natively when it can (tez) and prints exactly what the
+# interpreter prints; a stop, a word native lacks, and a changed file all come out the same.
+
+fails := 0
+#: count a failed check
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := "bin/xampl.exe"
+nest("tez-out")
+f := "tez-out/t.xa"
+
+#: run f both ways: [quick run, interpreter run]
+mem two_runs() {
+    ^ [cmd([x, "run", f]), cmd([x, "run", "--interp", f])]
+}
+
+#: the same exit code, printed text and error text
+mem alike(r) {
+    ^ r[0][0] == r[1][0] && r[0][1] == r[1][1] && r[0][2] == r[1][2]
+}
+
+fwrite(f, "mem fib(n) {\n    on n < 2 { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(25), [1, \"a\"], {k: 2})\n")
+r := two_runs()
+check("a native program prints the same", alike(r) && r[0][1] == "75025 [1, \"a\"] {k: 2}\n")
+r2 := two_runs()
+check("the kept build prints the same again", alike(r2))
+
+fwrite(f, "say(1)\nsay(2 / \"b\")\n")
+r <- two_runs()
+check("a stop: same output, error and exit code", alike(r) && r[0][0] == 1)
+
+fwrite(f, "say(mudra(\"a\"))\n")
+r <- two_runs()
+check("a word native lacks runs in the interpreter", alike(r) && r[0][0] == 0)
+
+fwrite(f, "say(3)\n")
+r <- two_runs()
+check("a changed file is built again", alike(r) && r[0][1] == "3\n")
+
+say("tests: " + (5 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }
