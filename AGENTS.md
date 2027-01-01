@@ -142,6 +142,7 @@ Cases, guards, sut and roles are native too (a role value that must be worked ou
 | Math (two numbers) | `pow(x, y) min(a, b) max(a, b)` |
 | Constants | `PI E EPS` |
 | Tensors | `len sum mean var std norm dot argmax softmax zeros(n) at(t, i) randn(n, seed)` |
+| Ganita | `mm(a, b, n)`: matrix a (m x k, rows one after another) times b (k x n) gives m x n; AVX2 4 columns at once, rows over all cores; each answer is one multiply-add chain in k order, the same bits on any number of cores (interpreter only for now) |
 | Quality | `mse(a, b) maxerr(a, b) kl(p, q)` |
 | Standard library | `rem "std/nn"`: relu gelu silu cosine rms · `rem "std/quality"`: snr_db effective_bits wasted_bits · `rem "std/path"`: path_join path_base path_dir path_ext path_clean path_abs · `rem "std/date"`: date_days(y, m, d) date_of(n) → [y, m, d] date_week(n) (0 Mon) date_leap date_month_days date_text(t) date_read(t) (nil if not a real date; local now = kal()[0] + kal()[1]) · `rem "std/rupa"`: text patterns with holes: rupa(p, t) (whole text → catches or nil), rupa_all, rupa_has; holes {num} (caught as a number) {digits} {word} {letters} {space} {one} {any} {rest}, {{ }} for braces · `rem "std/csv"`: csv_rows(t) csv_text(rows) csv_field(v) (quotes, "", line breaks in fields) · `rem "std/kavach"`: `tulya(a, b)` equal texts in a time that does not show where they differ (keys, tokens) |
 | u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr gcd inv ncr` (2 values), `bnot ones tz blen pnext hex idx` (1 value), `mulmod powmod kut pat` (3 values) |
