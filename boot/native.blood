@@ -143,6 +143,7 @@ pub struct Gen {
     f_pass: u64,
     f_sum: u64,
     m_divz: u64,
+    m_oom: u64,
     m_assert: u64,
     m_index: u64,
     lt_hint: Map<str, u8>,
@@ -183,7 +184,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -328,6 +329,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.f_pass = rd_str(mut g.a, "  pass  %s\n")
     g.f_sum = rd_str(mut g.a, "tests: %I64d passed, %I64d failed\n")
     g.m_divz = rd_str(mut g.a, "division by zero")
+    g.m_oom = rd_str(mut g.a, "out of memory (the program asked for more than the machine gives)")
     g.m_assert = rd_str(mut g.a, "assertion failed")
     g.m_index = rd_str(mut g.a, "index outside the list")
     g.s_lb = rd_rcstr(mut g.a, "[")
@@ -563,6 +565,7 @@ pub fn memo_enter(mut g: Gen, nm: str, np: u64, d_e: i64) {
     bs(mut g.a, [0xB9, 0, 0, 1, 0, 0xBA])
     d32(mut g.a, esz.to_i64())
     call_imp(mut g.a, I_CALLOC)
+    oom_check(mut g)
     bs(mut g.a, [0x49, 0x89, 0xC3])
     rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, off)
     place(mut g.a, l_have)
@@ -757,6 +760,7 @@ pub fn emit_rc_helpers(mut g: Gen) {
     place(mut g.a, g.l_new)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10])
     call_imp(mut g.a, I_MALLOC)
+    oom_check(mut g)
     bs(mut g.a, [0x48, 0xC7, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0x08, 0x00, 0x00, 0x00, 0x00,
                  0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
 }
@@ -1490,6 +1494,7 @@ pub fn emit_list_helpers(mut g: Gen) {
     place(mut g.a, a_g1)
     bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x83, 0xE9, 0x10])
     call_imp(mut g.a, I_REALLOC)
+    oom_check(mut g)
     bs(mut g.a, [0x48, 0x83, 0xC0, 0x10, 0x48, 0x89, 0x45, 0xF8])
     place(mut g.a, a_room)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x03, 0x4D, 0xE8, 0x48, 0x8B, 0x55, 0xF0])
@@ -1811,6 +1816,16 @@ pub fn l2s_static(mut g: Gen, off: u64) {
     rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, off)
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
     l2s_cat(mut g)
+}
+
+// kavach S1: a null from malloc / calloc / realloc (rax) stops the program with an error instead
+// of writing through address 0
+pub fn oom_check(mut g: Gen) {
+    let ok = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 5, ok)
+    emit_fail(mut g, 0, g.m_oom)
+    place(mut g.a, ok)
 }
 
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64) {
