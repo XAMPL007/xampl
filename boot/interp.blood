@@ -1880,6 +1880,17 @@ pub fn big_op(op: str, a: Val, b: Val, line: u64) -> Val fails { XErr } {
     }
 }
 
+pub fn ten_list_same(t: Tensor, ys: Vec<Val>) -> bool {
+    if t.data.len() != ys.len() { return false }
+    for i in 0..ys.len() {
+        match ys[i] {
+            .Num(y) => { if y != t.data[i] { return false } },
+            _ => { return false },
+        }
+    }
+    true
+}
+
 pub fn same(a: Val, b: Val) -> bool {
     match a {
         .Nil => b is .Nil,
@@ -1889,7 +1900,12 @@ pub fn same(a: Val, b: Val) -> bool {
         .Fun(f) => if b is .Fun(g) { f == g } else { false },
         .Kot(k) => match b { .Kot(j) => k == j, .Flag(q) => k == (if q { KOT_TRUE } else { KOT_FALSE }), _ => false },
         .Big(x) => match b { .Big(y) => ucmp(x, y) == 0, .Num(y) => if ufrom_num(y) is .Some(z) { ucmp(x, z) == 0 } else { false }, _ => false },
-        .Ten(t) => if b is .Ten(u) { t.data == u.data } else { false },
+        .Ten(t) => match b {
+            .Ten(u) => t.data == u.data,
+            // a list that holds only numbers is the same as a tensor of those numbers
+            .List(ys) => ten_list_same(t, ys),
+            _ => false,
+        },
         .Kosh(k) => match b {
             .Kosh(j) => {
                 // the same keys with the same values, in any order
@@ -1906,6 +1922,7 @@ pub fn same(a: Val, b: Val) -> bool {
             _ => false,
         },
         .List(xs) => match b {
+            .Ten(u) => ten_list_same(u, xs),
             .List(ys) => {
                 if xs.len() != ys.len() { return false }
                 for i in 0..xs.len() { if !same(xs[i], ys[i]) { return false } }

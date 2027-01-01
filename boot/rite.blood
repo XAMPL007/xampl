@@ -709,13 +709,14 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let n = as_num(args[0].clone(), "guptbytes' count", line)?
             if n < 0.0 || n != floor(n) || n > 1048576.0 { fail err(line, "guptbytes' count should be a whole number 0..1048576") }
             let r: Option<Vec<u8>> = try std.sys.Random.bytes(n.to_u64())
-            let out: Vec<Val> = []
+            let out: Vec<f64> = []
             match r {
-                .Some(bs) => { for b in bs { out.push(Val.Num(b.to_f64())) } },
+                .Some(bs) => { for b in bs { out.push(b.to_f64()) } },
                 // never a weaker source in its place: a key from a bad source is worse than none
                 .None => fail err(line, "guptbytes: the system's secure random source did not answer"),
             }
-            Val.List(out)
+            // a list of numbers, made as the tensor a written [1, 2] is
+            Val.Ten(Tensor { data: out, fmt: "f64" })
         },
         "bye" => {
             need(args, 1, name, line)?

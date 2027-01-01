@@ -1,0 +1,11 @@
+# 83: a list that holds only numbers is the same (==) as a tensor of those numbers, whichever way
+# it was made; guptbytes gives such a number list
+#! out true true false false
+#! out true
+a := [1, 2]
+b := [1, "x"]
+b[1] <- 2
+c := [1, "x"]
+say(a == b, b == a, a == c, [1, 2, 3] == b)
+g := guptbytes(4)
+say(g == [g[0], g[1], g[2], g[3]])
