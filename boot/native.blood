@@ -2608,14 +2608,30 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
             place(mut g.a, l_top)
-            movsd_load(mut g.a, 0, sc)
-            sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
+            let mc = mir_of(g.a, sc)
+            let me = mir_of(g.a, se)
+            if same_ct && mc != NONE && me != NONE {
+                // counter and end both in registers: compared there (ucomisd xmm(8+mc), xmm(8+me))
+                bs(mut g.a, [0x66, 0x45, 0x0F, 0x2E, 0xC0 | (mc << 3) | me])
+            } else {
+                movsd_load(mut g.a, 0, sc)
+                sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
+            }
             jcc(mut g.a, 3, l_end)
             if !same_ct { movsd_store(mut g.a, 0, si) }
             gen_stmt(mut g, nd.kids[2])?
-            movsd_load(mut g.a, 0, sc)
-            sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
-            movsd_store(mut g.a, 0, sc)
+            let mc2 = mir_of(g.a, sc)
+            if mc2 != NONE {
+                // the counter moves on in its register (addsd xmm(8+m), [1]); its slot follows
+                bs(mut g.a, [0xF2, 0x44, 0x0F, 0x58, (mc2 << 3) | 5])
+                rip(mut g.a, SEC_RDATA, g.c_one, 0)
+                bs(mut g.a, [0xF2, 0x44, 0x0F, 0x11, 0x85 | (mc2 << 3)])
+                d32(mut g.a, sc)
+            } else {
+                movsd_load(mut g.a, 0, sc)
+                sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
+                movsd_store(mut g.a, 0, sc)
+            }
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
             g.a.mir_d.truncate(mir0)
