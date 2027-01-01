@@ -1,0 +1,36 @@
+# tests/fix.rite: xampl fix (tools/fix.rite, invent 12): the ready edits are exact, applying them
+# leaves a file check passes, a name of one letter is left alone, and --show writes nothing
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := env("XAMPL_EXE")
+on x == "" { x <- "bin/xampl.exe" }
+d := "fix-out"
+on !exists(d) { nest(d) }
+bad := "x := \"ab\"\nz := lenn(x)\nmem total(a) {\n    ^ a + 1\n}\nq := totl(2) + totl(3)\nw <- 4\nsay(w, q, z)\n"
+good := "x := \"ab\"\nz := len(x)\nmem total(a) {\n    ^ a + 1\n}\nq := total(2) + total(3)\nw := 4\nsay(w, q, z)\n"
+p := d + "/a.xa"
+
+fwrite(p, bad)
+r := cmd([x, "tools/fix.rite", p, "--show"])
+es := unjson(trim(r[1]))
+check("--show gives 3 edits", r[0] == 0 && len(es) == 3)
+check("--show edits are exact", es[0] == {line: 2, col: 6, old: "lenn", new: "len", why: "X0202 unknown function 'lenn' (did you mean 'len'?)"} && es[1].line == 6 && es[1].col == 6 && es[1].new == "total" && es[2].line == 7 && es[2].col == 3 && es[2].old == "<-" && es[2].new == ":=")
+check("--show writes nothing", fread(p) == bad)
+
+r <- cmd([x, "tools/fix.rite", p])
+check("fix applies every edit", fread(p) == good)
+check("the fixed file checks clean", xcheck(p)[0] == 0 && xrun(p)[1] == "4 7 2\n")
+
+one := "x := 1\nsay(y)\n"
+fwrite(p, one)
+r <- cmd([x, "tools/fix.rite", p])
+check("a one-letter name is left alone", fread(p) == one && r[0] == 0)
+
+say("tests: " + (6 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

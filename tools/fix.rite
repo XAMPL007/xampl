@@ -1,0 +1,104 @@
+# tools/fix.rite: `xampl fix FILE [--show]` (invent 12). The mistakes `check` finds that have one
+# sure answer become ready edits: {line, col, old, new, why} (lines and columns from 1, bytes).
+# With --show the edits are printed as json and nothing is written: an AI (or an editor) applies them in
+# one step. Without it they are applied to FILE, then check runs again (a fix can show the next
+# mistake), up to 5 rounds. An edit is made only where its old text stands at its place.
+#   unknown name 'lenn' (did you mean 'len'?)   -> lenn becomes len (names of 2 or more letters)
+#   'y' was never kept (use :=)                 -> that line's  y <-  becomes  y :=
+rem "std/rupa"
+
+#: the ready edits for the mistakes in check's words w over the lines ls of the file
+mem fix_edits(w: str, ls) {
+    out := []
+    rep l in lines(w) {
+        x := rupa("error {word}: line {num}, col {num}: {rest}", l)
+        on x != nil && x[1] >= 1 && x[1] <= len(ls) {
+            ln := x[1]
+            co := x[2]
+            row := ls[ln - 1]
+            m := rupa("{any}'{word}'{any}(did you mean '{word}'?)", x[3])
+            on m != nil && len(m[1]) >= 2 && cut(row, co - 1, co - 1 + len(m[1])) == m[1] {
+                e := {line: ln, col: co, old: m[1], new: m[3], why: x[0] + " " + x[3]}
+                # check gives every use of a name on one line the first use's column: one edit
+                # (the next round finds the rest)
+                same := false
+                rep o in out { on o.line == ln && o.col == co && o.old == m[1] { same <- true } }
+                on !same { out <- push(out, e) }
+            }
+            k := rupa("'{word}' was never kept (use :={rest}", x[3])
+            on k != nil && cut(row, co - 1, co - 1 + len(k[0])) == k[0] {
+                # the <- after the name, with only spaces between
+                j := co - 1 + len(k[0])
+                rep j < len(row) && ank(row, j) == 32 { j <- j + 1 }
+                on cut(row, j, j + 2) == "<-" {
+                    out <- push(out, {line: ln, col: j + 1, old: "<-", new: ":=", why: x[0] + " " + x[3]})
+                }
+            }
+        }
+    }
+    ^ out
+}
+
+#: lines ls with edits es made (on one line, the rightmost first so columns stay true)
+mem fix_apply(ls, es) {
+    rep e in sort_edits(es) {
+        row := ls[e.line - 1]
+        a := e.col - 1
+        on cut(row, a, a + len(e.old)) == e.old {
+            ls[e.line - 1] <- cut(row, 0, a) + e.new + cut(row, a + len(e.old), len(row))
+        }
+    }
+    ^ ls
+}
+
+#: edits from the last line and column back to the first
+mem sort_edits(es) {
+    out := []
+    rep e in es {
+        i := 0
+        rep i < len(out) && (out[i].line > e.line || out[i].line == e.line && out[i].col > e.col) { i <- i + 1 }
+        nx := []
+        rep j in 0..i { nx <- push(nx, out[j]) }
+        nx <- push(nx, e)
+        rep j in i..len(out) { nx <- push(nx, out[j]) }
+        out <- nx
+    }
+    ^ out
+}
+
+as_json := "--show" in args()
+files := []
+rep a in args() { on a != "--show" { files <- push(files, a) } }
+on len(files) != 1 {
+    say("use: xampl fix FILE [--show]")
+    bye(2)
+}
+p := files[0]
+on !exists(p) {
+    say("fix: no file " + p)
+    bye(2)
+}
+on as_json {
+    t := fread(p)
+    say(json(fix_edits(xcheck(p)[2], split(t, "\n"))))
+} el {
+    made := 0
+    round := 0
+    going := true
+    rep going && round < 5 {
+        round <- round + 1
+        t := fread(p)
+        ls := split(t, "\n")
+        es := fix_edits(xcheck(p)[2], ls)
+        on len(es) == 0 { going <- false } el {
+            nt := glue(fix_apply(ls, es), "\n")
+            on nt == t { going <- false } el {
+                fwrite(p, nt)
+                made <- made + len(es)
+            }
+        }
+    }
+    left := xcheck(p)
+    say("fix: " + made + " edit(s) in " + p)
+    on left[0] != 0 { say(trim(left[2])) }
+}
