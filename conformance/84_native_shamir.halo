@@ -1,0 +1,19 @@
+# 84: std/shamir in a native build: guptbytes (rand_s), split and join, the stops; numbers known only
+# while running (from val) are checked where math words and ranges use them
+#! native
+#! out 5 true true
+#! out ["sh1-2-1-23cf-45922a61d251d74d", "sh1-2-2-388c-58b8c3fd60e2f15f", "sh1-2-3-3144-c771d730c187ac83"]
+#! out [42, 7]
+#! out X0700 shamir: 1 share(s), 3 needed
+#! out X0700 shamir: a share is damaged (its check does not match)
+#! out 3
+rem "std/shamir"
+key := guptbytes(32)
+sh := shamir_split(key, 3, 5)
+say(len(sh), shamir_join([sh[0], sh[2], sh[4]]) == key, shamir_join([sh[4], sh[1], sh[3]]) == key)
+fixed := shamir_split_with([42, 7], 2, 3, [9, 200])
+say(fixed)
+say(shamir_join([fixed[2], fixed[0]]))
+bach { shamir_join([sh[0]]) } or e { say(e.code, e.msg) }
+bach { shamir_join(["sh1-2-1-zz-0"]) } or e { say(e.code, e.msg) }
+say(floor(val("3.5")))

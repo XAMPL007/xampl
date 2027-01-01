@@ -287,7 +287,7 @@ pub fn kosh_words() -> Vec<str> {
 
 // std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
 pub fn cast_word(nm: str) -> bool {
-    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr"
+    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -2247,6 +2247,16 @@ pub fn to_text(mut g: Gen, t: u8) {
     call_label(mut g.a, g.l_n2s)
 }
 
+// a value known only while running (a box) where a number is needed: checked and opened there
+// (it stops in xampl run's words when it is no number), as xampl run does
+pub fn num_arg(mut g: Gen, t: u8, what: str, line: u64) -> u8 {
+    if t == TA {
+        coerce(mut g, TA, TN, what, line)
+        return TN
+    }
+    t
+}
+
 pub fn want(g: Gen, t: u8, need: u8, what: str, line: u64) fails { XErr } {
     if g.last && refine(t, need) == TCLASH {
         fail err(line, "$what should be ${tname(need)} but is ${tname(t)}")
@@ -2403,7 +2413,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         "for" => {
             g.sc_disp.push(Map.new())
             g.sc_ty.push(Map.new())
-            let ta = gen_expr(mut g, nd.kids[0])?
+            let ta0 = gen_expr(mut g, nd.kids[0])?
+            let ta = num_arg(mut g, ta0, "for start", nd.line)
             want(g, ta, TN, "for start", nd.line)?
             // a hidden counter; the loop name gets a fresh copy each round, so changing the
             // name inside the loop never changes how many rounds run (core 6, same as xampl run)
@@ -2414,7 +2425,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let sc = new_slot(mut g)
             if g.a.mir_d.len() < 8 { g.a.mir_d.push(sc) }
             movsd_store(mut g.a, 0, sc)
-            let tb = gen_expr(mut g, nd.kids[1])?
+            let tb0 = gen_expr(mut g, nd.kids[1])?
+            let tb = num_arg(mut g, tb0, "for end", nd.line)
             want(g, tb, TN, "for end", nd.line)?
             let se = new_slot(mut g)
             if g.a.mir_d.len() < 8 { g.a.mir_d.push(se) }
@@ -3107,6 +3119,22 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_load(mut g.a, 0, sr)
             return TN
         },
+        "kut_rnd8" => {
+            // one byte 0..255 from the system's secure random source (rand_s); it never falls
+            // back to a weaker source: a failure stops
+            need_n(nargs, 0, name, line)?
+            let sb = new_slot(mut g)
+            let l_ok = new_label(mut g.a)
+            rbp_op(mut g.a, [0x48, 0x8D], 1, sb)
+            call_imp(mut g.a, I_RANDS)
+            bs(mut g.a, [0x85, 0xC0])
+            jcc(mut g.a, 4, l_ok)
+            emit_fail(mut g, line, rd_str(mut g.a, "guptbytes: the system's secure random source did not answer"), "X0999")
+            place(mut g.a, l_ok)
+            rbp_op(mut g.a, [0x0F, 0xB6], 0, sb)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            return TN
+        },
         "kut_chr" => {
             // code point -> the letter's UTF-8 bytes as a new text
             need_n(nargs, 1, name, line)?
@@ -3526,7 +3554,8 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         },
         "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh" | "sigmoid" => {
             need_n(nargs, 1, name, line)?
-            let t = gen_expr(mut g, nd.kids[1])?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let t = num_arg(mut g, t0, "$name's value", line)
             want(g, t, TN, "$name's value", line)?
             match name {
                 "sqrt" => sse_rr(mut g.a, 0xF2, 0x51, 0, 0),
@@ -3571,7 +3600,8 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             // 32-bit words: both values worked out first, then each checked, as xampl run does
             let two = name != "not32"
             need_n(nargs, if two { 2 } else { 1 }, name, line)?
-            let ta = gen_expr(mut g, nd.kids[1])?
+            let ta0 = gen_expr(mut g, nd.kids[1])?
+            let ta = num_arg(mut g, ta0, "$name's value", line)
             want(g, ta, TN, "$name's value", line)?
             let sa = new_slot(mut g)
             movsd_store(mut g.a, 0, sa)
@@ -3580,7 +3610,8 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                 bs(mut g.a, [0x35, 0xFF, 0xFF, 0xFF, 0xFF, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
                 return TN
             }
-            let tb = gen_expr(mut g, nd.kids[2])?
+            let tb0 = gen_expr(mut g, nd.kids[2])?
+            let tb = num_arg(mut g, tb0, "$name's second value", line)
             want(g, tb, TN, "$name's second value", line)?
             let sb = new_slot(mut g)
             movsd_store(mut g.a, 0, sb)

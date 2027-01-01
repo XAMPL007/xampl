@@ -1178,3 +1178,17 @@ mem kut_code(m: str) -> str {
     on find(m, "unknown format") >= 0 { ^ "X0405" }
     ^ "X0999"
 }
+
+#: one byte from the system's secure random source (a native build does it itself, with rand_s)
+mem kut_rnd8() -> num {
+    ^ guptbytes(1)[0]
+}
+
+#: n bytes from the system's secure random source (a native build's guptbytes; kut_rnd8 is one
+#: byte from rand_s)
+mem guptbytes(n: num) {
+    on n < 0 || n != floor(n) || n > 1048576 { dosh("guptbytes' count should be a whole number 0..1048576") }
+    out := []
+    rep i in 0..n { out <- push(out, kut_rnd8()) }
+    ^ out
+}

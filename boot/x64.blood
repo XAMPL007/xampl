@@ -45,10 +45,12 @@ pub const I_FFLUSH: u64 = 21
 // ucrtbase.dll functions (the Windows 10+ C runtime): correctly rounded number text. Their IAT
 // slots follow msvcrt's slots and its end mark: slot = N_IMPORTS + 1 + j.
 pub fn imports_u() -> Vec<str> {
-    ["__stdio_common_vsprintf", "strtod"]
+    ["__stdio_common_vsprintf", "strtod", "rand_s"]
 }
 pub const I_VSPRINTF: u64 = 23
 pub const I_STRTOD_U: u64 = 24
+// rand_s: 32 bits from the system's secure random source (guptbytes)
+pub const I_RANDS: u64 = 25
 // both IATs and their end marks must stay below D_TRSP (256) in .data: at most 30 slots
 pub const N_IMPORTS: u64 = 22
 
