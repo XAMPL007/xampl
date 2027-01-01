@@ -21,6 +21,10 @@ check("run: a stop has its column", "line 5, col 9:" in r[2])
 fwrite(f, "say(1 / 0)\n")
 r <- cmd([x, "run", "--interp", f])
 check("no quoted name: no column", "line 1: division" in r[2])
+fwrite(f, "mem k() {\n    y := nil\n    say(1 + 2 + y * 3, \"é\" - 1)\n}\nk()\n")
+r <- cmd([x, "check", "--json", f])
+e <- unjson(r[1]).errors
+check("check: an operator on the wrong kind has the operator's column (letters)", len(e) == 2 && e[0].col == 19 && e[1].col == 28)
 cmd(["cmd", "/c", "rmdir", "/s", "/q", "cols-out"])
-say("tests: " + (4 - fails) + " passed, " + fails + " failed")
+say("tests: " + (5 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }

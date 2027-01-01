@@ -924,9 +924,12 @@ pub fn expr_in(mut f: Front, min: u64) -> u64 fails { XErr } {
         let line = cline(f)
         chain += 1
         if chain > CHAIN_MAX { fail err(cpos(f), "an expression nested too deep (more than $CHAIN_MAX levels): split it") }
+        // the operator's column (in letters, from 1) is kept in nx, so a mistake check finds on
+        // this operator points at it
+        let oc = col_at(f.src, f.ts[f.pos].to_u64()) >> 48
         f.pos += 1
         let right = if k == K_IN { range_f(mut f)? } else { expr_f(mut f, pr)? }
-        continue(node2(mut f, N_BIN, k.to_u64(), 0, left, right, line))
+        continue(node2(mut f, N_BIN, k.to_u64(), oc, left, right, line))
     }
 }
 
