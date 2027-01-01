@@ -1,0 +1,15 @@
+# 58: check finds a ^ that gives a value of a sure kind from a memory written to give another
+#! err X0300 5
+#! err X0300 9
+mem h(x) -> num {
+    on x > 1 { ^ "big" }
+    ^ x
+}
+mem t() -> str {
+    ^ 3 < 4
+}
+mem good(x: num) -> num {
+    y := x * 2
+    ^ y + 1
+}
+say(good(1))

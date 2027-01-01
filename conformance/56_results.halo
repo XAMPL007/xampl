@@ -13,8 +13,9 @@ mem n(x) {
     on x > 1 { ^ 7 }
 }
 say(n(5), n(0))
+big := "big"
 mem h(x) -> num {
-    on x > 1 { ^ "big" }
+    on x > 1 { ^ big }
     ^ x
 }
 mem t(x) -> str {
