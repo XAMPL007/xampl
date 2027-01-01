@@ -71,8 +71,9 @@ say(k)
 mem tq(a: num) {
     ^ a
 }
+nn := "no"
 bach {
-    tq("no")
+    tq(nn)
 } or e2 {
     say(e2.msg)
 }

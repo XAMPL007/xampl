@@ -1,4 +1,5 @@
 # 20: types of values given to a memory are checked when it runs
 #! stop X0300
 mem half(n: num) -> num { ^ n / 2 }
-say(half("ten"))
+v := "ten"
+say(half(v))

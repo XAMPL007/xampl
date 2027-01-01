@@ -1,0 +1,9 @@
+# 57: check finds a value of a sure kind given for a parameter with another written type (mend 3)
+#! err X0300 7
+#! err X0300 8
+mem f(n: num, t: str) -> num {
+    ^ n + len(t)
+}
+say(f("x", "y"))
+say(f(1, 2 * 3))
+say(f(1 + 2, "ok"))
