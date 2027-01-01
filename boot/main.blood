@@ -192,6 +192,13 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
 // message ('count') stands on its line as a whole word. Worked out only for errors, so checking
 // and running pay nothing for it.
 pub fn with_col(line: u64, msg: str, files: Vec<str>) -> u64 needs { std.sys.Fs } {
+    with_col_nth(line, msg, files, 0)
+}
+
+// the column of the nth (from 0) place on its line where the quoted name stands: mistakes with
+// the same words on one line take the places in turn (totl(2) + totl(3): cols 6 and 17)
+pub fn with_col_nth(line: u64, msg: str, files: Vec<str>, nth0: u64) -> u64 needs { std.sys.Fs } {
+    let nth = nth0
     if line == 0 || col_of(line) != 0 { return line }
     let f = file_of(line)
     if f >= files.len() { return line }
@@ -222,7 +229,10 @@ pub fn with_col(line: u64, msg: str, files: Vec<str>) -> u64 needs { std.sys.Fs 
                 for k in 0..n { if b[p + k] != m[i + 1 + k] { same = false; break } }
                 let before = p == a || !word_byte(b[p - 1])
                 let after = p + n == z || !word_byte(b[p + n])
-                if same && before && after { return line | col_at(b, p) }
+                if same && before && after {
+                    if nth == 0 { return line | col_at(b, p) }
+                    nth -= 1
+                }
                 p += 1
             }
         }
@@ -231,15 +241,23 @@ pub fn with_col(line: u64, msg: str, files: Vec<str>) -> u64 needs { std.sys.Fs 
     line
 }
 
+// how many mistakes before errs[i] have its line and its words
+pub fn same_before(errs: Vec<XErr>, i: u64) -> u64 {
+    let c: u64 = 0
+    for k in 0..i { if errs[k].line == errs[i].line && errs[k].msg == errs[i].msg { c += 1 } }
+    c
+}
+
 pub fn word_byte(c: u8) -> bool {
     (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c >= 128
 }
 
 pub fn report_errors(errs0: Vec<XErr>, files: Vec<str>, json: bool, extra: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let errs: Vec<XErr> = []
-    for x in errs0 {
+    for i in 0..errs0.len() {
+        let x = errs0[i].clone()
         let y = x.clone()
-        y.line = with_col(x.line, x.msg, files)
+        y.line = with_col_nth(x.line, x.msg, files, same_before(errs0, i))
         errs.push(y)
     }
     if json {

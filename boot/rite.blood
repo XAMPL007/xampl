@@ -526,10 +526,11 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let t0 = std.perf.now_ns()
             let run = cached_check(p, true)
             let errs = ""
-            for x in run.errs {
+            for i in 0..run.errs.len() {
                 // the column, as xampl check prints it (where the quoted name stands)
+                let x = run.errs[i].clone()
                 let y = x.clone()
-                y.line = with_col(x.line, x.msg, run.files)
+                y.line = with_col_nth(x.line, x.msg, run.files, same_before(run.errs, i))
                 errs.push("error ${y.code}: ${err_text(y, run.files)}\n")
             }
             let code = if run.errs.len() == 0 { 0.0 } else { 1.0 }
