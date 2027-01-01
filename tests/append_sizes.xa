@@ -1,0 +1,7 @@
+t := ""
+ps := ["", "a", "abcdefg", "abcdefgh", "abcdefghi", "0123456789abcdef", "0123456789abcdefg", "ह्", "x y"]
+rep k in 0..50 { rep p in ps { t <- t + p } }
+say(len(t), cut(t, 0, 40), cut(t, len(t) - 20, len(t)))
+u := "q"
+rep i in 0..100 { u <- u + i }
+say(u)
