@@ -955,7 +955,7 @@ pub fn file_ptys(f: Front, r: Vec<u64>, cid: u64) -> Vec<u64> {
 
 // an operator on values of certain kinds that xampl run would stop on
 pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64, ka: u8, kb: u8) {
-    let line = f.nl[n].to_u64() | (f.file << 32) | (if f.nk[n] == N_BIN { f.nx[n].to_u64() << 48 } else { 0 })
+    let line = f.nl[n].to_u64() | (f.file << 32) | (if f.nk[n] == N_BIN || f.nk[n] == N_UN { f.nx[n].to_u64() << 48 } else { 0 })
     if f.nk[n] == N_UN {
         if f.nc[n].to_u64() != K_MINUS.to_u64() { return }
         let t = ka

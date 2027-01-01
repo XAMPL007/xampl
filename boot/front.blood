@@ -947,12 +947,14 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
     let k = cur(f)
     if k == K_MINUS || k == K_NOT {
         let line = cline(f)
+        // the sign's column, as for binary operators
+        let oc = col_at(f.src, f.ts[f.pos].to_u64()) >> 48
         f.pos += 1
         if f.deep >= DEEP_MAX { fail err(cpos(f), "nested too deep (more than $DEEP_MAX levels)") }
         f.deep += 1
         let v = try unary_f(mut f)
         f.deep -= 1
-        return node1(mut f, N_UN, k.to_u64(), 0, v?, line)
+        return node1(mut f, N_UN, k.to_u64(), oc, v?, line)
     }
     let base = primary_f(mut f)?
     loop (base: u64 = base) {
