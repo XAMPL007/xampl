@@ -170,6 +170,9 @@ pub struct Env {
     guarded: bool,
     // kavach: secret texts (gupt, or env values with secret-looking names); printing hides them
     gupt: Vec<str>,
+    // sun(): what came in from the keyboard or a pipe and was not read as a line yet
+    inbuf: str,
+    ineof: bool,
     gdirs: Vec<str>,
     gprogs: Vec<str>,
     gnet: bool,
@@ -339,7 +342,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: "", ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
 // s with every secret text of the run replaced by [gupt]

@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "finfo" | "fdel" | "fmove" | "files" | "exists" | "env" | "now" | "kal" | "args" | "bye" | "guard" | "gupt" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "finfo" | "fdel" | "fmove" | "files" | "exists" | "env" | "now" | "kal" | "sun" | "args" | "bye" | "guard" | "gupt" => true,
         _ => false,
     }
 }
@@ -631,6 +631,21 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let w = std.sys.Clock.wall()
             let z = std.sys.Clock.zone_offset(w) catch { _ => 0 }
             Val.List([Val.Num(w.ns.to_f64() / 1000000000.0), Val.Num(z.to_f64())])
+        },
+        "sun" => {
+            // सुन: one line from the keyboard or a pipe (without its line break), nil at the end
+            need(args, 0, name, line)?
+            while !e.inbuf.contains("\n") && !e.ineof {
+                let b = std.bytes.Bytes.new()
+                let n = std.sys.Stdio.read_in(mut b) catch { _ => 0 }
+                if n == 0 { e.ineof = true } else { e.inbuf.push(b.to_str() catch { _ => "" }) }
+            }
+            if e.inbuf == "" && e.ineof { return Val.Nil }
+            let k: u64 = std.text.find(e.inbuf, "\n") catch { _ => e.inbuf.len() }
+            let l = e.inbuf[0..k].clone()
+            e.inbuf = if k < e.inbuf.len() { e.inbuf[k + 1..e.inbuf.len()].clone() } else { "" }
+            let t = std.text.strip_suffix(l, "\r") catch { _ => l.clone() }
+            Val.Text(t)
         },
         "args" => {
             need(args, 0, name, line)?
