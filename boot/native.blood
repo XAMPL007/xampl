@@ -73,7 +73,9 @@ priv const D_TRES: u64 = 272
 priv const D_TNAME: u64 = 280
 priv const D_PASS: u64 = 288
 priv const D_FAIL: u64 = 296
-priv const D_GLOBALS: u64 = 304
+// the lowest the stack may go (kavach: runaway recursion stops with an error, not a crash)
+priv const D_SLIM: u64 = 304
+priv const D_GLOBALS: u64 = 312
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
@@ -384,6 +386,10 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     let entry = new_label(mut g.a)
     place(mut g.a, entry)
     let fp = prologue(mut g.a)
+    // the stack floor: 8 MB reserved, 256 KB kept for the error report
+    bs(mut g.a, [0x48, 0x89, 0xE0, 0x48, 0x2D])
+    d32(mut g.a, 0x7C0000)
+    rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_SLIM)
     // stdout in binary mode: a new line is "\n" alone, the same as `xampl run` (core 6)
     bs(mut g.a, [0xB9, 0x01, 0x00, 0x00, 0x00, 0xBA, 0x00, 0x80, 0x00, 0x00])
     call_imp(mut g.a, I_SETMODE)
@@ -445,6 +451,13 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let l = g.fn_label.lookup(nm) ?? 0
     place(mut g.a, l)
     let fp = prologue(mut g.a)
+    // below the stack floor: too much recursion
+    rip_op(mut g.a, [0x48, 0x3B], 4, SEC_DATA, D_SLIM)
+    let deep_ok = new_label(mut g.a)
+    jcc(mut g.a, 0x3, deep_ok)
+    let msg = rd_str(mut g.a, "too much recursion in '$nm'")
+    emit_fail(mut g, f.line, msg)
+    place(mut g.a, deep_ok)
     g.nslots = 0
     g.max_out = 32
     g.cur_fn = nm.clone()
