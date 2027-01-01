@@ -21,6 +21,7 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 | `xampl lsp` | the editor helper (written in Xampl, `tools/lsp.rite`): an editor starts it and speaks the language-server protocol over stdin/stdout; it reports every mistake check finds as you type (line and column) and lays the file out (formatting, std/fmt). Nothing leaves the computer |
 | `xampl rasa` | the try-it-now prompt (written in Xampl, `tools/rasa.rite`): type a line; a value (`2 + 3`, `f(4)`) shows, a statement (`:=`, `<-`, `mem`, `on`, `rep` ...) is kept for later lines; a block is read until its brackets close; `:show :drop :clear`, `bye` ends. Reads lines with `sun()` (a `.rite` word: one line from the keyboard or a pipe, nil at the end) |
 | `xampl fmt [--check] FILE_OR_FOLDER...` | lay out .xa .xampl .rite files the one way (4 spaces per open `{ ( [`, no spaces at line ends, one empty line at most, LF); only space changes, never the code; `--check` writes nothing and exits 1 when a file would change. Written in Xampl: `tools/fmt.rite` over `rem "std/fmt"` (`fmt_text`) |
+| `xampl tokens FILE [--time]` | the reader's tokens, one `kind start end line` a line (`--time`: best of 9 lexes in µs). `rem "std/pada"`: the same reader written in Xampl (`pada(t)`, `pada_text(t)`), proven token for token by tests/pada.rite; it replaces the Blood reader only once it is faster |
 | `xampl speed FILE.xampl` | measure reading + checking speed (lines per second, one core and all cores) |
 | `xampl guide` / `xampl version` | this page / the version |
 
@@ -157,7 +158,7 @@ softmax mse maxerr kl zeros`), the math core (`exp ln log2 sin cos pow tanh sigm
 digits as `xampl run`) and the kosh words. They stand on a few primitives: `ank(t, i)` (the byte at
 i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind kut_list
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
-types. `s <- s + x` adds onto s in place when no other name shares it.
+types. `s <- s + x` (and `s <- s + a + b + ...`) adds onto s in place when no other name shares it.
 Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`; so is `xs == ys`. Not yet native (use
 `xampl run`): ordering lists (`<`), quantization, `u256`, `kot`, `mudra`, and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
