@@ -1,0 +1,11 @@
+# 95: % by a written whole number (native multiplies by 1/c when the left side is whole and under
+# 2^52) gives the divide's answer everywhere: negatives, the 2^52 edge, past it, fractions
+#! native
+#! out 0 1 0 2
+#! out 4503599627370495 1 1
+#! out 6 2.5 1
+s := 1
+rep i in 0..1000 { s <- (s * 31 + i) % 1000003 }
+say(s % 3, -5 % 3, -6 % 3, 4503599627370494 % 3)
+say(-1 % 4503599627370496, -9007199254740991 % 3, (0 - 4503599627370497) % 3)
+say((1e16 + 2) % 7, (0 - 7.5) % 5, 1 % 1024)
