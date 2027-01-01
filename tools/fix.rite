@@ -5,6 +5,7 @@
 # mistake), up to 5 rounds. An edit is made only where its old text stands at its place.
 #   unknown name 'lenn' (did you mean 'len'?)   -> lenn becomes len (names of 2 or more letters)
 #   'y' was never kept (use :=)                 -> that line's  y <-  becomes  y :=
+#   the new value from 'push' is thrown away    -> push(xs, v)  becomes  xs <- push(xs, v)
 rem "std/rupa"
 
 #: the ready edits for the mistakes in check's words w over the lines ls of the file
@@ -24,6 +25,10 @@ mem fix_edits(w: str, ls) {
                 same := false
                 rep o in out { on o.line == ln && o.col == co && o.old == m[1] { same <- true } }
                 on !same { out <- push(out, e) }
+            }
+            tw := rupa("the new value from '{word}' is thrown away{any}(keep it: {word} <- {word}({rest}", x[3])
+            on tw != nil && tw[0] == tw[3] && cut(row, co - 1, co - 1 + len(tw[0])) == tw[0] {
+                out <- push(out, {line: ln, col: co, old: tw[0], new: tw[2] + " <- " + tw[0], why: x[0] + " " + x[3]})
             }
             k := rupa("'{word}' was never kept (use :={rest}", x[3])
             on k != nil && cut(row, co - 1, co - 1 + len(k[0])) == k[0] {

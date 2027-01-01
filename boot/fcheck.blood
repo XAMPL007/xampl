@@ -30,7 +30,7 @@ pub fn ck_thrown(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, e: u64) {
     if s.mem_arity[g] != 0 || is_declared(s, c, g) { return }
     let w = sym_name(s, g)
     if w != "push" && w != "jod" && w != "drop" && w != "sort" && w != "trim" && w != "low" { return }
-    let x = err((f.nl[e].to_u64() | (f.file << 32)), "the value of $w(..) is thrown away: $w gives a new value and changes nothing")
+    let x = err((f.nl[e].to_u64() | (f.file << 32)), "the new value from '$w' is thrown away: $w changes nothing, it gives a new value")
     x.code = "X0208"
     let a0 = if f.nb[e].to_u64() > 1 { kid(f, e, 1) } else { NO }
     let one = w == "sort" || w == "trim" || w == "low"

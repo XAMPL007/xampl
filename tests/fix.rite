@@ -32,5 +32,10 @@ fwrite(p, one)
 r <- cmd([x, "tools/fix.rite", p])
 check("a one-letter name is left alone", fread(p) == one && r[0] == 0)
 
-say("tests: " + (6 - fails) + " passed, " + fails + " failed")
+thrown := "xs := [3, 1]\npush(xs, 2)\n    sort(xs)\nsay(xs)\n"
+fwrite(p, thrown)
+r <- cmd([x, "tools/fix.rite", p])
+check("a thrown-away push and sort are kept", fread(p) == "xs := [3, 1]\nxs <- push(xs, 2)\n    xs <- sort(xs)\nsay(xs)\n" && xrun(p)[1] == "[1, 2, 3]\n")
+
+say("tests: " + (7 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
