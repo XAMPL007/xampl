@@ -1,0 +1,24 @@
+# 63: a list held in a box (a mixed list's part) gives its length and one cell natively without
+# boxing every cell first (reading all cells was n*n); lists of numbers, texts, lists and mixed
+#! native
+#! out 2 yy [1, 2] m [2] 7 2
+#! out x! x 6 3 199990000
+mem f(x) {
+    ^ [x, 0]
+}
+a := f([1, 2, 3])
+b := f(["x", "yy"])
+c := f([[1, 2], [3]])
+d := f([1, "m", [2]])
+k := f({p: 7})
+say(a[0][1], b[0][1], c[0][0], d[0][1], d[0][2], k[0]["p"], len(c[0][0]))
+t := b[0][0] + "!"
+mem fill(m: num) {
+    xs := []
+    rep i in 0..m { xs <- push(xs, i) }
+    ^ [xs, 0]
+}
+n := fill(20000)
+s := 0
+rep i in 0..len(n[0]) { s <- s + n[0][i] }
+say(t, b[0][0], a[0][2] * 2, len(a[0]), s)

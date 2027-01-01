@@ -3147,10 +3147,30 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         "len" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
-            if t == TK || t == TA {
+            if t == TA {
+                // a box holding a list: its count is read where it lies (kut_len would first turn
+                // every item into a box); other boxes go to kut_len
                 let ks = new_slot(mut g)
                 movsd_store(mut g.a, 0, ks)
-                return call_mem(mut g, if t == TK { "kosh_len" } else { "kut_len" }, [t], [ks], line)?
+                let l_slow = new_label(mut g.a)
+                let l_done = new_label(mut g.a)
+                let rs = new_slot(mut g)
+                bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+                jcc(mut g.a, 2, l_slow)
+                bs(mut g.a, [0x48, 0x8B, 0x51, 0x08, 0x48, 0x8B, 0x02, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+                movsd_store(mut g.a, 0, rs)
+                drop_slot(mut g, TA, ks)
+                movsd_load(mut g.a, 0, rs)
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_slow)
+                call_mem(mut g, "kut_len", [t], [ks], line)?
+                place(mut g.a, l_done)
+                return TN
+            }
+            if t == TK {
+                let ks = new_slot(mut g)
+                movsd_store(mut g.a, 0, ks)
+                return call_mem(mut g, "kosh_len", [t], [ks], line)?
             }
             if is_list(t) {
                 let ls = new_slot(mut g)
@@ -3315,7 +3335,64 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         movsd_store(mut g.a, 0, sk)
         // a text key can only be a kosh's; a number may be a list's place or a kosh's key
         if tk == TS { return call_mem(mut g, "kosh_get", [TA, TS], [sb, sk], nd.line)? }
-        return call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)?
+        if tk != TN { return call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)? }
+        // a box holding a list, by a number: the cell is read where it lies and boxed alone
+        // (kut_part would first turn the whole list into boxes: reading every cell was n*n)
+        let l_slow = new_label(mut g.a)
+        let l_box = new_label(mut g.a)
+        let l_rc = new_label(mut g.a)
+        let l_isbox = new_label(mut g.a)
+        let l_done = new_label(mut g.a)
+        let sl = new_slot(mut g)
+        let se = new_slot(mut g)
+        let sv = new_slot(mut g)
+        let sr = new_slot(mut g)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+        bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+        jcc(mut g.a, 2, l_slow)
+        bs(mut g.a, [0x48, 0x83, 0xE8, 0x10])
+        rbp_op(mut g.a, [0x48, 0x89], 0, se)
+        bs(mut g.a, [0x48, 0x8B, 0x41, 0x08])
+        rbp_op(mut g.a, [0x48, 0x89], 0, sl)
+        movsd_load(mut g.a, 0, sk)
+        cell_index(mut g, nd.line, sl)
+        bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
+        movsd_store(mut g.a, 0, sv)
+        rbp_op(mut g.a, [0x48, 0x8B], 0, se)
+        bs(mut g.a, [0x48, 0x83, 0xF8])
+        b1(mut g.a, TA.to_u64())
+        jcc(mut g.a, 4, l_isbox)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
+        jcc(mut g.a, 4, l_rc)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+        jcc(mut g.a, 4, l_rc)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
+        jcc(mut g.a, 2, l_box)
+        place(mut g.a, l_rc)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sv)
+        call_label(mut g.a, g.l_inc)
+        place(mut g.a, l_box)
+        g.max_out = std.num.max(g.max_out, 32)
+        movsd_load(mut g.a, 0, sv)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        rbp_op(mut g.a, [0x48, 0x8B], 0, se)
+        bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x08])
+        call_label(mut g.a, g.l_box)
+        jmp(mut g.a, l_done)
+        place(mut g.a, l_isbox)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sv)
+        call_label(mut g.a, g.l_inc)
+        movsd_load(mut g.a, 0, sv)
+        place(mut g.a, l_done)
+        movsd_store(mut g.a, 0, sr)
+        drop_slot(mut g, TA, sb)
+        movsd_load(mut g.a, 0, sr)
+        let l_end = new_label(mut g.a)
+        jmp(mut g.a, l_end)
+        place(mut g.a, l_slow)
+        call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)?
+        place(mut g.a, l_end)
+        return TA
     }
     if !is_list(tb) {
         if tb != TU && g.last { fail err(nd.line, "${tname(tb)} has no parts inside") }
