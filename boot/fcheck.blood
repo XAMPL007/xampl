@@ -194,8 +194,6 @@ pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, keys: Vec<u64>, mut errs: 
 }
 
 pub struct Ck {
-    // kind + 1 of each operator node already checked (0: not yet), so a parent reads it at once
-    kc: Vec<u8>,
     // while learning: the kinds of the round before (read by := and <- values)
     pg: Vec<u64>,
     pk: Vec<u8>,
@@ -213,7 +211,7 @@ pub struct Ck {
 }
 
 pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
-    let c = Ck { kc: Vec.filled(f.nk.len(), 0u8), pg: [], pk: [], locals: [], mg: [], mk: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [] }
+    let c = Ck { pg: [], pk: [], locals: [], mg: [], mk: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [] }
     for i in 0..f.top.len() {
         c.cur_key = keys[i]
         ck_stmt(f, r, s, mut c, f.top[i])
@@ -593,7 +591,6 @@ pub fn kind_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u8 {
     if k == N_NIL { return KZ }
     if k == N_KOSH { return KK }
     if k == N_VAR { return var_kind(c, r[f.nc[n].to_u64()], learn) }
-    if !learn && n < c.kc.len() && c.kc[n] != 0 { return c.kc[n] - 1 }
     if k == N_ARR {
         // all numbers: a tensor; any value that is surely not a number: a list
         let nb = f.nb[n].to_u64()
@@ -744,11 +741,6 @@ pub fn file_ptys(f: Front, r: Vec<u64>, cid: u64) -> Vec<u64> {
 
 // an operator on values of certain kinds that xampl run would stop on
 pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
-    ck_kinds_of(f, r, s, mut c, n)
-    if n < c.kc.len() { c.kc[n] = kind_of(f, r, c, n, false) + 1 }
-}
-
-pub fn ck_kinds_of(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     let line = f.nl[n].to_u64() | (f.file << 32)
     if f.nk[n] == N_UN {
         if f.nc[n].to_u64() != K_MINUS.to_u64() { return }
