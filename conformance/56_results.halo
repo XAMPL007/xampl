@@ -1,0 +1,25 @@
+# 56: a memory that can reach its end gives nil there (natively too), and a written result type
+# is kept to: a value of another kind stops at the call with xampl run's words (mend 3)
+#! native
+#! out a nil
+#! out 7 nil
+#! out 3 ok
+#! stop X0300
+mem s(x) {
+    on x > 1 { ^ "a" }
+}
+say(s(5), s(0))
+mem n(x) {
+    on x > 1 { ^ 7 }
+}
+say(n(5), n(0))
+mem h(x) -> num {
+    on x > 1 { ^ "big" }
+    ^ x
+}
+mem t(x) -> str {
+    on x > 0 { ^ "ok" }
+    ^ "no"
+}
+say(h(3 - 2) + 2, t(1))
+say(h(5))
