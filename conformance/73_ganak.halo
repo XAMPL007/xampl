@@ -1,0 +1,41 @@
+# 73: ganak, the number engine inside the interpreter (F2): plain memories of numbers run on
+# numbered slots; anything else gives up and the tree walker runs the call again, so answers and
+# errors are the same as before (this file checks both sides)
+#! out 832040 5050 0 3
+#! out 21 nil 30
+#! out 7 14
+#! stop X0400
+z := 0
+mem fib(n) {
+    on n < 2 { ^ n + z }
+    ^ fib(n - 1) + fib(n - 2)
+}
+mem tri(n) {
+    s := 0
+    rep i in 1..n + 1 { s <- s + i }
+    ^ s
+}
+mem neg(x) { ^ -x }
+mem shadow(x) {
+    y := 1
+    on x > 0 {
+        y := 2
+        y <- y + 1
+    }
+    i := 0
+    k := 0
+    rep i < 2 && k == 0 || i > 9 {
+        i <- i + 1
+    }
+    ^ y + i
+}
+say(fib(30), tri(100), neg(0), shadow(5))
+mem nothing(x) { on x > 0 { ^ x } }
+mem usez(x) { ^ x + w }
+w := "w"
+mem half(x) { ^ x * 3 / 2 }
+say(fib(8), nothing(-1), half(20))
+w <- 7
+say(usez(0), usez(7))
+mem bad(x) { ^ 1 / (x - x) }
+say(bad(3))

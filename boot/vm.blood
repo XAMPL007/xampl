@@ -1,0 +1,424 @@
+namespace xampl
+
+// boot/vm.blood: ganak (गणक, the counter), the number engine inside the interpreter (F2).
+//
+// A plain memory whose every value is a number (fib, loops over numbers, arithmetic) is turned
+// once into a short list of steps over numbered slots: no names looked up, no scopes, no values
+// boxed. It runs only numbers; anything else (a top value that is not a number, / or % by zero,
+// the depth limit, a loop past 100 million turns) makes it give up, and the tree walker runs that
+// call again from the start. Such memories are pure (they change no top value and print nothing),
+// so running a call again gives the same answer and the same error. A memory that gave up once
+// is left to the tree walker for the rest of the run.
+//
+// A step is 4 numbers: op, a, b, c. Slots are counted from the frame's base.
+
+pub const G_CONST: u64 = 0   // a <- consts[b]
+pub const G_MOV: u64 = 1     // a <- b
+pub const G_ADD: u64 = 2     // a <- b + c
+pub const G_SUB: u64 = 3
+pub const G_MUL: u64 = 4
+pub const G_DIV: u64 = 5     // through arith: by zero gives up
+pub const G_MOD: u64 = 6
+pub const G_NEG: u64 = 7     // a <- -b
+pub const G_JLT: u64 = 8     // to c when NOT (a < b)
+pub const G_JLE: u64 = 9
+pub const G_JGT: u64 = 10
+pub const G_JGE: u64 = 11
+pub const G_JEQ: u64 = 12
+pub const G_JNE: u64 = 13
+pub const G_JZ: u64 = 14     // to c when a == 0
+pub const G_JMP: u64 = 15    // to c
+pub const G_GLOB: u64 = 16   // a <- the top value named gnames[b] (gives up unless a number)
+pub const G_CALL: u64 = 17   // a <- memory callees[b] with the values in slots a, a+1, ... (c of them)
+pub const G_RET: u64 = 18    // give back a
+pub const G_LOOP: u64 = 19   // count a turn of a while loop (gives up past 100 million)
+pub const G_JNLT: u64 = 20   // to c when a < b (the for loop's test: on while a < b)
+
+pub struct Gk {
+    code: Vec<u64>,
+    consts: Vec<f64>,
+    gnames: Vec<str>,
+    callees: Vec<u64>,
+    nregs: u64,
+}
+
+pub struct Gc {
+    code: Vec<u64>,
+    consts: Vec<f64>,
+    gnames: Vec<str>,
+    callees: Vec<u64>,
+    names: Vec<str>,
+    slots: Vec<u64>,
+    ltop: u64,
+    next: u64,
+    maxr: u64,
+    ok: bool,
+    why: str,
+}
+
+pub fn gc_alloc(mut c: Gc) -> u64 {
+    let r = c.next
+    c.next += 1
+    if c.next > c.maxr { c.maxr = c.next }
+    r
+}
+
+pub fn gc_emit(mut c: Gc, op: u64, a: u64, b: u64, d: u64) {
+    c.code.push(op)
+    c.code.push(a)
+    c.code.push(b)
+    c.code.push(d)
+}
+
+// the slot of a name kept in the memory (the innermost first), or NO
+pub fn gc_find(c: Gc, name: str) -> u64 {
+    let i = c.names.len()
+    while i > 0 {
+        i -= 1
+        if c.names[i] == name { return c.slots[i] }
+    }
+    NO
+}
+
+// the ganak steps of memory f, or ok false when it has a part only the tree walker knows
+pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
+    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "" }
+    let ks = e.nodes[f].kids.len()
+    for i in 0..ks - 1 {
+        let p = e.nodes[f].kids[i]
+        c.names.push(e.nodes[p].text.clone())
+        c.slots.push(i)
+    }
+    c.ltop = ks - 1
+    c.next = c.ltop
+    c.maxr = c.next
+    gc_stmt(mut e, mut c, e.nodes[f].kids[ks - 1])
+    // falling off the end gives nil in the tree walker: ganak gives up there
+    gc_emit(mut c, G_JMP, 0, 0, 0xFFFFFFFF)
+    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1 }
+    e.gwhy = c.why.clone()
+    (k, c.ok)
+}
+
+pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
+    if !c.ok { return }
+    let k = e.nodes[n].kind.clone()
+    if k == "block" {
+        let mark = c.names.len()
+        let lt = c.ltop
+        for i in 0..e.nodes[n].kids.len() { gc_stmt(mut e, mut c, e.nodes[n].kids[i]) }
+        c.names.truncate(mark)
+        c.slots.truncate(mark)
+        c.ltop = lt
+        c.next = lt
+    } else if k == "let" {
+        if e.nodes[n].ty != "" && e.nodes[n].ty != "num" { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
+        let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        let slot = c.ltop
+        if r != slot { gc_emit(mut c, G_MOV, slot, r, 0) }
+        c.names.push(e.nodes[n].text.clone())
+        c.slots.push(slot)
+        c.ltop = slot + 1
+        c.next = c.ltop
+        if c.next > c.maxr { c.maxr = c.next }
+    } else if k == "assign" {
+        let slot = gc_find(c, e.nodes[n].text)
+        if slot == NO { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
+        let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        if r != slot { gc_emit(mut c, G_MOV, slot, r, 0) }
+        c.next = c.ltop
+    } else if k == "expr" {
+        gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        c.next = c.ltop
+    } else if k == "ret" {
+        if e.nodes[n].kids.len() == 0 { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
+        let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        gc_emit(mut c, G_RET, r, 0, 0)
+        c.next = c.ltop
+    } else if k == "if" {
+        let fixes: Vec<u64> = []
+        gc_cond(mut e, mut c, e.nodes[n].kids[0], mut fixes)
+        gc_stmt(mut e, mut c, e.nodes[n].kids[1])
+        if e.nodes[n].kids.len() > 2 {
+            let jend = c.code.len()
+            gc_emit(mut c, G_JMP, 0, 0, 0)
+            let here = c.code.len()
+            for x in fixes { c.code[x + 3] = here }
+            gc_stmt(mut e, mut c, e.nodes[n].kids[2])
+            c.code[jend + 3] = c.code.len()
+        } else {
+            let here = c.code.len()
+            for x in fixes { c.code[x + 3] = here }
+        }
+    } else if k == "while" {
+        let top = c.code.len()
+        let fixes: Vec<u64> = []
+        gc_cond(mut e, mut c, e.nodes[n].kids[0], mut fixes)
+        gc_stmt(mut e, mut c, e.nodes[n].kids[1])
+        gc_emit(mut c, G_LOOP, 0, 0, 0)
+        gc_emit(mut c, G_JMP, 0, 0, top)
+        let here = c.code.len()
+        for x in fixes { c.code[x + 3] = here }
+    } else if k == "for" {
+        // rep i in a..b: a hidden count and end; i is kept anew from the count each turn
+        let lt = c.ltop
+        let mark = c.names.len()
+        let ra = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        let cnt = c.ltop
+        if ra != cnt { gc_emit(mut c, G_MOV, cnt, ra, 0) }
+        c.ltop = cnt + 1
+        c.next = c.ltop
+        let rb = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+        let end = c.ltop
+        if rb != end { gc_emit(mut c, G_MOV, end, rb, 0) }
+        let iv = end + 1
+        c.ltop = iv + 1
+        c.next = c.ltop
+        if c.next > c.maxr { c.maxr = c.next }
+        let top = c.code.len()
+        // stop when NOT (count < end): the same test as the tree walker's i >= b
+        let jx = c.code.len()
+        gc_emit(mut c, G_JLT, cnt, end, 0)
+        gc_emit(mut c, G_MOV, iv, cnt, 0)
+        c.names.push(e.nodes[n].text.clone())
+        c.slots.push(iv)
+        gc_stmt(mut e, mut c, e.nodes[n].kids[2])
+        let one = gc_const(mut c, 1.0)
+        let t = gc_alloc(mut c)
+        gc_emit(mut c, G_CONST, t, one, 0)
+        gc_emit(mut c, G_ADD, cnt, cnt, t)
+        gc_emit(mut c, G_JMP, 0, 0, top)
+        c.code[jx + 3] = c.code.len()
+        c.names.truncate(mark)
+        c.slots.truncate(mark)
+        c.ltop = lt
+        c.next = lt
+    } else {
+        c.why = "${c.why} S:${k}"
+        c.ok = false
+    }
+}
+
+pub fn gc_const(mut c: Gc, x: f64) -> u64 {
+    for i in 0..c.consts.len() { if c.consts[i].to_bits() == x.to_bits() { return i } }
+    c.consts.push(x)
+    c.consts.len() - 1
+}
+
+// a condition: jumps to be fixed (the steps' places) go where it is false
+pub fn gc_cond(mut e: Env, mut c: Gc, n: u64, mut fixes: Vec<u64>) {
+    if !c.ok { return }
+    let k = e.nodes[n].kind.clone()
+    if k == "bin" {
+        let op = e.nodes[n].text.clone()
+        if op == "&&" {
+            gc_cond(mut e, mut c, e.nodes[n].kids[0], mut fixes)
+            gc_cond(mut e, mut c, e.nodes[n].kids[1], mut fixes)
+            return
+        }
+        if op == "||" {
+            // left true: straight to the body; left false: try the right
+            let lf: Vec<u64> = []
+            gc_cond(mut e, mut c, e.nodes[n].kids[0], mut lf)
+            let jbody = c.code.len()
+            gc_emit(mut c, G_JMP, 0, 0, 0)
+            let here = c.code.len()
+            for x in lf { c.code[x + 3] = here }
+            gc_cond(mut e, mut c, e.nodes[n].kids[1], mut fixes)
+            c.code[jbody + 3] = c.code.len()
+            return
+        }
+        let j = if op == "<" { G_JLT } else if op == "<=" { G_JLE } else if op == ">" { G_JGT } else if op == ">=" { G_JGE } else if op == "==" { G_JEQ } else if op == "!=" { G_JNE } else { NO }
+        if j != NO {
+            let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+            let b = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+            fixes.push(c.code.len())
+            gc_emit(mut c, j, a, b, 0)
+            c.next = c.ltop
+            return
+        }
+    }
+    if k == "un" && e.nodes[n].text == "!" {
+        // !x: false when x is true
+        let inner: Vec<u64> = []
+        gc_cond(mut e, mut c, e.nodes[n].kids[0], mut inner)
+        fixes.push(c.code.len())
+        gc_emit(mut c, G_JMP, 0, 0, 0)
+        let here = c.code.len()
+        for x in inner { c.code[x + 3] = here }
+        return
+    }
+    // a number: true when not 0 (as truthy is)
+    let r = gc_expr(mut e, mut c, n)
+    fixes.push(c.code.len())
+    gc_emit(mut c, G_JZ, r, 0, 0)
+    c.next = c.ltop
+}
+
+// an expression's value into a slot (a kept name's own slot, or a new one)
+pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
+    if !c.ok { return 0 }
+    let k = e.nodes[n].kind.clone()
+    if k == "num" {
+        let i = gc_const(mut c, e.nodes[n].num)
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, G_CONST, r, i, 0)
+        return r
+    }
+    if k == "var" {
+        let s = gc_find(c, e.nodes[n].text)
+        if s != NO { return s }
+        // a top value: read when the step runs (a memory's own name is not a number: gives up)
+        let gi = c.gnames.len()
+        c.gnames.push(e.nodes[n].text.clone())
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, G_GLOB, r, gi, 0)
+        return r
+    }
+    if k == "un" && e.nodes[n].text == "-" {
+        let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, G_NEG, r, a, 0)
+        return r
+    }
+    if k == "bin" {
+        let op = e.nodes[n].text.clone()
+        let o = if op == "+" { G_ADD } else if op == "-" { G_SUB } else if op == "*" { G_MUL } else if op == "/" { G_DIV } else if op == "%" { G_MOD } else { NO }
+        if o == NO { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+        let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+        let b = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, o, r, a, b)
+        return r
+    }
+    if k == "call" {
+        let f = e.nodes[n].kids[0]
+        if e.nodes[f].kind != "var" || gc_find(c, e.nodes[f].text) != NO { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+        let fo: Option<u64> = e.fns.lookup(e.nodes[f].text)
+        let g = fo ?? { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+        let cs: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[f].text)
+        if cs is .Some(l) { for x in l { if x != g { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 } } }
+        let na = e.nodes[n].kids.len() - 1
+        if e.nodes[g].kids.len() != na + 1 || !gk_fit(mut e, g) { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+        let base = c.next
+        for i in 0..na {
+            let t = gc_alloc(mut c)
+            let r = gc_expr(mut e, mut c, e.nodes[n].kids[i + 1])
+            if e.nodes[e.nodes[n].kids[i + 1]].kind == "role" { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+            if r != t { gc_emit(mut c, G_MOV, t, r, 0) }
+            c.next = t + 1
+        }
+        if na == 0 { gc_alloc(mut c) }
+        let ci = c.callees.len()
+        c.callees.push(g)
+        gc_emit(mut c, G_CALL, base, ci, na)
+        c.next = base + 1
+        return base
+    }
+    c.why = "${c.why} X:${k}/${e.nodes[n].text}"
+    c.ok = false
+    0
+}
+
+// a memory ganak may take: plain parameters, one case, no promises to check, not remembering
+// (a remembering memory keeps its answers in the tree walker: run here it would work them all out)
+pub fn gk_fit(mut e: Env, f: u64) -> bool {
+    if !is_plain(mut e, f) || remembers(mut e, f) { return false }
+    let nm = e.nodes[f].text.clone()
+    if e.pro_on && e.promises.contains(nm) { return false }
+    let cs: Option<view Vec<u64>> = e.cases.get_view_str(nm)
+    if cs is .Some(l) { for x in l { if x != f { return false } } }
+    true
+}
+
+// the code of memory f for this run: compiled once; NO when the tree walker must take it
+pub fn gk_of(mut e: Env, f: u64) -> u64 {
+    let stamp = (e.fgen << 32) | e.nodes.len()
+    if e.gstamp != stamp {
+        e.gcodes.clear()
+        e.gidx.clear()
+        e.gstamp = stamp
+    }
+    while e.gidx.len() < e.nodes.len() { e.gidx.push(NO - 1) }
+    let gi = e.gidx[f]
+    if gi != NO - 1 { return gi }
+    // marked first, so a memory that calls itself finds its own place
+    e.gidx[f] = NO
+    if !gk_fit(mut e, f) { return NO }
+    let (k, ok) = gk_compile(mut e, f)
+    if !ok || k.nregs > 4096 { return NO }
+    e.gcodes.push(k)
+    let at = e.gcodes.len() - 1
+    e.gidx[f] = at
+    at
+}
+
+// run memory f with its numbers in e.gstack[base ..]: (the answer, true) or (0, false): give up
+pub fn gk_run(mut e: Env, f: u64, base: u64, depth: u64) -> (f64, bool) {
+    let ci = gk_of(mut e, f)
+    if ci == NO || depth > 2000 { return (0.0, false) }
+    let nr = e.gcodes[ci].nregs
+    while e.gstack.len() < base + nr + 8 { e.gstack.push(0.0) }
+    let pc: u64 = 0
+    let turns: u64 = 0
+    loop {
+        let op = e.gcodes[ci].code[pc]
+        let a = e.gcodes[ci].code[pc + 1]
+        let b = e.gcodes[ci].code[pc + 2]
+        let d = e.gcodes[ci].code[pc + 3]
+        pc += 4
+        if op == G_ADD { e.gstack[base + a] = e.gstack[base + b] + e.gstack[base + d]; continue }
+        if op == G_SUB { e.gstack[base + a] = e.gstack[base + b] - e.gstack[base + d]; continue }
+        if op == G_CONST { e.gstack[base + a] = e.gcodes[ci].consts[b]; continue }
+        if op == G_MOV { e.gstack[base + a] = e.gstack[base + b]; continue }
+        if op == G_JLT { if !(e.gstack[base + a] < e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JMP {
+            if d == 0xFFFFFFFF { return (0.0, false) }
+            pc = d
+            continue
+        }
+        if op == G_MUL { e.gstack[base + a] = e.gstack[base + b] * e.gstack[base + d]; continue }
+        if op == G_RET { return (e.gstack[base + a], true) }
+        if op == G_CALL {
+            let g = e.gcodes[ci].callees[b]
+            let (v, ok) = gk_run(mut e, g, base + a, depth + 1)
+            if !ok { return (0.0, false) }
+            e.gstack[base + a] = v
+            continue
+        }
+        if op == G_JLE { if !(e.gstack[base + a] <= e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JGT { if !(e.gstack[base + a] > e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JGE { if !(e.gstack[base + a] >= e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JEQ { if !(e.gstack[base + a] == e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JNE { if !(e.gstack[base + a] != e.gstack[base + b]) { pc = d }; continue }
+        if op == G_JZ { if e.gstack[base + a] == 0.0 { pc = d }; continue }
+        if op == G_NEG { e.gstack[base + a] = 0.0 - e.gstack[base + b]; continue }
+        if op == G_DIV || op == G_MOD {
+            let x = e.gstack[base + b]
+            let y = e.gstack[base + d]
+            let r = try arith(if op == G_DIV { "/" } else { "%" }, x, y, 0)
+            match r {
+                .Ok(v) => e.gstack[base + a] = v,
+                .Err(_) => return (0.0, false),
+            }
+            continue
+        }
+        if op == G_GLOB {
+            let nm = e.gcodes[ci].gnames[b].clone()
+            let gv: Option<Val> = e.glob.lookup(nm)
+            if gv is .Some(v) {
+                if v is .Num(x) {
+                    e.gstack[base + a] = x
+                    continue
+                }
+            }
+            return (0.0, false)
+        }
+        if op == G_LOOP {
+            turns += 1
+            if turns > 100_000_000 { return (0.0, false) }
+            continue
+        }
+        return (0.0, false)
+    }
+}

@@ -203,6 +203,11 @@ pub struct Env {
     // kavach S3: network handles this run holds open (serve, wait, link; shut gives one back)
     nopen: u64,
     krama_on: bool,
+    gcodes: Vec<Gk>,
+    gidx: Vec<u64>,
+    gstamp: u64,
+    gstack: Vec<f64>,
+    gwhy: str,
     kdisk: Map<Vec<u64>, str>,
     kfp: Vec<u64>,
 }
@@ -364,7 +369,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], gwhy: "" }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -1500,6 +1505,25 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
                 e.vv.truncate(start)
                 fail x
             }
+        }
+    }
+    // F2: a plain memory of numbers runs on ganak (boot/vm.blood); when it gives up, the tree
+    // walker runs the call from the start (such a memory is pure, so the answer is the same)
+    if !e.krama_on {
+        let allnum = true
+        for k in 0..na - 1 { if !(e.vv[start + k] is .Num(_)) { allnum = false } }
+        if allnum && gk_of(mut e, first) != NO {
+            while e.gstack.len() < na + 8 { e.gstack.push(0.0) }
+            for k in 0..na - 1 { if e.vv[start + k] is .Num(x) { e.gstack[k] = x } }
+            let (gv, gok) = gk_run(mut e, first, 0, e.depth)
+            if gok {
+                e.depth -= 1
+                e.vn.truncate(start)
+                e.vv.truncate(start)
+                return .Some(Val.Num(gv))
+            }
+            // gave up: this memory stays with the tree walker from now on
+            e.gidx[first] = NO
         }
     }
     // a remembering memory with number values: an answer already worked out is given back
