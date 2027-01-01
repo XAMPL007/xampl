@@ -1,0 +1,30 @@
+# 87: text built by appends grows in power-of-two blocks that know their room; shared texts,
+# long pieces, texts from cut and letters of several bytes all keep their exact contents
+#! native
+#! out 3000 abcabc cabc
+#! out 20000 true 5000
+#! out xyzxyz 6 9
+#! out 0 héllo😀 héllo😀!
+t := ""
+rep i in 0..1000 { t <- t + "abc" }
+say(len(t), cut(t, 0, 6), cut(t, 2996, 3000))
+big := ""
+piece := ""
+rep i in 0..50 { piece <- piece + "0123456789" }
+kept := ""
+rep i in 0..40 {
+    big <- big + piece
+    on i == 9 { kept <- big }
+}
+say(len(big), cut(big, 19990, 20000) == "0123456789", len(kept))
+u := cut("--xyz--", 2, 5)
+v := u
+rep i in 0..1 { u <- u + u }
+say(u, len(u), len(v) + len(u) + len(v) - 3)
+w := "h"
+w <- w + "é"
+w <- w + "llo"
+w <- w + "😀"
+x := w
+x <- x + "!"
+say(len(w) - 10, w, x)
