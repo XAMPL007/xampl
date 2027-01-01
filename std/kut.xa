@@ -800,6 +800,19 @@ mem kut_tln(xs, y: num, op: num) {
     ^ out
 }
 
+#: -v for a list v whose kind is known only while running: each item negated (a number in a
+#: box is negated by the compiler itself)
+mem kut_neg(v) {
+    out := []
+    rep x in kut_list(v) { out <- push(out, -x) }
+    ^ out
+}
+
+pro "kut_neg negates each item" {
+    ok kut_neg([1, -2, 2.5]) == [-1, 2, -2.5]
+    ok len(kut_neg([])) == 0
+}
+
 #: a number with a number list
 mem kut_tnl(x: num, ys, op: num) {
     out := []

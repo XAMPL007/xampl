@@ -1,0 +1,22 @@
+# 105: kind(x) names a value's kind as xampl run does, also for values known only while running
+# ([] and lists of numbers are tensors until something else goes in); -x on such a value negates a
+# number or each item of a tensor, else stops in run's words
+#! native
+#! out nil str bool num tensor kosh list tensor
+#! out tensor list list tensor
+#! out -3 -2.5 [-1, -2] 4
+#! out X0302 cannot negate str
+#! stop X0302
+mem m(k) { ^ [nil, "a", true, 3, [1, 2], {k: 1}, [1, "b"], []][k] }
+say(kind(m(0)), kind(m(1)), kind(m(2)), kind(m(3)), kind(m(4)), kind(m(5)), kind(m(6)), kind(m(7)))
+a := []
+b := []
+b <- push(b, "x")
+c := []
+c <- push(c, true)
+d := []
+d <- push(d, 2)
+say(kind(a), kind(b), kind(c), kind(d))
+say(-m(3), -2.5, -m(4), len(-m(4)) * 2)
+bach { say(-m(1)) } or e { say(e.code, e.msg) }
+say(-m(5))

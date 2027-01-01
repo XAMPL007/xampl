@@ -299,7 +299,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         out.insert("kosh_get", true)
     }
     if nd.kind == "bin" || nd.kind == "un" {
-        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar"] { out.insert(w.clone(), true) }
+        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar", "kut_neg"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "bin" && nd.text == "in" {
         for w in ["kut_in", "kut_inr", "kut_intext", "kosh_has"] { out.insert(w.clone(), true) }
@@ -2862,6 +2862,32 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
                 movsd_store(mut g.a, 0, so)
                 return call_mem(mut g, "kut_tnl", [TN, t, TN], [sz, sx, so], nd.line)?
             }
+            if t == TA {
+                // a box: a list or tensor is negated item by item (kut_neg); else its number, or
+                // xampl run's words ("cannot negate str"); the answer is a box either way
+                let ks = new_slot(mut g)
+                movsd_store(mut g.a, 0, ks)
+                let rs = new_slot(mut g)
+                let l_num = new_label(mut g.a)
+                let l_done = new_label(mut g.a)
+                rbp_op(mut g.a, [0x48, 0x8B], 1, ks)
+                bs(mut g.a, [0x48, 0x83, 0x39, 0x10])
+                jcc(mut g.a, 2, l_num)
+                let tl = call_mem(mut g, "kut_neg", [TA], [ks], nd.line)?
+                coerce(mut g, tl, TA, "", nd.line)
+                movsd_store(mut g.a, 0, rs)
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_num)
+                movsd_load(mut g.a, 0, ks)
+                coerce_words(mut g, TN, "cannot negate %s", 512, nd.line)
+                movsd_rd(mut g.a, 1, g.c_sign)
+                bs(mut g.a, [0x66, 0x0F, 0x57, 0xC1])
+                coerce(mut g, TN, TA, "", nd.line)
+                movsd_store(mut g.a, 0, rs)
+                place(mut g.a, l_done)
+                movsd_load(mut g.a, 0, rs)
+                return TA
+            }
             want(g, t, TN, "the value after -", nd.line)?
             movsd_rd(mut g.a, 1, g.c_sign)
             bs(mut g.a, [0x66, 0x0F, 0x57, 0xC1])
@@ -3958,6 +3984,8 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
             call_label(mut g.a, g.l_lpush)
             if r == TA + TL { box_push_flag(mut g, sbx) }
+            // a list of texts, kosh or lists is no tensor ([] was one until now)
+            if r != TA + TL && r != TN + TL { bs(mut g.a, [0x80, 0x60, 0xF8, 0xFD]) }
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
             return r
         },
@@ -3985,6 +4013,66 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             let t = gen_expr(mut g, nd.kids[1])?
             to_text(mut g, t)
             TS
+        },
+        "kind" => {
+            // the kind as a fixed text: known from the type when it is sure, else read off the
+            // box (a list's tensor mark, bit 1, makes it a tensor, as xampl run says)
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            let fixed = if t == TN { "num" } else if t == TB { "bool" } else if t == TS { "str" } else if t == TK { "kosh" } else if t == TV { "nil" } else if t == TN + TL { "tensor" } else { "" }
+            if fixed != "" {
+                let nm = fixed
+                let sv = new_slot(mut g)
+                movsd_store(mut g.a, 0, sv)
+                drop_slot(mut g, t, sv)
+                rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, nm))
+                bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+                return TS
+            }
+            let sv = new_slot(mut g)
+            movsd_store(mut g.a, 0, sv)
+            let l_done = new_label(mut g.a)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sv)
+            if is_list(t) {
+                // a list: 17 when it carries the tensor mark ([] and lists of numbers), else 16
+                bs(mut g.a, [0xB8, 16, 0, 0, 0, 0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x01, 0x48, 0x83, 0xD0, 0x00])
+            } else if t == TA {
+                // a box: its tag; a list's (16) gets the tensor mark of the list inside
+                let l_tag = new_label(mut g.a)
+                bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+                jcc(mut g.a, 5, l_tag)
+                bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x01, 0x48, 0x83, 0xD0, 0x00])
+                place(mut g.a, l_tag)
+            } else {
+                // not sure yet on an early pass (the type settles later)
+                if g.last { fail err(line, "kind of ${tname(t)} is not native yet: use xampl run") }
+                movsd_rd(mut g.a, 0, g.c_zero)
+                return TS
+            }
+            let names: Vec<str> = ["nil", "num", "bool", "str", "", "", "kosh"]
+            for i in 0..names.len() {
+                if names[i] == "" { continue }
+                let nx = new_label(mut g.a)
+                bs(mut g.a, [0x48, 0x83, 0xF8, i])
+                jcc(mut g.a, 5, nx)
+                rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, names[i]))
+                jmp(mut g.a, l_done)
+                place(mut g.a, nx)
+            }
+            let l_ten = new_label(mut g.a)
+            bs(mut g.a, [0x48, 0x83, 0xF8, 17])
+            jcc(mut g.a, 5, l_ten)
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, "tensor"))
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_ten)
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, "list"))
+            place(mut g.a, l_done)
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            let rs = new_slot(mut g)
+            movsd_store(mut g.a, 0, rs)
+            drop_slot(mut g, t, sv)
+            movsd_load(mut g.a, 0, rs)
+            return TS
         },
         "len" => {
             need_n(nargs, 1, name, line)?
@@ -4197,6 +4285,9 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     d32(mut g.a, n.to_i64())
     if is_rc(et) { bs(mut g.a, [0x80, 0x48, 0xF8, 0x01]) }
     if n > 0 && et == TN { bs(mut g.a, [0x80, 0x48, 0xF8, 0x02]) }
+    // [] is a tensor in xampl run until something else goes in (a push of a non-number clears
+    // the mark on lists of boxes); lists of texts or kosh never carry it
+    if n == 0 && (et == TU || et == TN || et == TA) { bs(mut g.a, [0x80, 0x48, 0xF8, 0x02]) }
     if n > 0 && et == TA {
         // boxes that all hold numbers: a tensor, as xampl run makes [x, y] of numbers (bit 1)
         let l_no = new_label(mut g.a)
@@ -5141,6 +5232,7 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
         bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x3B, 0x41, 0x08])
         jcc(mut g.a, 3, l_slow)
         bs(mut g.a, [0x48, 0x89, 0x54, 0xC1, 0x10, 0x48, 0xFF, 0x01])
+        if r != TN + TL { bs(mut g.a, [0x80, 0x61, 0xF8, 0xFD]) }
         jmp(mut g.a, l_done)
         place(mut g.a, l_slow)
     }
@@ -5148,6 +5240,8 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
     call_label(mut g.a, g.l_lpush)
     if r == TA + TL { box_push_flag(mut g, sbx) }
+    // a list of texts, kosh or lists is no tensor ([] was one until now)
+    if r != TA + TL && r != TN + TL { bs(mut g.a, [0x80, 0x60, 0xF8, 0xFD]) }
     if gl {
         rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
         place(mut g.a, l_done)

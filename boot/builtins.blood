@@ -120,6 +120,12 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let b = as_num(args[1].clone(), name, line)?
             Val.Num(if name == "min" { std.f64.min(a, b) } else { std.f64.max(a, b) })
         },
+        // the kind of a value as text: nil num bool str list tensor kosh u256 kot fn (the same
+        // words the stops use)
+        "kind" => {
+            need(args, 1, name, line)?
+            Val.Text(type_name(args[0].clone()))
+        },
         "len" => {
             need(args, 1, name, line)?
             match args[0].clone() {
