@@ -619,6 +619,24 @@ pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
     }
 }
 
+pub fn typed_result(e: Env, f: u64, r: Result<Flow, XErr>, line: u64) fails { XErr } {
+    if r is .Ok(fl) {
+        let v = if fl is .Ret(x) { x.clone() } else { Val.Nil }
+        check_result(e.nodes[f].ty, v, "the result of '${e.nodes[f].text}'", line)?
+    }
+}
+
+// a memory's result against its written type, in the words native builds use when they open the box
+pub fn check_result(ty: str, v: Val, what: str, line: u64) fails { XErr } {
+    if ty == "" { return }
+    let tn = type_name(v)
+    let want = if ty.starts_with("tensor") { "tensor" } else { ty.clone() }
+    if want == tn || (want == "kot" && tn == "bool") { return }
+    if want == "num" { fail err(line, "$what should be a number but is $tn") }
+    if want == "str" { fail err(line, "$what should be text but is $tn") }
+    fail err(line, "$what should be $want but is $tn")
+}
+
 // ------------------------------------------------------------ statements
 pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     scope_push(mut e)
@@ -1276,6 +1294,8 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.
     e.frames.pop() ?? 0
     scope_pop(mut e)
     e.depth -= 1
+    // mend 3: a written result type is kept to (-> num gives a number or stops)
+    if e.nodes[first].ty.len() > 0 { typed_result(e, first, r, line)? }
     match r {
         .Ok(fl) => {
             let v = if fl is .Ret(v) { v } else { Val.Nil }
@@ -1678,7 +1698,11 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.
     scope_pop(mut e)
     e.depth -= 1
     match r {
-        .Ok(fl) => if fl is .Ret(v) { v } else { Val.Nil },
+        .Ok(fl) => {
+            let v = if fl is .Ret(v) { v } else { Val.Nil }
+            if e.nodes[fnode].ty != "" { check_result(e.nodes[fnode].ty, v.clone(), "the result of '$fname'", line)? }
+            v
+        },
         .Err(x) => fail x,
     }
 }
