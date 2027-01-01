@@ -33,6 +33,17 @@ pub fn loaded_keys(ld: Loaded) -> Vec<Vec<u64>> needs { std.tasks.Tasks } {
     })
 }
 
+// kavach (supply chain): a rem path names a file inside the project or the built-in std, never one
+// elsewhere on the machine: no .. part, no drive letter, no leading / and no backslash
+pub fn rem_path_ok(want: str) -> bool {
+    if want.len() == 0 { return false }
+    let b = std.bytes.of_str(want)
+    if b[0] == 47 { return false }
+    for c in b { if c == 92 || c == 58 { return false } }
+    for part in want.split("/") { if part == ".." { return false } }
+    true
+}
+
 pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     let ld = Loaded { fronts: [], files: [path.clone()], units: [], errs: [] }
     let i: u64 = 0
@@ -58,8 +69,12 @@ pub fn load_fronts(path: str, recover: bool) -> Loaded needs { std.sys.Fs, std.s
         for k in f.top {
             if f.nk[k] == N_REM {
                 let want = str_value(f, b, f.nc[k].to_u64())
-                let found = find_module(want, dir_of(p))
-                if found == "" {
+                let found = if rem_path_ok(want) { find_module(want, dir_of(p)) } else { "" }
+                if !rem_path_ok(want) {
+                    let x = err((f.nl[k].to_u64() | (f.file << 32)), "module path \"$want\" leaves the project: rem takes a path inside it, like \"std/nn\"")
+                    x.hint = "no .., no drive letter, no leading / and no \\: rem brings in only the project's own files and the built-in std"
+                    ld.errs.push(x)
+                } else if found == "" {
                     let x = err((f.nl[k].to_u64() | (f.file << 32)), "cannot find module \"$want\"")
                     x.hint = "looked next to the file, in parent folders, in XAMPL_HOME and the current folder"
                     ld.errs.push(x)
