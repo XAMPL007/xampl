@@ -1,0 +1,79 @@
+# 44: names in the interpreter: shadowing, parameters named like outer names, globals changed in a
+# memory, a stop deep in calls caught by bach, guards, rep names, parts changed in place
+#! out 506 15 5
+#! out 2 3 3
+#! out caught bottom
+#! out 13 3
+#! out small big
+#! out [0, 2, 4]
+#! out b 3
+#! out 14 3
+#! out [99, 2] [1, 2]
+#! out {a: 5}
+#! out 'a' in tq should be num but is str
+#! out 102
+g := 1
+mem bump() {
+    g <- g + 1
+    ^ g
+}
+mem f(n) {
+    n := n + 10
+    ^ n
+}
+mem h(n, m) {
+    ^ n * 100 + m
+}
+n := 5
+say(h(n, n + 1), f(n), n)
+say(bump(), bump(), g)
+mem deep(k) {
+    on k == 0 { dosh("bottom") }
+    ^ deep(k - 1)
+}
+bach {
+    deep(5)
+} or e {
+    say("caught", e.msg)
+}
+x := 3
+say(f(x), x)
+mem pick(a) on a > 2 {
+    ^ "big"
+}
+mem pick(a) {
+    ^ "small"
+}
+say(pick(1), pick(5))
+xs := []
+rep i in 0..3 {
+    t := i * 2
+    xs <- push(xs, t)
+}
+say(xs)
+rep c in ["a", "b"] {
+    on c == "b" { say(c, g) }
+}
+mem shadow(g) {
+    g <- g * 2
+    ^ g
+}
+say(shadow(7), g)
+mem setpart(t) {
+    t[0] <- 99
+    ^ t
+}
+ys := [1, 2]
+say(setpart(ys), ys)
+k := {a: 1}
+k.a <- 5
+say(k)
+mem tq(a: num) {
+    ^ a
+}
+bach {
+    tq("no")
+} or e2 {
+    say(e2.msg)
+}
+say(h(1, 2))
