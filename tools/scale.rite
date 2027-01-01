@@ -1,0 +1,162 @@
+# tools/scale.rite: finds work that grows faster than the program (a walk inside a walk).
+# Every shape is made at n and at 4n and timed with xampl check, xampl run --interp and xampl
+# build; the time the engine takes to start is taken off first. Work that grows with the program
+# takes about 4 times as long at 4n; a walk inside a walk takes about 16 times. Over 8 times
+# (and the larger run over 150 ms) is called out as GROWS, and the script ends with 1.
+#
+#   bin/xampl tools/scale.rite            every shape
+#   bin/xampl tools/scale.rite locals     one shape (its name as below)
+#
+# Each shape below was once such a walk (or is a likely place for one): names in one memory,
+# memories, parameters, a long list, a long text, a kosh, top names, terms in one sum, and at run
+# time a kosh filled in a loop, a text grown in a loop, and p[1][i] read in a loop.
+
+x := env("XAMPL_EXE")
+on x == "" { x <- "bin/xampl.exe" }
+on !exists(x) { x <- "bin/xampl" }
+d := "scale-out"
+on !exists(d) { nest(d) }
+only := ""
+on len(args()) > 0 { only <- args()[0] }
+
+#: the program of shape k at size n, as lines
+mem shape(k: str, n: num) -> str {
+    ls := []
+    on k == "locals" {
+        ls <- push(ls, "mem f(a) {")
+        rep i in 0..n { ls <- push(ls, "    v" + i + " := a + " + i) }
+        ls <- push(ls, "    ^ v0")
+        ls <- push(ls, "}")
+        ls <- push(ls, "say(f(1))")
+    }
+    on k == "mems" {
+        rep i in 0..n { ls <- push(ls, "mem f" + i + "(a) { ^ a + 1 }") }
+        ls <- push(ls, "say(f0(1))")
+    }
+    on k == "args" {
+        ps := []
+        vs := []
+        rep i in 0..n {
+            ps <- push(ps, "p" + i)
+            vs <- push(vs, "" + i)
+        }
+        ls <- push(ls, "mem f(" + glue(ps, ", ") + ") { ^ p0 }")
+        ls <- push(ls, "say(f(" + glue(vs, ", ") + "))")
+    }
+    on k == "list" {
+        vs := []
+        rep i in 0..n { vs <- push(vs, "" + i) }
+        ls <- push(ls, "xs := [" + glue(vs, ", ") + "]")
+        ls <- push(ls, "say(len(xs))")
+    }
+    on k == "text" {
+        t := ""
+        rep i in 0..n { t <- t + "abcdefghij" }
+        ls <- push(ls, "s := \"" + t + "\"")
+        ls <- push(ls, "say(len(s))")
+    }
+    on k == "kosh" {
+        vs := []
+        rep i in 0..n { vs <- push(vs, "k" + i + ": " + i) }
+        ls <- push(ls, "k := {" + glue(vs, ", ") + "}")
+        ls <- push(ls, "say(len(k))")
+    }
+    on k == "tops" {
+        rep i in 0..n { ls <- push(ls, "g" + i + " := " + i) }
+        ls <- push(ls, "say(g0)")
+    }
+    on k == "sum" {
+        # terms in one sum (kept under the reader's depth limit), over many memories
+        ts := []
+        rep i in 0..n { ts <- push(ts, "a * " + i) }
+        rep m in 0..400 { ls <- push(ls, "mem g" + m + "(a) { ^ " + glue(ts, " + ") + " }") }
+        ls <- push(ls, "say(g0(1))")
+    }
+    on k == "koshloop" {
+        ls <- push(ls, "k := {}")
+        ls <- push(ls, "rep i in 0.." + n + " {")
+        ls <- push(ls, "    w := \"n\" + i")
+        ls <- push(ls, "    on has(k, w) { k[w] <- k[w] + 1 } el { k[w] <- 1 }")
+        ls <- push(ls, "}")
+        ls <- push(ls, "say(len(k))")
+    }
+    on k == "append" {
+        ls <- push(ls, "t := \"\"")
+        ls <- push(ls, "rep i in 0.." + n + " { t <- t + \"ab\" + i }")
+        ls <- push(ls, "say(len(t))")
+    }
+    on k == "index" {
+        ls <- push(ls, "p := [[0], [], []]")
+        ls <- push(ls, "rep i in 0.." + n + " { p[1] <- push(p[1], i) }")
+        ls <- push(ls, "s := 0")
+        ls <- push(ls, "rep i in 0.." + n + " { s <- s + p[1][i] }")
+        ls <- push(ls, "say(s)")
+    }
+    ^ glue(ls, "\n") + "\n"
+}
+
+#: best of 2: the ms xampl takes for words w on file f
+mem timed(w, f: str) -> num {
+    best := 1000000000
+    rep r in 0..2 {
+        t0 := now()
+        c := [x]
+        rep a in w { c <- push(c, a) }
+        cmd(push(c, f))
+        t := now() - t0
+        on t < best { best <- t }
+    }
+    ^ best
+}
+
+# the sizes: large enough that the work is well over the engine's start
+shapes := [["locals", 20000], ["mems", 20000], ["args", 2000], ["list", 100000], ["text", 400000],
+    ["kosh", 20000], ["tops", 20000], ["sum", 90], ["koshloop", 20000], ["append", 50000],
+    ["index", 50000]]
+runs := [["check", "--no-cache"], ["run", "--interp"], ["build", "-o", d + "/s.exe"]]
+names := ["check", "interp", "build"]
+
+tiny := d + "/tiny.xa"
+fwrite(tiny, "say(1)\n")
+base := []
+rep j in 0..3 { base <- push(base, timed(runs[j], tiny)) }
+
+grows := 0
+rep si in 0..len(shapes) {
+    k := shapes[si][0]
+    n := shapes[si][1]
+    on only == "" || only == k {
+        f1 := d + "/" + k + "_1.xa"
+        f4 := d + "/" + k + "_4.xa"
+        fwrite(f1, shape(k, n))
+        fwrite(f4, shape(k, n * 4))
+        line := k + " (n " + n + "):"
+        # a run-time shape is only worth timing where it runs
+        js := [0, 1, 2]
+        on k == "koshloop" || k == "append" || k == "index" { js <- [1] }
+        rep q in 0..len(js) {
+            j := js[q]
+            a := std_max(timed(runs[j], f1) - base[j], 1)
+            b := std_max(timed(runs[j], f4) - base[j], 1)
+            ratio := b / a
+            mark := ""
+            on ratio > 8 && b > 150 {
+                mark <- " GROWS"
+                grows <- grows + 1
+            }
+            line <- line + "  " + names[j] + " " + round(a) + "->" + round(b) + " ms x" + round(ratio * 10) / 10 + mark
+        }
+        say(line)
+    }
+}
+
+mem std_max(a: num, b: num) -> num {
+    on a > b { ^ a }
+    ^ b
+}
+
+on grows > 0 {
+    say("scale: " + grows + " place(s) grow faster than the program")
+    bye(1)
+}
+say("scale: every shape grows with the program")
