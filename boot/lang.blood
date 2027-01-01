@@ -19,14 +19,29 @@ pub fn err(line: u64, msg: str) -> XErr {
 }
 
 pub fn line_of(line: u64) -> u64 { line & 4294967295 }
-pub fn file_of(line: u64) -> u64 { line >> 32 }
+pub fn file_of(line: u64) -> u64 { (line >> 32) & 65535 }
+// the column (letters from the start of the line, from 1), kept in the top 16 bits; 0 = not known
+pub fn col_of(line: u64) -> u64 { line >> 48 }
+// the column of byte i in b, ready to be put in a line word: col << 48
+pub fn col_at(b: [u8], i: u64) -> u64 {
+    let e = if i > b.len() { b.len() } else { i }
+    let j = e
+    while j > 0 && b[j - 1] != 10 { j -= 1 }
+    let c: u64 = 1
+    for k in j..e {
+        if (b[k] & 192) != 128 { c += 1 }
+    }
+    (if c > 65535 { 65535 } else { c }) << 48
+}
 
 // "line 5: message" for the main file, "std/nn.xampl line 5: message" for an imported one
+pub fn col_text(line: u64) -> str { if col_of(line) == 0 { "" } else { ", col ${col_of(line)}" } }
+
 pub fn err_text(x: XErr, files: Vec<str>) -> str {
     let f = file_of(x.line)
     let where = if x.line == 0 { "" } else if f > 0 && f < files.len() {
-        "${files[f]} line ${line_of(x.line)}: "
-    } else { "line ${line_of(x.line)}: " }
+        "${files[f]} line ${line_of(x.line)}${col_text(x.line)}: "
+    } else { "line ${line_of(x.line)}${col_text(x.line)}: " }
     let h = if x.hint == "" { "" } else { " (${x.hint})" }
     "$where${x.msg}$h"
 }
@@ -109,5 +124,5 @@ pub fn json_str(s: str) -> str {
 pub fn err_json(x: XErr, files: Vec<str>) -> str {
     let f = file_of(x.line)
     let fname = if f < files.len() { files[f].clone() } else { "" }
-    "{\"code\":\"${x.code}\",\"file\":${json_str(fname)},\"line\":${line_of(x.line)},\"message\":${json_str(x.msg)},\"hint\":${json_str(x.hint)}}"
+    "{\"code\":\"${x.code}\",\"file\":${json_str(fname)},\"line\":${line_of(x.line)},\"col\":${col_of(x.line)},\"message\":${json_str(x.msg)},\"hint\":${json_str(x.hint)}}"
 }

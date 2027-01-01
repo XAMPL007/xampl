@@ -337,6 +337,7 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
             continue
         }
         if c == 34 {
+            let qs = i
             i += 1
             let sl = line
             while i < n && b[i] != 34 {
@@ -344,7 +345,7 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
                 i += 1
             }
             if i >= n {
-                f.errs.push(err(sl | (f.file << 32), "text never closed (missing \")"))
+                f.errs.push(err(sl | (f.file << 32) | col_at(b, qs), "text never closed (missing \")"))
                 f.tk = tk
                 return false
             }
@@ -382,7 +383,7 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
         if k1 == 0 {
             let clen: u64 = if c >= 240 { 4 } else if c >= 224 { 3 } else if c >= 192 { 2 } else { 1 }
             let ch = bstr(b, i, std.num.min(i + clen, n))
-            let x = err(line | (f.file << 32), "unexpected character '$ch'")
+            let x = err(line | (f.file << 32) | col_at(b, i), "unexpected character '$ch'")
             if c == 61 { x.hint = "use := to keep a new value, <- to change one, == to compare" }
             f.errs.push(x)
             f.tk = tk
@@ -521,6 +522,11 @@ pub fn mem_case_hash(f: Front, n: u64) -> u64 {
 pub fn kid(f: Front, n: u64, i: u64) -> u64 { f.kids[f.na[n].to_u64() + i].to_u64() }
 pub fn cur(f: Front) -> u8 { if f.pos < f.tk.len() { f.tk[f.pos] } else { K_EOF } }
 pub fn cline(f: Front) -> u64 { f.tline[f.pos].to_u64() | (f.file << 32) }
+// the line and column of the current token, for an error
+pub fn cpos(f: Front) -> u64 {
+    let at = if f.pos < f.ts.len() { f.ts[f.pos].to_u64() } else { f.src.len() }
+    cline(f) | col_at(f.src, at)
+}
 
 pub fn tok_text(f: Front, t: u64) -> str {
     bstr(f.src, f.ts[t].to_u64(), f.te[t].to_u64())
@@ -546,13 +552,13 @@ pub fn found(f: Front) -> str {
 
 pub fn expect_k(mut f: Front, k: u8) fails { XErr } {
     if cur(f) != k {
-        fail err(cline(f), "expected '${kind_text(k)}' but found '${found(f)}'")
+        fail err(cpos(f), "expected '${kind_text(k)}' but found '${found(f)}'")
     }
     f.pos += 1
 }
 
 pub fn name_tok(mut f: Front) -> u64 fails { XErr } {
-    if cur(f) != K_NAME { fail err(cline(f), "expected a name but found '${found(f)}'") }
+    if cur(f) != K_NAME { fail err(cpos(f), "expected a name but found '${found(f)}'") }
     let id = f.tid[f.pos].to_u64()
     f.pos += 1
     id
@@ -620,7 +626,7 @@ pub fn sut_open(mut f: Front) -> u64 fails { XErr } {
 }
 
 pub fn sut_only(f: Front) -> u64 fails { XErr } {
-    fail err(cline(f), "a sut block holds only mem lines, but found '${found(f)}'")
+    fail err(cpos(f), "a sut block holds only mem lines, but found '${found(f)}'")
 }
 
 pub fn block_f(mut f: Front) -> u64 fails { XErr } {
@@ -633,8 +639,8 @@ pub fn block_f(mut f: Front) -> u64 fails { XErr } {
             f.pos += 1
             continue
         }
-        if cur(f) == K_MEM { fail err(cline(f), "a mem must be defined at the top level, not inside a block") }
-        if cur(f) == K_SUT { fail err(cline(f), "a sut block must be defined at the top level, not inside a block") }
+        if cur(f) == K_MEM { fail err(cpos(f), "a mem must be defined at the top level, not inside a block") }
+        if cur(f) == K_SUT { fail err(cpos(f), "a sut block must be defined at the top level, not inside a block") }
         let st = stmt_f(mut f)?
         f.stack.push(st)
     }
@@ -682,7 +688,7 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
                 let pnode = node1(mut f, N_PARAM, 0, 0, pat, pl)
                 f.stack.push(pnode)
                 if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
-                    fail err(cline(f), "expected ',' or ')' after a case value but found '${found(f)}'")
+                    fail err(cpos(f), "expected ',' or ')' after a case value but found '${found(f)}'")
                 }
                 continue
             }
@@ -691,7 +697,7 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
             let pnode = node0(mut f, N_PARAM, pn, ty, pl)
             f.stack.push(pnode)
             if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
-                fail err(cline(f), "expected ',' or ')' after a parameter but found '${found(f)}'")
+                fail err(cpos(f), "expected ',' or ')' after a parameter but found '${found(f)}'")
             }
         }
         f.pos += 1
@@ -791,7 +797,7 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
                 let v = expr_f(mut f, 0)?
                 return node1(mut f, N_KEEP, name, ty, v, line)
             }
-            if ty != 0 { fail err(cline(f), "expected ':=' after the type but found '${found(f)}'") }
+            if ty != 0 { fail err(cpos(f), "expected ':=' after the type but found '${found(f)}'") }
             f.pos += 1
             let v = expr_f(mut f, 0)?
             return node1(mut f, N_SET, name, 0, v, line)
@@ -801,7 +807,7 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
     if cur(f) == K_SET {
         // t[i] <- v, p.x <- v: change one part of a kept value in place
         if !place_ok(f, e) {
-            fail err(cline(f), "only a kept name, or a part of one like t[i] or p.x, can be changed with <-")
+            fail err(cpos(f), "only a kept name, or a part of one like t[i] or p.x, can be changed with <-")
         }
         f.pos += 1
         let v = expr_f(mut f, 0)?
@@ -911,7 +917,7 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
                     f.stack.push(arg)
                 }
                 if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
-                    fail err(cline(f), "expected ',' or ')' in a call but found '${found(f)}'")
+                    fail err(cpos(f), "expected ',' or ')' in a call but found '${found(f)}'")
                 }
             }
             f.pos += 1
@@ -975,7 +981,7 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
             let item = expr_f(mut f, 0)?
             f.stack.push(item)
             if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RS {
-                fail err(cline(f), "expected ',' or ']' in a list but found '${found(f)}'")
+                fail err(cpos(f), "expected ',' or ']' in a list but found '${found(f)}'")
             }
         }
         f.pos += 1
@@ -988,7 +994,7 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
         while cur(f) != K_RB {
             let kt = f.pos
             if cur(f) != K_NAME && cur(f) != K_STR && !is_word_k(cur(f)) {
-                fail err(cline(f), "a kosh key is a name or a text, like {x: 1} or {\"a b\": 1}, not '${found(f)}'")
+                fail err(cpos(f), "a kosh key is a name or a text, like {x: 1} or {\"a b\": 1}, not '${found(f)}'")
             }
             f.pos += 1
             let kn = node0(mut f, N_STR, kt, 0, cline(f))
@@ -997,13 +1003,13 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
             let v = expr_f(mut f, 0)?
             f.stack.push(v)
             if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RB {
-                fail err(cline(f), "expected ',' or '}' in a kosh but found '${found(f)}'")
+                fail err(cpos(f), "expected ',' or '}' in a kosh but found '${found(f)}'")
             }
         }
         f.pos += 1
         return node_list(mut f, N_KOSH, 0, 0, mark, line)
     }
-    let x = err(line, "unexpected '${found(f)}'")
+    let x = err(cpos(f), "unexpected '${found(f)}'")
     if k == K_RB { x.hint = "a block was closed here without a statement before it" }
     fail x
 }

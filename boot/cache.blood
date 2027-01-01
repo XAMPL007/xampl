@@ -296,7 +296,7 @@ pub fn unitize(errs: Vec<XErr>, u: Units, mut eunit: Vec<u64>) -> Vec<XErr> {
         let y = x.clone()
         let k = if file_of(x.line) == 0 && u.line.len() > 0 { unit_of_line(u, line_of(x.line)) } else { NO }
         if k != NO && line_of(x.line) >= u.line[k] {
-            y.line = line_of(x.line) - u.line[k]
+            y.line = (line_of(x.line) - u.line[k]) | (col_of(x.line) << 48)
             eunit.push(k)
         } else {
             eunit.push(NO)
