@@ -2503,8 +2503,9 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         if g.last { fail err(line, "'$op' on lists (tensor math, comparing lists) is not native yet: use xampl run") }
         return if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" { TB } else { TU }
     }
+    // the right side is kept only to be let go later (text, lists): a number is not stored
     let sb2 = new_slot(mut g)
-    movsd_store(mut g.a, 0, sb2)
+    if is_rc(tb) { movsd_store(mut g.a, 0, sb2) }
     bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
     movsd_load(mut g.a, 0, sa)
     if op == "==" || op == "!=" {
@@ -2998,6 +2999,8 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         }
         // mend 4: the last value is often still in xmm0 (just stored): put it out first, unread
         let first = if nargs > 0 && x0_holds(g.a, slots[nargs - 1]) {
+            // a plain value's slot is never read again: its store is taken back (8 bytes)
+            if !is_rc(ts[nargs - 1]) && !conv[nargs - 1] { g.a.code.truncate(g.a.code.len() - 8) }
             sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * (nargs - 1)).to_i64())
             nargs - 1
         } else { nargs }
