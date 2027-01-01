@@ -65,5 +65,14 @@ fwrite(f, "mem f(n) {\n    on n == 1999 { ^ 0 }\n    ^ f(n + 1) + 1\n}\nsay(f(0)
 r <- cmd([x, "run", "--interp", f])
 check("1999 calls deep still runs", r[0] == 0 && r[1] == "1999\n")
 
-say("tests: " + (12 - fails) + " passed, " + fails + " failed")
+fwrite(f, "x := []\nrep i in 0..20 { x <- [x] }\nsay(x)\n")
+r <- cmd([x, "build", f, "-o", "attack-out/a.exe"])
+check("a list nested deeper each time is refused natively (no wrong-kind read)", r[0] != 0 && "never settle" in r[1] + r[2])
+r <- cmd([x, "run", f])
+check("... and xampl run prints it right", r[0] == 0 && r[1] == times("[", 21) + times("]", 21) + "\n")
+fwrite(f, "x := []\nrep i in 0..3000 { x <- [x] }\nt := \"\" + x\nsay(len(t), x == x, len(json(x)))\n")
+r <- cmd([x, "run", "--interp", f])
+check("a 3000-deep list shows, compares and becomes json", r[0] == 0 && r[1] == "6002 true 6002\n")
+
+say("tests: " + (15 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
