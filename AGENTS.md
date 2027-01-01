@@ -99,6 +99,7 @@ pro "area works" {
 - No semicolons needed. No classes.
 - Modules: `rem "std/nn"` at the top loads `std/nn.xampl` (searched next to the file, in parent
   folders, in `XAMPL_HOME`, then the current folder). Only its memories and top-level values come in.
+  The path stays inside the project: no `..`, drive letter, leading `/` or `\` (else X0007).
 
 ## Cases, sut, roles, in
 

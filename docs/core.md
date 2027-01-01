@@ -243,6 +243,7 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0003 | bad number |
 | X0005 | file cannot be read |
 | X0006 | module not found |
+| X0007 | `rem` path leaves the project (`..`, a drive, a leading `/` or `\`) |
 | X0100 | expected something else here |
 | X0101 | unexpected word or sign |
 | X0102 | block never closed |
