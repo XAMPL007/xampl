@@ -1467,6 +1467,41 @@ pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     }
 }
 
+// the box in xmm0 holding a list -> that list as a list of boxes in xmm0 (the box is let go);
+// stops with "what should be a list" when it holds no list
+pub fn box_as_list(mut g: Gen, what: str, line: u64) {
+    let sb = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb)
+    let l_ok = new_label(mut g.a)
+    let l_same = new_label(mut g.a)
+    let l_done = new_label(mut g.a)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+    jcc(mut g.a, 3, l_ok)
+    coerce(mut g, TA, TA + TL, what, line)
+    place(mut g.a, l_ok)
+    g.max_out = std.num.max(g.max_out, 16)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8])
+    b1(mut g.a, (TA + TL).to_u64())
+    jcc(mut g.a, 4, l_same)
+    bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+    call_label(mut g.a, g.l_inc)
+    bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+    bs(mut g.a, [0x48, 0x8B, 0x00, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
+    call_label(mut g.a, g.l_lbox)
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_same)
+    bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+    call_label(mut g.a, g.l_inc)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC1])
+    place(mut g.a, l_done)
+    let sr = new_slot(mut g)
+    movsd_store(mut g.a, 0, sr)
+    drop_slot(mut g, TA, sb)
+    movsd_load(mut g.a, 0, sr)
+}
+
 // a condition's value: a box becomes 1/0 by its truth (and is let go); others stay
 pub fn cond_value(mut g: Gen, t: u8) -> u8 {
     if t != TA { return t }
@@ -1664,8 +1699,9 @@ pub fn emit_list_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xE0])
     jmp(mut g.a, p_add)
     // shared: our own copy, one owner less on the old one
+    // (sized from its length: from its room, a list pushed while shared doubled every time)
     place(mut g.a, p_shared)
-    bs(mut g.a, [0x48, 0x8B, 0x51, 0x08, 0x48, 0x01, 0xD2, 0x48, 0x83, 0xFA, 0x04])
+    bs(mut g.a, [0x48, 0x8B, 0x11, 0x48, 0x01, 0xD2, 0x48, 0x83, 0xFA, 0x04])
     jcc(mut g.a, 3, p_cap2)
     bs(mut g.a, [0xBA, 0x04, 0, 0, 0])
     place(mut g.a, p_cap2)
@@ -2859,36 +2895,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 if is_list(t) { coerce(mut g, t, TA + TL, "", line) }
                 return TA + TL
             }
-            let sb = new_slot(mut g)
-            movsd_store(mut g.a, 0, sb)
-            let l_ok = new_label(mut g.a)
-            let l_same = new_label(mut g.a)
-            let l_done = new_label(mut g.a)
-            bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
-            jcc(mut g.a, 3, l_ok)
-            coerce(mut g, TA, TA + TL, "this", line)
-            place(mut g.a, l_ok)
-            g.max_out = std.num.max(g.max_out, 16)
-            rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
-            bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8])
-            b1(mut g.a, (TA + TL).to_u64())
-            jcc(mut g.a, 4, l_same)
-            bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
-            call_label(mut g.a, g.l_inc)
-            bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
-            rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
-            bs(mut g.a, [0x48, 0x8B, 0x00, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
-            call_label(mut g.a, g.l_lbox)
-            jmp(mut g.a, l_done)
-            place(mut g.a, l_same)
-            bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
-            call_label(mut g.a, g.l_inc)
-            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC1])
-            place(mut g.a, l_done)
-            let sr = new_slot(mut g)
-            movsd_store(mut g.a, 0, sr)
-            drop_slot(mut g, TA, sb)
-            movsd_load(mut g.a, 0, sr)
+            box_as_list(mut g, "this", line)
             return TA + TL
         },
         "kosh_mk" => {
@@ -3093,7 +3100,10 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         },
         "push" => {
             need_n(nargs, 2, name, line)?
-            let tl = gen_expr(mut g, nd.kids[1])?
+            let tl0 = gen_expr(mut g, nd.kids[1])?
+            // a list held in a box (a mixed list's part): its items as boxes
+            if tl0 == TA { box_as_list(mut g, "push's list", line) }
+            let tl = if tl0 == TA { TA + TL } else { tl0 }
             if !is_list(tl) && tl != TU && g.last { fail err(line, "push needs a list, not ${tname(tl)}") }
             let sl = new_slot(mut g)
             movsd_store(mut g.a, 0, sl)
