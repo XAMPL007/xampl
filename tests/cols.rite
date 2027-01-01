@@ -1,0 +1,26 @@
+# tests/cols.rite: errors name their column (mend 3): where the quoted name stands on the line
+fails := 0
+#: count a failed check
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+x := "bin/xampl.exe"
+nest("cols-out")
+f := "cols-out/c.xa"
+fwrite(f, "x := 1\nsay(cont + x)\nmem g(n: num) -> num {\n    ^ n\n}\ny := 2 + g(1, 2)\n")
+r := cmd([x, "check", "--json", f])
+e := unjson(r[1]).errors
+check("check: an unknown name has its column", e[0].line == 2 && e[0].col == 5)
+check("check: a wrong count has the memory's column", e[1].line == 6 && e[1].col == 10)
+fwrite(f, "mem h() -> num {\n    ^ big\n}\nbig := \"s\"\n   q := h()\n")
+r <- cmd([x, "run", "--interp", f])
+check("run: a stop has its column", "line 5, col 9:" in r[2])
+fwrite(f, "say(1 / 0)\n")
+r <- cmd([x, "run", "--interp", f])
+check("no quoted name: no column", "line 1: division" in r[2])
+cmd(["cmd", "/c", "rmdir", "/s", "/q", "cols-out"])
+say("tests: " + (4 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }
