@@ -344,9 +344,17 @@ pub fn kosh_words() -> Vec<str> {
      "kut_part", "kut_pput"]
 }
 
+// is name a memory of std/kut.xa (or one it does itself) that programs cannot call
+pub fn kut_only(g: Gen, name: str) -> bool {
+    let inkut = cast_word(name) || (g.fn_node.contains(name) && file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line) == g.kut_file)
+    if !inkut { return false }
+    for b in builtin_names() { if b == name { return false } }
+    true
+}
+
 // std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
 pub fn cast_word(nm: str) -> bool {
-    nm == "kosh_raw" || nm == "kosh_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
+    nm == "kut_raw" || nm == "kut_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -717,7 +725,8 @@ pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
         }
     }
     if fits || !free { return name.clone() }
-    let key = "${shown_name(name)}·"
+    // (a copy of a program memory renamed past a kut.xa one, name·u, stays apart from kut's)
+    let key = if name.contains("·u") { "$name·" } else { "${shown_name(name)}·" }
     for i in 0..ts.len() {
         if i > 0 { key.push(",") }
         key.push("${if ann[i] != TU { ann[i] } else { ts[i] }}")
@@ -728,7 +737,7 @@ pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
         let ps: Vec<u8> = []
         for i in 0..ts.len() { ps.push(if ann[i] != TU { ann[i] } else { ts[i] }) }
         g.fn_pty.insert(key.clone(), ps)
-        let base = shown_name(name)
+        let base = if name.contains("·u") { name.clone() } else { shown_name(name) }
         let rt: Option<u8> = try ann_type(node.ty, node.line)
         g.fn_ret.insert(key.clone(), rt ?? TU)
         g.fn_pure.insert(key.clone(), g.fn_pure.lookup(base) ?? false)
@@ -4067,6 +4076,11 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let nd = if has_role { place_roles(g, nd, callee.text.clone())? } else { nd }
     let name = callee.text.clone()
     let nargs = nd.kids.len() - 1
+    // a word of std/kut.xa that is not one of the language's own words (its helpers, kut_raw ...)
+    // is unknown to the program, as xampl check and xampl run say
+    if g.kut_file != 0 && file_of(line) != g.kut_file && kut_only(g, name) {
+        fail err(line, "unknown function '$name'")
+    }
     if g.fn_node.contains(name) {
         let pts = g.fn_pty.lookup(name) ?? []
         if nargs != pts.len() {
@@ -4099,7 +4113,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return call_mem(mut g, name, ts, slots, line)?
     }
     match name {
-        "kosh_raw" => {
+        "kut_raw" => {
             // a kosh as its list of boxes: only the type changes (a box must hold a kosh). Given
             // a name holding a kosh it takes the kosh out of the name (the std/kut.xa words never
             // read the name again), so a change to the list needs no copy
@@ -4258,7 +4272,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             box_as_list(mut g, "this", line)
             return TA + TL
         },
-        "kosh_mk" => {
+        "kut_mk" => {
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
             if is_list(t) { coerce(mut g, t, TA + TL, "", line) }

@@ -254,16 +254,36 @@ pub fn add_kut(mut pr: Prog) -> u64 needs { std.tasks.Tasks } {
     let fi = pr.files.len()
     let src = std.bytes.of_str(kut_src())
     let fronts = read_pieces(src, fi, false)
+    // a memory the program writes with the name of a kut.xa memory is the program's own: its
+    // memories and the program's calls of them become name·u (shown as name), so the kut.xa
+    // words (and the compiler, which calls some by name) keep their own
     let added: Vec<u64> = []
+    let n0 = pr.nodes.len()
+    let clash: Map<str, bool> = Map.new()
     for f in fronts {
         let b: [u8] = f.src
         for k in f.top {
-            if f.nk[k] == N_MEM && !mine.contains(name_of(f, f.nc[k].to_u64())) {
+            if f.nk[k] == N_MEM {
+                let nm = name_of(f, f.nc[k].to_u64())
+                if mine.contains(nm) { clash.insert(nm.clone(), true) }
                 added.push(conv(f, b, k, mut pr.nodes))
             }
         }
     }
     if added.len() == 0 { return NONE }
+    if clash.len() > 0 {
+        for i in 0..n0 {
+            let kd = pr.nodes[i].kind.clone()
+            if kd == "fn" && clash.contains(pr.nodes[i].text) {
+                pr.nodes[i].text = "${pr.nodes[i].text}·u"
+            } else if kd == "call" && pr.nodes[i].kids.len() > 0 {
+                let c = pr.nodes[i].kids[0]
+                if pr.nodes[c].kind == "var" && clash.contains(pr.nodes[c].text) {
+                    pr.nodes[c].text = "${pr.nodes[c].text}·u"
+                }
+            }
+        }
+    }
     pr.files.push("std/kut.xa (built in)")
     for k in pr.nodes[pr.root].kids { added.push(k) }
     pr.nodes[pr.root].kids = added

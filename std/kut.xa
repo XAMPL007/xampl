@@ -600,12 +600,12 @@ pro "math core" {
 }
 
 # ---- koshes in native builds (xampl run has its own). A native kosh is a list
-# [key, value, key, value, ...] of boxes; kosh_raw and kosh_mk turn one into the other (in native
-# builds they cost nothing: the compiler only changes the type, and kosh_raw(name) takes the kosh
+# [key, value, key, value, ...] of boxes; kut_raw and kut_mk turn one into the other (in native
+# builds they cost nothing: the compiler only changes the type, and kut_raw(name) takes the kosh
 # out of the name, so these words never read a name again after it). Keys keep their order.
 
 #: the kosh p as its list [key, value, key, value, ...] (an odd length: item 0 is its index)
-mem kosh_raw(p) {
+mem kut_raw(p) {
     xs := []
     rep k in keys(p) {
         xs <- push(xs, k)
@@ -615,7 +615,7 @@ mem kosh_raw(p) {
 }
 
 #: the list [key, value, key, value, ...] as a kosh (an index at item 0 is left out)
-mem kosh_mk(xs) {
+mem kut_mk(xs) {
     p := {}
     i := len(xs) % 2
     rep i < len(xs) {
@@ -673,10 +673,11 @@ mem kosh_at(xs, k: str) -> num {
         }
         ^ -1
     }
-    m := len(xs[0])
+    t := xs[0]
+    m := len(t)
     j := kosh_h(k) % m
     rep true {
-        q := xs[0][j]
+        q := t[j]
         on q == 0 { ^ -1 }
         on xs[q] == k { ^ q }
         j <- (j + 1) % m
@@ -686,7 +687,7 @@ mem kosh_at(xs, k: str) -> num {
 
 #: the value at key k, or nil
 mem kosh_get(p, k: str) {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     i := kosh_at(xs, k)
     on i < 0 { ^ nil }
     ^ xs[i + 1]
@@ -694,21 +695,21 @@ mem kosh_get(p, k: str) {
 
 #: p with key k set to v (added at the end when new)
 mem kosh_put(p, k: str, v) {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     i := kosh_at(xs, k)
     on i >= 0 {
         xs[i + 1] <- v
-        ^ kosh_mk(xs)
+        ^ kut_mk(xs)
     }
     xs <- push(xs, k)
     xs <- push(xs, v)
     n := len(xs)
     on n % 2 == 0 {
-        on n >= 32 { ^ kosh_mk(kosh_ix(xs, 0)) }
-        ^ kosh_mk(xs)
+        on n >= 32 { ^ kut_mk(kosh_ix(xs, 0)) }
+        ^ kut_mk(xs)
     }
     m := len(xs[0])
-    on (n - 1) > m { ^ kosh_mk(kosh_ix(xs, 1)) }
+    on (n - 1) > m { ^ kut_mk(kosh_ix(xs, 1)) }
     j := kosh_h(k) % m
     rep xs[0][j] != 0 { j <- (j + 1) % m }
     # the index is taken out of the list first, so its change needs no copy
@@ -716,23 +717,23 @@ mem kosh_put(p, k: str, v) {
     xs[0] <- 0
     t[j] <- n - 2
     xs[0] <- t
-    ^ kosh_mk(xs)
+    ^ kut_mk(xs)
 }
 
 #: does p have key k
 mem kosh_has(p, k: str) -> bool {
-    ^ kosh_at(kosh_raw(p), k) >= 0
+    ^ kosh_at(kut_raw(p), k) >= 0
 }
 
 #: how many keys p has
 mem kosh_len(p) -> num {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     ^ floor(len(xs) / 2)
 }
 
 #: the keys of p, in order
 mem kosh_keys(p) {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     out := []
     i := len(xs) % 2
     rep i < len(xs) {
@@ -744,7 +745,7 @@ mem kosh_keys(p) {
 
 #: p without key k
 mem kosh_drop(p, k: str) {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     out := []
     i := len(xs) % 2
     rep i < len(xs) {
@@ -754,14 +755,14 @@ mem kosh_drop(p, k: str) {
         }
         i <- i + 2
     }
-    on len(out) >= 32 { ^ kosh_mk(kosh_ix(out, 0)) }
-    ^ kosh_mk(out)
+    on len(out) >= 32 { ^ kut_mk(kosh_ix(out, 0)) }
+    ^ kut_mk(out)
 }
 
 #: same keys with the same values (in any order)
 mem kosh_eq(a, b) -> bool {
-    xs := kosh_raw(a)
-    ys := kosh_raw(b)
+    xs := kut_raw(a)
+    ys := kut_raw(b)
     on floor(len(xs) / 2) != floor(len(ys) / 2) { ^ false }
     i := len(xs) % 2
     rep i < len(xs) {
@@ -794,7 +795,7 @@ mem kosh_key(k: str) -> str {
 
 #: p as it shows: {x: 1, name: "a b"}
 mem kosh_show(p) -> str {
-    xs := kosh_raw(p)
+    xs := kut_raw(p)
     s := "{"
     o := len(xs) % 2
     i := o
@@ -807,13 +808,13 @@ mem kosh_show(p) -> str {
 }
 
 pro "koshes" {
-    p := kosh_mk(["x", 1, "name", "a b"])
+    p := kut_mk(["x", 1, "name", "a b"])
     ok kosh_get(p, "name") == "a b" && kosh_get(p, "zz") == nil && kosh_len(p) == 2
     ok glue(kosh_keys(p), ",") == "x,name" && kosh_has(p, "x") && !kosh_has(p, "y")
     p <- kosh_put(kosh_put(p, "x", 5), "new key", nil)
     ok kosh_show(p) == "{x: 5, name: \"a b\", \"new key\": nil}"
     ok kosh_show(kosh_drop(p, "x")) == "{name: \"a b\", \"new key\": nil}"
-    ok kosh_eq(p, kosh_mk(["new key", nil, "x", 5, "name", "a b"])) && !kosh_eq(p, kosh_drop(p, "x"))
+    ok kosh_eq(p, kut_mk(["new key", nil, "x", 5, "name", "a b"])) && !kosh_eq(p, kosh_drop(p, "x"))
 }
 
 # ---- kinds, parts and in (native builds; xampl run has its own)
@@ -1164,7 +1165,7 @@ mem kut_json(x) -> str {
         ^ out + "]"
     }
     on k == 6 {
-        ys := kosh_raw(v)
+        ys := kut_raw(v)
         out := "{"
         o := len(ys) % 2
         i := o

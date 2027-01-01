@@ -179,7 +179,7 @@ Words written in Xampl (`std/kut.xa`), taken into a build only when used: `split
 starts ends glue jod sort low val json unjson`, the list numbers (`sum mean var std norm argmax dot
 softmax mse maxerr kl zeros`), the math core (`exp ln log2 sin cos pow tanh sigmoid`, the same
 digits as `xampl run`) and the kosh words. They stand on a few primitives: `ank(t, i)` (the byte at
-i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind kut_list
+i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kut_raw kut_mk kut_kind kut_list
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` (and `s <- s + a + b + ...`) adds onto s in place when no other name shares it.
 Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`, the one-value math words on a tensor (`abs(xs)`, `exp(xs)`); so is `xs == ys`. Not yet native (use
