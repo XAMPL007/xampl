@@ -1251,7 +1251,9 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std
                     return Val.Num(arith(op_name(oc), x, y, line)?)
                 }
             }
-            return binop_vals(op_name(oc), a, b, line)?
+            let v = binop_vals(op_name(oc), a, b, line)?
+            if oc == 3 && e.pro_on && v is .Big(_) { nava_big(a, b, line)? }
+            return v
         }
     }
     if kc == KC_CALL {
@@ -1791,7 +1793,17 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, 
     }
     let a = eval(mut e, nd.kids[0])?
     let b = eval(mut e, nd.kids[1])?
-    binop_vals(op, a, b, nd.line)?
+    let v = binop_vals(op, a, b, nd.line)?
+    if e.pro_on && op == "*" && v is .Big(_) { nava_big(a, b, nd.line)? }
+    v
+}
+
+// V3 Navashesh: under xampl test and run --strict a u256 product is looked at a second time by
+// its remainders (mod 9 and mod 2^64 - 1); a wrong carry stops here instead of going on
+pub fn nava_big(a: Val, b: Val, line: u64) fails { XErr } {
+    let x = as_big(a, "left side of *", line)?
+    let y = as_big(b, "right side of *", line)?
+    if nava_umul(x, y) is .None { fail err(line, "navashesh: a u256 product failed its check by 9 and 2^64 - 1 (an engine fault)") }
 }
 
 pub fn binop_vals(op: str, a: Val, b: Val, line: u64) -> Val fails { XErr } {

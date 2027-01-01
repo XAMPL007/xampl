@@ -357,6 +357,11 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let y = as_big(args[1].clone(), "$name's second value", line)?
             let m = as_big(args[2].clone(), "$name's modulus", line)?
             if uis0(m) { fail err(line, "$name: modulus is zero") }
+            if name == "mulmod" && e.pro_on {
+                // V3 Navashesh: looked at twice under xampl test and run --strict
+                let r = nava_umulmod(x, y, m) ?? { fail err(line, "navashesh: mulmod failed its check by 9 and 2^64 - 1 (an engine fault)") }
+                return Val.Big(r)
+            }
             Val.Big(if name == "mulmod" { umulmod(x, y, m) } else { upowmod(x, y, m) })
         },
         // ---- kot: four-valued truth (kot.blood)

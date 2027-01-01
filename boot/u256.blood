@@ -697,3 +697,92 @@ test "ureduce_words gives ureduce_slow's remainder: 1- to 4-word moduli, hard wo
         assert ucmp(q1, q2) == 0 && ucmp(r1, r2) == 0
     }
 }
+
+// ---------------------------------------------------------------- Navashesh (casting out nines)
+// A cheap second look at a big result: a number and its digit sum leave the same remainder by 9
+// (and in binary words, by 2^64 - 1: the sum of the words with the carry brought round). If
+// x * y = P then rest(P) = rest(x) * rest(y); if P = q * m + r then rest(P) = rest(q) rest(m) + rest(r).
+// A wrong carry almost never keeps both remainders. xampl test and run --strict look every time.
+
+// the words' remainder by 2^64 - 1
+@overflow(wrap)
+pub fn nava_m1(w: Vec<u64>) -> u64 {
+    let s: u64 = 0
+    for x in w {
+        let (t, k) = std.u64.add_carry(s, x, 0)
+        s = t + k
+    }
+    if s == 18446744073709551615 { 0 } else { s }
+}
+
+// (a * b) mod 2^64 - 1 for a, b below it
+@overflow(wrap)
+pub fn nava_m1_mul(a: u64, b: u64) -> u64 {
+    nava_m1([a * b, std.u64.mul_hi(a, b)])
+}
+
+// the words' remainder by 9 (2^64 leaves 7)
+pub fn nava_9(w: Vec<u64>) -> u64 {
+    let r: u64 = 0
+    let i = w.len()
+    while i > 0 {
+        i -= 1
+        r = (r * 7 + w[i] % 9) % 9
+    }
+    r
+}
+
+// is x * y = p (p all 8 words) by both remainders
+pub fn nava_mul_ok(x: U256, y: U256, p: Vec<u64>) -> bool {
+    let xs = uwords(x)
+    let ys = uwords(y)
+    nava_9(p) == (nava_9(xs) * nava_9(ys)) % 9 && nava_m1(p) == nava_m1_mul(nava_m1(xs), nava_m1(ys))
+}
+
+// x * y wrapped at 2^256, looked at twice
+pub fn nava_umul(x: U256, y: U256) -> Option<U256> {
+    let p = umul_full(x, y)
+    if !nava_mul_ok(x, y, p) { return .None }
+    let r = umul(x, y)
+    if ucmp(r, ufrom([p[0], p[1], p[2], p[3]])) != 0 { return .None }
+    .Some(r)
+}
+
+// (x * y) mod m, looked at twice: the product by its remainders, the division P = q m + r by
+// theirs, r below m, and the fast way's answer the same
+pub fn nava_umulmod(x: U256, y: U256, m: U256) -> Option<U256> {
+    let p = umul_full(x, y)
+    if !nava_mul_ok(x, y, p) { return .None }
+    let (q, r) = udiv_words(p, m)
+    if ucmp(r, m) >= 0 { return .None }
+    let mw = uwords(m)
+    let rw = uwords(r)
+    if nava_9(p) != (nava_9(q) * nava_9(mw) + nava_9(rw)) % 9 { return .None }
+    let s = nava_m1_mul(nava_m1(q), nava_m1(mw))
+    if nava_m1(p) != nava_m1([s, nava_m1(rw)]) { return .None }
+    let fast = umulmod(x, y, m)
+    if ucmp(fast, r) != 0 { return .None }
+    .Some(r)
+}
+
+test "navashesh: true products and remainders pass, a flipped bit is caught" {
+    let st: u64 = 99991
+    for c in 0..500 {
+        let xs: Vec<u64> = []
+        for _ in 0..4 { xs.push(test_word(mut st)) }
+        let ys: Vec<u64> = []
+        for _ in 0..4 { ys.push(test_word(mut st)) }
+        let ms: Vec<u64> = [test_word(mut st), test_word(mut st), test_word(mut st), test_word(mut st)]
+        if ms[3] == 0 && ms[2] == 0 && ms[1] == 0 && ms[0] == 0 { ms[0] = 7 }
+        let x = ufrom(xs)
+        let y = ufrom(ys)
+        let m = ufrom(ms)
+        assert nava_umul(x, y) is .Some(_)
+        assert nava_umulmod(x, y, m) is .Some(_)
+        // a carry gone wrong: one bit of the product flipped
+        let p = umul_full(x, y)
+        let k = c % 8
+        p[k] = p[k] ^ (1u64 << (c % 64))
+        assert !nava_mul_ok(x, y, p)
+    }
+}
