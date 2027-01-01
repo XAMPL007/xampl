@@ -67,6 +67,10 @@ pub struct Asm {
     data_len: u64,
     // where the last label was placed (code reached by a jump may hold other register values)
     last_place: u64,
+    // where the last addsd xmm0, xmm(8+m) ended, and its m: a store of xmm0 to m's place right
+    // after it adds into xmm(8+m) itself (one move less on the running sum's chain)
+    last_addm: u64,
+    last_addm_m: u64,
     // mend 4: number parameters the memory never changes, kept in xmm8.. for the whole memory
     // (the frame slot stays right too): reads of slot mir_d[i] use register 8 + i instead
     mir_d: Vec<i64>,
@@ -74,7 +78,7 @@ pub struct Asm {
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0, last_place: NONE, mir_d: [] }
+          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [] }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -215,13 +219,33 @@ pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
         // compare, add, multiply (ucomisd addsd mulsd) straight from the register
         if op == 0x2E || op == 0x58 || op == 0x59 || op == 0x5C {
             bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
+            if op == 0x58 && pre == 0xF2 && reg == 0 {
+                a.last_addm = a.code.len()
+                a.last_addm_m = m
+            }
             return
         }
+    }
+    if m != NONE && op == 0x11 && reg == 0 && addm_before(a, m) {
+        // xmm(8+m) += xmm0 in place of xmm0 += xmm(8+m): the sum stays in its register, is
+        // stored from there and copied to xmm0 (off the chain)
+        a.code.truncate(a.code.len() - 5)
+        bs(mut a, [0xF2, 0x44, 0x0F, 0x58, 0xC0 | (m << 3)])
+        bs(mut a, [0xF2, 0x44, 0x0F, 0x11, 0x80 | (m << 3) | 5])
+        d32(mut a, disp)
+        bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | m])
+        a.last_addm = NONE
+        return
     }
     bs(mut a, [pre, 0x0F, op, 0x80 | (reg << 3) | 5])
     d32(mut a, disp)
     // a store to a kept parameter's slot (not made for such parameters): the register follows it
     if m != NONE && op == 0x11 { bs(mut a, [0x66, 0x44, 0x0F, 0x28, 0xC0 | (m << 3) | reg]) }
+}
+
+// was the last instruction addsd xmm0, xmm(8+m), with no label after it
+pub fn addm_before(a: Asm, m: u64) -> bool {
+    a.last_addm == a.code.len() && a.last_addm_m == m && a.last_place != a.code.len()
 }
 
 // which xmm8.. register mirrors slot disp (its number from 8), or NONE
@@ -248,8 +272,21 @@ pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
         // compare, add, multiply (ucomisd addsd mulsd) straight from the register
         if op == 0x2E || op == 0x58 || op == 0x59 || op == 0x5C {
             bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
+            if op == 0x58 && pre == 0xF2 && reg == 0 {
+                a.last_addm = a.code.len()
+                a.last_addm_m = m
+            }
             return
         }
+    }
+    if m != NONE && op == 0x11 && reg == 0 && addm_before(a, m) {
+        a.code.truncate(a.code.len() - 5)
+        bs(mut a, [0xF2, 0x44, 0x0F, 0x58, 0xC0 | (m << 3)])
+        bs(mut a, [0xF2, 0x44, 0x0F, 0x11, (m << 3) | 5])
+        rip(mut a, sec, off, 0)
+        bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | m])
+        a.last_addm = NONE
+        return
     }
     bs(mut a, [pre, 0x0F, op, (reg << 3) | 5])
     rip(mut a, sec, off, 0)
