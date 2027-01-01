@@ -42,6 +42,8 @@ fwrite(big, text_a)
 fwrite(w + "/fib.xa", "mem fib(n: num) -> num {\n    on n < 2 { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(30))\n")
 fwrite(w + "/pm.xa", "p := shl(u256(1), 255) * 2 - shl(u256(1), 32) - 977\nx := u256(7)\nrep i in 0..200 { x <- powmod(x, p - 2, p) }\nsay(hex(x))\n")
 fwrite(w + "/mem.xa", "mem tag(s: str, i: num) -> str {\n    t := s + i\n    on i % 2 == 0 { ^ t + \"e\" }\n    ^ t\n}\nn := 0\nlast := \"\"\nrep i in 0..2000000 {\n    a := tag(\"k\", i)\n    last <- a + \"x\"\n    n <- n + len(last)\n}\nsay(n)\n")
+# calls: the interpreter's memory calls (fib(25): 242785 calls, run with --interp)
+fwrite(w + "/calls.xa", "mem fib(n) {\n    on n < 2 { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(25))\n")
 cmd([x, "build", w + "/fib.xa", "-o", w + "/fib.exe"])
 cmd([x, "build", w + "/mem.xa", "-o", w + "/mem.exe"])
 first := cmd([x, "check", big])
@@ -97,6 +99,7 @@ mem ab_ms(k: str, e: str, t: str, dir: str) -> num {
     on k == "same" { ^ cmd([e, "check", big])[3] }
     on k == "fib" { ^ cmd([w + "/fib_" + t + ".exe"])[3] }
     on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa", "--interp"])[3] }
+    on k == "calls" { ^ cmd([e, "run", w + "/calls.xa", "--interp"])[3] }
     cmd(["cmd", "/c", "copy", "/y", win(e), win(dir + "/bin/xampl.exe")])
     ^ cmdin(dir, [dir + "/bin/xampl.exe", "tools/test.rite"])[3]
 }
@@ -137,7 +140,7 @@ on "--ab" in args() {
     cmd([old, "check", big])
     cmd([newx, "check", big])
     fail := false
-    rep k in ["read", "same", "fib", "powmod", "suite"] {
+    rep k in ["read", "same", "fib", "powmod", "calls", "suite"] {
         bo := 1000000
         bn := 1000000
         rep j in 0..3 {
@@ -160,7 +163,7 @@ on "--ab" in args() {
     bye(0)
 }
 
-names := ["read", "same", "edit", "fib", "powmod", "mem", "suite"]
+names := ["read", "same", "edit", "fib", "powmod", "calls", "mem", "suite"]
 got := []
 got <- push(got, least(read_ms(), read_ms(), read_ms()))
 got <- push(got, least(run_ms([x, "check", big]), run_ms([x, "check", big]), run_ms([x, "check", big])))
@@ -168,6 +171,7 @@ got <- push(got, least(edit_ms(text_b), edit_ms(text_a), edit_ms(text_b)))
 fwrite(big, text_a)
 got <- push(got, least(run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"])))
 got <- push(got, least(run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"])))
+got <- push(got, least(run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"])))
 pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
 got <- push(got, val(pm[1]))
 # suite: the whole test run, the sum of every junction's friction (grip, f = μN)
