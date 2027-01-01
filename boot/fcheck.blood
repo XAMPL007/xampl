@@ -14,6 +14,9 @@ namespace xampl
 
 // built-in names get the first ids in every name table, in this order:
 // say (any number of values), then 1-value, 2-value and 3-value built-ins, constants, type names
+// the place of dot in builtin_names (conformance 66 fails when it is wrong)
+pub const ID_DOT: u64 = 65
+
 pub fn builtin_names() -> Vec<str> {
     ["say",
      "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh", "sigmoid",
@@ -197,10 +200,13 @@ pub struct Ck {
     // while learning: the kinds of the round before (read by := and <- values)
     pg: Vec<u64>,
     pk: Vec<u8>,
+    pl: Vec<u64>,
     locals: Vec<u64>,
     // inside a memory: the kind every := and <- of a name gives (kinds below), when they agree
     mg: Vec<u64>,
     mk: Vec<u8>,
+    // invent 8: and the length of the number list it holds, when every := and <- agrees (NO: not known)
+    ml: Vec<u64>,
     in_mem: bool,
     depth: u64,
     cur_key: u64,
@@ -211,7 +217,7 @@ pub struct Ck {
 }
 
 pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
-    let c = Ck { pg: [], pk: [], locals: [], mg: [], mk: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [] }
+    let c = Ck { pg: [], pk: [], pl: [], locals: [], mg: [], mk: [], ml: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [] }
     for i in 0..f.top.len() {
         c.cur_key = keys[i]
         ck_stmt(f, r, s, mut c, f.top[i])
@@ -311,6 +317,7 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         c.in_mem = false
         c.mg.clear()
         c.mk.clear()
+        c.ml.clear()
         c.locals = saved
     } else if k == N_EACH {
         let nb = f.nb[n].to_u64()
@@ -426,6 +433,12 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         }
         for i in 1..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
         ck_arg_kinds(f, r, s, mut c, n)
+        // invent 8: dot of two number lists of sure, different lengths
+        if nargs == 2 && f.nk[callee] == N_VAR && r[f.nc[callee].to_u64()] == ID_DOT {
+            let la = shape_of(f, r, c, kid(f, n, 1), false)
+            let lb = shape_of(f, r, c, kid(f, n, 2), false)
+            if la != NO && lb != NO && la != lb { c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "dot: tensor sizes differ ($la vs $lb)")) }
+        }
     } else if k == N_UN || k == N_BIN {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
         ck_kinds(f, r, s, mut c, n)
@@ -663,14 +676,52 @@ pub fn kind_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u8 {
 
 // set name g's kind while learning: the first kind it gets, or mixed when another comes
 pub fn learn_set(mut c: Ck, g: u64, t: u8) {
+    learn_set_len(mut c, g, t, NO)
+}
+
+// the same, with the length of the number list it gets (NO: not known)
+pub fn learn_set_len(mut c: Ck, g: u64, t: u8, l: u64) {
     for i in 0..c.mg.len() {
         if c.mg[i] == g {
             if c.mk[i] != t { c.mk[i] = KMIX }
+            if c.ml[i] != l { c.ml[i] = NO }
             return
         }
     }
     c.mg.push(g)
     c.mk.push(if t == KU { KMIX } else { t })
+    c.ml.push(l)
+}
+
+// invent 8: the length of the number list expression n surely gives, or NO
+pub fn shape_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u64 {
+    let k = f.nk[n]
+    if k == N_ARR { return if kind_of(f, r, c, n, learn) == KT { f.nb[n].to_u64() } else { NO } }
+    if k == N_VAR {
+        let g = r[f.nc[n].to_u64()]
+        if learn {
+            for i in 0..c.pg.len() { if c.pg[i] == g { return if c.pk[i] == KT { c.pl[i] } else { NO } } }
+            return NO
+        }
+        if var_kind(c, g, false) != KT { return NO }
+        for i in 0..c.mg.len() { if c.mg[i] == g { return c.ml[i] } }
+        return NO
+    }
+    if k == N_UN { return if f.nc[n].to_u64() == K_MINUS.to_u64() { shape_of(f, r, c, kid(f, n, 0), learn) } else { NO } }
+    if k == N_BIN {
+        let op = f.nc[n].to_u64()
+        if op == K_PLUS.to_u64() || op == K_MINUS.to_u64() || op == K_STAR.to_u64() || op == K_SLASH.to_u64() || op == K_PCT.to_u64() {
+            let ka = kind_of(f, r, c, kid(f, n, 0), learn)
+            let kb = kind_of(f, r, c, kid(f, n, 1), learn)
+            if ka == KT && kb == KT {
+                let la = shape_of(f, r, c, kid(f, n, 0), learn)
+                return if la == shape_of(f, r, c, kid(f, n, 1), learn) { la } else { NO }
+            }
+            if ka == KT && kb == KN { return shape_of(f, r, c, kid(f, n, 0), learn) }
+            if ka == KN && kb == KT { return shape_of(f, r, c, kid(f, n, 1), learn) }
+        }
+    }
+    NO
 }
 
 // before a memory's body is checked: the kind each name gets from all its := and <- (two rounds,
@@ -678,17 +729,21 @@ pub fn learn_set(mut c: Ck, g: u64, t: u8) {
 pub fn learn_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, m: u64) {
     c.mg.clear()
     c.mk.clear()
+    c.ml.clear()
     let body = mem_body(f, m)
     let np = f.nb[m].to_u64() - 1
     // round one reads nothing learned yet (pg empty); no new record is made per memory
     c.pg.clear()
     c.pk.clear()
+    c.pl.clear()
     for round in 0..2 {
         if round == 1 {
             c.pg = c.mg.clone()
             c.pk = c.mk.clone()
+            c.pl = c.ml.clone()
             c.mg.clear()
             c.mk.clear()
+            c.ml.clear()
         }
         for i in 0..np {
             let p = kid(f, m, i)
@@ -715,7 +770,8 @@ pub fn learn_node(f: Front, r: Vec<u64>, mut c: Ck, n: u64) {
     let k = f.nk[n]
     if k == N_KEEP || k == N_SET {
         let t = kind_of(f, r, c, kid(f, n, 0), true)
-        learn_set(mut c, r[f.nc[n].to_u64()], t)
+        let l = if t == KT { shape_of(f, r, c, kid(f, n, 0), true) } else { NO }
+        learn_set_len(mut c, r[f.nc[n].to_u64()], t, l)
     } else if k == N_EACH || k == N_BACH {
         learn_set(mut c, r[f.nc[n].to_u64()], KMIX)
     } else if k == N_SETAT {
@@ -806,6 +862,13 @@ pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         return
     }
     if op == K_PLUS.to_u64() && (a == KS || b == KS) { return }
+    if a == KT && b == KT {
+        // invent 8: two number lists of sure, different lengths (run's own words)
+        let la = shape_of(f, r, c, kid(f, n, 0), false)
+        let lb = shape_of(f, r, c, kid(f, n, 1), false)
+        if la != NO && lb != NO && la != lb { c.errs.push(err(line, "tensor sizes differ: $la vs $lb")) }
+        return
+    }
     if a == KN || a == KT {
         if b == KN || b == KT { return }
         c.errs.push(err(line, "cannot use ${op_sym(op)} on ${kind_name(a)} and ${kind_name(b)}"))

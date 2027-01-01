@@ -1,0 +1,25 @@
+# 66: invent 8, shapes: check knows the length of number lists (literals, memory locals whose
+# every := and <- agrees, results of element-wise math) and reports sure mismatches in run's own
+# words before running; a length after push, or one that differs by branch, is not known
+#! err X0302 11
+#! err X0302 16
+#! err X0302 16
+#! stop X0302
+ok [1, 2] + [3, 4] == [4, 6]
+a := [1, 2, 3]
+ok a * 2 == [2, 4, 6]
+say([1, 2, 3] + [1, 2])
+mem f(n) {
+    a := [1, 2, 3]
+    b := [4, 5]
+    c := a * 2 + 1
+    say(dot(a, b), c - b, a + [7, 8, 9], -a * a)
+    d := [1, 2]
+    d <- push(d, 3)
+    say(d + a)
+    e := [1]
+    on n > 0 { e <- [1, 2] }
+    say(e + a)
+    ^ 0
+}
+say(f(1))
