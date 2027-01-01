@@ -126,6 +126,8 @@ pub struct Env {
     depth: u64,
     meru: Vec<U256>,
     cases: Map<str, Vec<u64>>,
+    // each name's cases in the order they are tried (first item: how many cases it was made for)
+    cord: Map<str, Vec<u64>>,
     rite: bool,
     args: Vec<str>,
     rng: u64,
@@ -292,7 +294,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
@@ -319,11 +321,13 @@ pub const KC_IF: u8 = 13
 pub const KC_WHILE: u8 = 14
 pub const KC_ASSIGN: u8 = 15
 pub const KC_LET: u8 = 16
+pub const KC_PARAM: u8 = 17
+pub const KC_GUARD: u8 = 18
 
 pub fn kind_code(k: str) -> u8 {
     match k { "num" => KC_NUM, "var" => KC_VAR, "bin" => KC_BIN, "call" => KC_CALL, "block" => KC_BLOCK,
         "expr" => KC_EXPR, "ret" => KC_RET, "if" => KC_IF, "while" => KC_WHILE, "assign" => KC_ASSIGN,
-        "let" => KC_LET, _ => 0 }
+        "let" => KC_LET, "param" => KC_PARAM, "guard" => KC_GUARD, _ => 0 }
 }
 
 // the kind number of node n (0 for kinds the hot path does not take, and for nodes made later)
@@ -1388,6 +1392,15 @@ pub fn case_score(e: Env, f: u64) -> u64 {
     s
 }
 
+// fits, with a fixed number or text compared where it lies
+pub fn fits_at(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    let kd = kc_at(e, p)
+    if kd == KC_NUM {
+        if v is .Num(x) { return x == e.nodes[p].num }
+    }
+    fits(mut e, p, v)?
+}
+
 // does value v fit the fixed value or range at node p?
 pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     let nd = e.nodes[p].clone()
@@ -1507,27 +1520,38 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.
     let fnode: u64 = NO
     let fmn: Vec<u64> = []
     let fmv: Vec<Val> = []
-    let order = case_order(e, all)
-    for pick in order {
+    let ord: Vec<u64> = e.cord.lookup(fname) ?? []
+    if ord.len() == 0 || ord[0] != all.len() {
+        ord = [all.len()]
+        for o in case_order(e, all) { ord.push(o) }
+        e.cord.insert(fname.clone(), ord.clone())
+    }
+    for oi in 1..ord.len() {
         if fnode != NO { break }
-        let f = e.nodes[all[pick]].clone()
+        let pick = ord[oi]
+        let fk = all[pick]
+        let nk = e.nodes[fk].kids.len()
         let frn: Vec<u64> = []
         let frv: Vec<Val> = []
         let good = true
         let pi: u64 = 0
-        for k in f.kids {
-            let pn = e.nodes[k].clone()
-            if pn.kind != "param" { continue }
-            if pn.kids.len() > 0 {
-                if !fits(mut e, pn.kids[0], args[pi].clone())? { good = false }
+        let has_guard = false
+        for ki in 0..nk {
+            let k = e.nodes[fk].kids[ki]
+            let kd = kc_at(e, k)
+            if kd == KC_GUARD { has_guard = true }
+            if kd != KC_PARAM { continue }
+            if e.nodes[k].kids.len() > 0 {
+                if good && !fits_at(mut e, e.nodes[k].kids[0], args[pi])? { good = false }
             } else {
-                check_type(pn.ty, args[pi].clone(), "'${pn.text}' in $fname", line)?
+                if e.nodes[k].ty != "" { check_type(e.nodes[k].ty, args[pi].clone(), "'${e.nodes[k].text}' in $fname", line)? }
                 frn.push(k)
                 frv.push(args[pi].clone())
             }
             pi += 1
         }
-        if good {
+        if good && has_guard {
+            let f = e.nodes[fk].clone()
             for k in f.kids {
                 if e.nodes[k].kind != "guard" { continue }
                 open_frame(mut e, frn, frv)
@@ -1538,15 +1562,20 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std.
                 if !truthy(g) { good = false }
             }
         }
-        if good { fnode = all[pick]; fmn = frn.clone(); fmv = frv.clone() }
+        if good { fnode = all[pick]; fmn = frn; fmv = frv }
     }
     if fnode == NO {
         e.depth -= 1
         fail err(line, "no case of '$fname' fits these values")
     }
-    let f = e.nodes[fnode].clone()
-    open_frame(mut e, fmn, fmv)
-    let r = try run_block(mut e, f.kids[f.kids.len() - 1])
+    let body = e.nodes[fnode].kids[e.nodes[fnode].kids.len() - 1]
+    scope_push(mut e)
+    for i in 0..fmn.len() {
+        e.vn.push(fmn[i])
+        e.vv.push(fmv.replace(i, Val.Nil) catch { std.NotFound { .. } => Val.Nil })
+    }
+    e.frames.push(nscopes(e) - 1)
+    let r = try run_block(mut e, body)
     e.frames.pop() ?? 0
     scope_pop(mut e)
     e.depth -= 1
