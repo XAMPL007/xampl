@@ -108,7 +108,7 @@ sut debug { mem log(t: str) { say(t) } }     # every mem inside also needs debug
 area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text
 ```
-Not native yet: cases, guards, sut, roles, in (use `xampl run`).
+Not native yet: cases, guards, sut, roles (use `xampl run`).
 
 ## Built-in memories
 
@@ -134,16 +134,24 @@ Not native yet: cases, guards, sut, roles, in (use `xampl run`).
 
 ## Native builds (`xampl build`)
 
-Supported: numbers, bools, text, `:=`/`<-`, memories, recursion, top-level values, `on/or/el`,
-`rep`, the math built-ins, `say str len`, `ok`, `pro`, and lists of one kind of value (nested
-lists too): `[a, b]`, `xs[i]`, `t[i] <- v`, `push`, `len`, `rep x in xs`. `xs <- push(xs, v)` adds
-in place; changing a list that another name shares copies it first, the same as `xampl run`.
-Text words are native too: `split lines trim find starts ends glue` are written in Xampl
-(`std/kut.xa`) on two primitives, `ank(t, i)` (the byte at i, -1 outside) and `cut(t, a, b)`; a
-build takes in only the ones a program uses. A memory called with other types than before gets its
-own copy for those types. `s <- s + x` adds onto s in place when no other name shares it.
-Not yet native (use `xampl run`): lists of mixed values, tensor math, koshes, quantization, `nil`,
-`u256`, `kot`, `val sort low json`, and system words.
+Supported: numbers, bools, text, `nil`, `:=`/`<-`, memories, recursion, top-level values,
+`on/or/el`, `rep` (over ranges, lists, a kosh's keys, a text's letters), the math built-ins,
+`say str len`, `ok`, `pro`, `dosh`, `in`, lists (`[a, b]`, `xs[i]`, `t[i] <- v`, `push`, nested,
+mixed values too) and koshes (`{k: v}`, `p.k`, `p[k]`, `p.a.b <- v`, `keys has drop`, `==`).
+A value whose kind is known only while running (a mixed list, a name given a number and then a
+text, `nil`) lives in a box and is checked when used: `left side of + should be a number but is
+str`. `xs <- push(xs, v)` and `p.k <- v` change in place when no other name shares the value;
+otherwise it is copied first, the same as `xampl run`.
+Words written in Xampl (`std/kut.xa`), taken into a build only when used: `split lines trim find
+starts ends glue sort low val json unjson`, the list numbers (`sum mean var std norm argmax dot
+softmax mse maxerr kl zeros`), the math core (`exp ln log2 sin cos pow tanh sigmoid`, the same
+digits as `xampl run`) and the kosh words. They stand on a few primitives: `ank(t, i)` (the byte at
+i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind kut_list
+kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
+types. `s <- s + x` adds onto s in place when no other name shares it.
+Not yet native (use `xampl run`): tensor math (`[1, 2] + 1`), comparing lists, `sort` of mixed
+kinds, quantization, `u256`, `kot`, `mudra`, cases/guards/sut/roles, and system words. A stop inside
+a std/kut.xa word names that word's line, not the caller's.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
 than once is remembered automatically: identical results, repeated work skipped.
