@@ -1,0 +1,41 @@
+# tests/layout.rite: std/fmt on every source file of the repo: it keeps the code, a second
+# pass changes nothing, and the repo is already laid out
+rem "std/fmt"
+rem "std/fs"
+
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+all := []
+rep d in ["std", "tools", "tests", "examples"] {
+    rep p in fs_walk(d) {
+        on ends(p, ".xa") || ends(p, ".xampl") || ends(p, ".rite") { all <- push(all, p) }
+    }
+}
+kept := true
+steady := true
+laid := true
+rep p in all {
+    t := fread(p)
+    f := fmt_text(t)
+    on fmt_bare(f) != fmt_bare(t) {
+        kept <- false
+        say("    code changed: " + p)
+    }
+    on fmt_text(f) != f { steady <- false }
+    on f != t {
+        laid <- false
+        say("    not laid out: " + p)
+    }
+}
+check("fmt keeps the code of " + len(all) + " files", kept && len(all) > 20)
+check("a second pass changes nothing", steady)
+check("the repo is laid out (xampl fmt)", laid)
+
+say("tests: " + (3 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

@@ -1,0 +1,40 @@
+# tools/fmt.rite: lay out Xampl files (std/fmt). `xampl tools/fmt.rite [--check] FILE_OR_FOLDER...`
+# Without --check each file is written back laid out; with --check nothing is written and the
+# exit code is 1 when a file would change. Only .xa .xampl .rite files are touched, and a file is
+# written only when its code (everything but space) stays exactly the same.
+rem "std/fmt"
+rem "std/fs"
+
+check := "--check" in args()
+todo := []
+rep a in args() {
+    on a != "--check" {
+        on fs_is_dir(a) {
+            rep p in fs_walk(a) { todo <- push(todo, p) }
+        } el { todo <- push(todo, a) }
+    }
+}
+changed := 0
+seen := 0
+rep p in todo {
+    on ends(p, ".xa") || ends(p, ".xampl") || ends(p, ".rite") {
+        seen <- seen + 1
+        t := fread(p)
+        f := fmt_text(t)
+        on f != t {
+            on fmt_bare(f) != fmt_bare(t) {
+                say("fmt: " + p + ": left alone (laying it out would change its code)")
+            } el {
+                changed <- changed + 1
+                on check { say("would change: " + p) } el {
+                    fwrite(p, f)
+                    say("laid out: " + p)
+                }
+            }
+        }
+    }
+}
+word := "changed"
+on check { word <- "would change" }
+say("fmt: " + seen + " file(s), " + changed + " " + word)
+on check && changed > 0 { bye(1) }

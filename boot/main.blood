@@ -78,6 +78,18 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     if a[0] == "stack" && a.len() >= 3 {
         return stack_cmd(a[1], a[2])?
     }
+    // xampl fmt ...: the layout tool is written in Xampl (tools/fmt.rite over std/fmt); found like
+    // a module (next to here, parent folders, XAMPL_HOME, the current folder) and run as a script
+    if a[0] == "fmt" {
+        let tool = find_file("tools/fmt.rite", ".")
+        if tool == "" {
+            out("xampl fmt: tools/fmt.rite not found (set XAMPL_HOME to the xampl folder)\n")?
+            return 2
+        }
+        let b: Vec<str> = [tool]
+        for i in 1..a.len() { b.push(a[i].clone()) }
+        a = b
+    }
     let mode = if a[0] == "run" || a[0] == "test" || a[0] == "check" { a[0].clone() } else { "run" }
     let json = false
     let use_cache = true

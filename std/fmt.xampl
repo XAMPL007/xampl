@@ -1,0 +1,95 @@
+# std/fmt: lays out Xampl source the one agreed way, written in Xampl itself (mend 6).
+# रचना (racanā): arrangement. Only the space around the code changes, never the code: each line
+# is indented 4 spaces for every { ( [ still open before it (a line that starts by closing one
+# stands with its opener), spaces and tabs at line ends go, tabs at line starts become spaces,
+# more than one empty line in a row becomes one, and the file ends in exactly one line break.
+# Brackets inside text ("{") and after # are not counted.
+
+#: [opened, closed first] of one line: how the open count changes, and how many closers come
+#: before anything else on it
+mem fmt_count(l: str) {
+    depth := 0
+    lead := 0
+    seen := false
+    in_text := false
+    i := 0
+    n := len(l)
+    rep i < n {
+        c := ank(l, i)
+        on in_text {
+            on c == 92 { i <- i + 1 } or c == 34 { in_text <- false }
+        } or c == 34 {
+            in_text <- true
+            seen <- true
+        } or c == 35 {
+            i <- n
+        } or c == 123 || c == 40 || c == 91 {
+            depth <- depth + 1
+            seen <- true
+        } or c == 125 || c == 41 || c == 93 {
+            depth <- depth - 1
+            on !seen { lead <- lead + 1 }
+        } or c != 32 && c != 9 {
+            seen <- true
+        }
+        i <- i + 1
+    }
+    ^ [depth, lead]
+}
+
+#: l without spaces and tabs at either end
+mem fmt_strip(l: str) -> str {
+    a := 0
+    b := len(l)
+    rep a < b && (ank(l, a) == 32 || ank(l, a) == 9 || ank(l, a) == 13) { a <- a + 1 }
+    rep b > a && (ank(l, b - 1) == 32 || ank(l, b - 1) == 9 || ank(l, b - 1) == 13) { b <- b - 1 }
+    ^ cut(l, a, b)
+}
+
+#: source t laid out
+mem fmt_text(t: str) -> str {
+    out := ""
+    depth := 0
+    blank := 0
+    started := false
+    rep raw in split(t, "\n") {
+        l := fmt_strip(raw)
+        on l == "" {
+            on started { blank <- blank + 1 }
+        } el {
+            on blank > 0 { out <- out + "\n" }
+            blank <- 0
+            started <- true
+            dl := fmt_count(l)
+            ind := depth - dl[1]
+            on ind < 0 { ind <- 0 }
+            pad := ""
+            rep k in 0..ind { pad <- pad + "    " }
+            out <- out + pad + l + "\n"
+            depth <- depth + dl[0]
+            on depth < 0 { depth <- 0 }
+        }
+    }
+    ^ out
+}
+
+#: t with every space, tab and line break taken out (what fmt_text must keep the same)
+mem fmt_bare(t: str) -> str {
+    s := ""
+    rep part in split(t, "\n") {
+        rep w in split(part, " ") { s <- s + glue(split(w, "\t"), "") }
+    }
+    ^ glue(split(s, "\r"), "")
+}
+
+pro "fmt lays out" {
+    ok fmt_text("mem f(x) {\n^ x\n}\n") == "mem f(x) {\n    ^ x\n}\n"
+    ok fmt_text("on a {\n  b()\n} el {\n\tc()   \n}") == "on a {\n    b()\n} el {\n    c()\n}\n"
+    ok fmt_text("\n\nx := 1\n\n\n\ny := 2\n\n") == "x := 1\n\ny := 2\n"
+    ok fmt_text("say(\"{\")\nz := 1\n") == "say(\"{\")\nz := 1\n"
+    ok fmt_text("# a { in a comment\nw := [1,\n2]\n") == "# a { in a comment\nw := [1,\n    2]\n"
+    ok fmt_text("t := \"a\\\"{\"\nq := 0\n") == "t := \"a\\\"{\"\nq := 0\n"
+    src := "mem g(a) {\n on a > 1 { ^ [a,\n  {k: a}] }\n   ^ 0\n}\n"
+    ok fmt_bare(fmt_text(src)) == fmt_bare(src)
+    ok fmt_text(fmt_text(src)) == fmt_text(src)
+}
