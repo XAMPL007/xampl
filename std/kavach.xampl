@@ -1,0 +1,23 @@
+# std/kavach: armour words (कवच, kavach), written in Xampl itself.
+
+#: tulya (तुल्य, equal): are texts a and b the same, found in a time that does not depend on where
+#: they first differ; for keys, tokens and passwords, so a timer cannot guess them byte by byte.
+#: Every byte of the longer text is looked at, and no step is skipped on a difference.
+mem tulya(a: str, b: str) -> bool {
+    na := len(a)
+    nb := len(b)
+    n := max(na, nb)
+    d := abs(na - nb)
+    rep i in 0..n {
+        x := ank(a, i)
+        y := ank(b, i)
+        d <- d + abs(x - y)
+    }
+    ^ d == 0
+}
+
+pro "tulya" {
+    ok tulya("", "") && tulya("key-123", "key-123")
+    ok !tulya("key-123", "key-124") && !tulya("key", "key-") && !tulya("", "a")
+    ok !tulya("abc", "ABC") && tulya("é", "é")
+}
