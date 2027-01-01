@@ -1,0 +1,24 @@
+# 42: native rep over a kosh (its keys, in order), a text (its letters) and values known only while
+# running (lists, texts and koshes in a mixed list)
+#! native
+#! out a
+#! out b
+#! out h
+#! out é
+#! out y
+#! out 😀
+#! out 1
+#! out 2
+#! out a
+#! out b
+#! out q
+#! out 0
+rep k in {a: 1, b: 2} { say(k) }
+rep c in "héy😀" { say(c) }
+xs := [[1, 2], "ab", {q: 1}]
+rep v in xs {
+    rep w in v { say(w) }
+}
+n := 0
+rep c in "" { n <- n + 1 }
+say(n)
