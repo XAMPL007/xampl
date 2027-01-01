@@ -19,8 +19,8 @@ p := d + "/a.xa"
 fwrite(p, bad)
 r := cmd([x, "tools/fix.rite", p, "--show"])
 es := unjson(trim(r[1]))
-check("--show gives 3 edits", r[0] == 0 && len(es) == 3)
-check("--show edits are exact", es[0] == {line: 2, col: 6, old: "lenn", new: "len", why: "X0202 unknown function 'lenn' (did you mean 'len'?)"} && es[1].line == 6 && es[1].col == 6 && es[1].new == "total" && es[2].line == 7 && es[2].col == 3 && es[2].old == "<-" && es[2].new == ":=")
+check("--show gives 4 edits", r[0] == 0 && len(es) == 4)
+check("--show edits are exact", es[0] == {line: 2, col: 6, old: "lenn", new: "len", why: "X0202 unknown function 'lenn' (did you mean 'len'?)"} && es[1].line == 6 && es[1].col == 6 && es[1].new == "total" && es[2].line == 6 && es[2].col == 16 && es[2].old == "totl" && es[3].line == 7 && es[3].col == 3 && es[3].old == "<-" && es[3].new == ":=")
 check("--show writes nothing", fread(p) == bad)
 
 r <- cmd([x, "tools/fix.rite", p])

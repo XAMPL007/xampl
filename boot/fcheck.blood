@@ -468,6 +468,7 @@ pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
     let name = sym_name(s, g)
     let best = ""
     let bd: u64 = 3
+    let bcp: u64 = 0
     let limit = std.num.max(1, name.len() / 3)
     for id in 0..sym_size(s) {
         if id == g { continue }
@@ -482,12 +483,27 @@ pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
         if clen + limit < name.len() || name.len() + limit < clen { continue }
         let cand = sym_name(s, id)
         let d = edit_distance(name, cand)
-        if d < bd && d <= limit {
-            bd = d
-            best = cand
+        // more than half the letters stay (y is not a slip for E, nor zz for tz)
+        if d <= limit && 2 * d < std.num.max(name.len(), cand.len()) {
+            // of equally near names, the one that starts most like it (sqr: sqrt, not str)
+            let cp = same_start(name, cand)
+            if d < bd || (d == bd && cp > bcp) {
+                bd = d
+                bcp = cp
+                best = cand
+            }
         }
     }
     if best == "" { "" } else { "did you mean '$best'?" }
+}
+
+// how many first bytes a and b share
+pub fn same_start(a: str, b: str) -> u64 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let i: u64 = 0
+    while i < x.len() && i < y.len() && x[i] == y[i] { i += 1 }
+    i
 }
 
 pub fn edit_distance(a: str, b: str) -> u64 {
