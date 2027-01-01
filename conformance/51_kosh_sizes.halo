@@ -1,0 +1,20 @@
+# 51: koshes past a few keys (the keyed index) and below (scanned) give the same results, both tiers
+#! native
+#! out 9 100 12 k0,k1,k2,k3,k4,k5,k6,k7,k8,k9,k10,k11
+#! out true nil
+#! out 99 12
+#! out 2 true
+#! out 8 0 ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]
+a := {}
+rep i in 0..12 { a["k" + i] <- i * i }
+say(a.k3, a["k10"], len(keys(a)), glue(keys(a), ","))
+b := {}
+rep i in 0..12 { b["k" + (11 - i)] <- (11 - i) * (11 - i) }
+say(a == b, a["zz"])
+a.k3 <- 99
+say(a.k3, len(keys(a)))
+small := {x: 1, y: 2}
+say(small.y, small == {y: 2, x: 1})
+c := {}
+rep i in 0..9 { c["n" + i] <- i }
+say(c.n8, c.n0, keys(c))
