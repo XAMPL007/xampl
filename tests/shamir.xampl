@@ -1,11 +1,19 @@
 # tests/shamir.xampl: proves std/shamir: every k of n shares give the secret back, fewer tell
 # nothing (counted over the whole field), and damaged, doubled, mixed or too few shares stop.
 rem "std/shamir"
+rem "std/shamir256"
 
 #: the message of the stop that joining these shares makes, or "" when it does not stop
 mem join_err(shares) -> str {
     why := ""
     bach { shamir_join(shares) } or e { why <- e.msg }
+    ^ why
+}
+
+#: the message of the stop that joining these u256 shares makes, or ""
+mem join_err_big(shares) -> str {
+    why := ""
+    bach { shamir_join_big(shares) } or e { why <- e.msg }
     ^ why
 }
 
@@ -65,4 +73,59 @@ pro "damaged, doubled, mixed and too few shares stop" {
 pro "hex both ways" {
     ok shamir_hex([0, 15, 16, 255]) == "000f10ff"
     ok shamir_unhex("000f10ff") == [0, 15, 16, 255]
+}
+
+pro "a u256 below the secp256k1 prime: every 3 of 5 shares give it back" {
+    s := shamir_randp()
+    sh := shamir_split_big(s, 3, 5)
+    good := 0
+    rep a in 0..5 {
+        rep b in a + 1..5 {
+            rep c in b + 1..5 {
+                on shamir_join_big([sh[c], sh[a], sh[b]]) == s { good <- good + 1 }
+            }
+        }
+    }
+    ok good == 10
+    ok shamir_join_big(sh) == s
+}
+
+pro "the field's edges: p - 1 everywhere, 0, sums past 2^256" {
+    top := SHAMIR_P - u256(1)
+    t := shamir_split_big_with(top, 3, 4, [top, top])
+    ok shamir_join_big([t[3], t[0], t[2]]) == top
+    z := shamir_split_big_with(u256(0), 2, 2, [u256(1)])
+    ok shamir_join_big(z) == u256(0)
+    ok shamir_addp(top, top) == SHAMIR_P - u256(2)
+    ok shamir_subp(u256(0), u256(1)) == top
+}
+
+pro "one share of a 2-of-n split fits every secret: for each guess one coefficient makes that very share" {
+    s := shamir_randp()
+    c := shamir_randp()
+    sh := shamir_split_big_with(s, 2, 3, [c])
+    ps := split(sh[1], "-")
+    y := u256("0x" + ps[3])
+    fits := 0
+    rep g in 0..20 {
+        guess := shamir_randp()
+        # the coefficient that gives share 2 from this guess: (y - guess) / 2
+        c2 := mulmod(shamir_subp(y, guess), inv(u256(2), SHAMIR_P), SHAMIR_P)
+        on shamir_split_big_with(guess, 2, 3, [c2])[1] == sh[1] { fits <- fits + 1 }
+    }
+    ok fits == 20
+}
+
+pro "u256 shares: damaged, mixed kinds, doubled and too few stop" {
+    sh := shamir_split_big(u256(12345), 2, 3)
+    small := shamir_split([1], 2, 2)
+    c := cut(sh[0], 8, 9)
+    d := "0"
+    on c == "0" { d <- "1" }
+    bad := cut(sh[0], 0, 8) + d + cut(sh[0], 9, len(sh[0]))
+    ok find(join_err_big([bad, sh[1]]), "damaged") >= 0
+    ok find(join_err_big([small[0], sh[1]]), "not a share") >= 0
+    ok find(join_err_big([sh[2], sh[2]]), "twice") >= 0
+    ok find(join_err_big([sh[1]]), "needed") >= 0
+    ok find(join_err([sh[0], sh[1]]), "not a share") >= 0
 }

@@ -1,0 +1,111 @@
+# std/shamir256.xa: Shamir's secret split of one whole number (u256) over the field mod the
+# secp256k1 prime, in Xampl (std/shamir splits bytes over GF(256) and builds native; u256 is not
+# native yet, so this half lives apart).
+rem "std/shamir"
+
+# shamir_split_big(s, k, n)   a secret u256 below the secp256k1 prime p = 2^256 - 2^32 - 977, in
+#                             n shares over the field mod p (any k give it back)
+# shamir_split_big_with(s, k, n, coeffs)   the same with the k - 1 coefficients given (tests)
+# shamir_join_big(shares)     the u256 back
+# A share is `sh2-K-X-HEX-CHECK`: HEX the 64 hex letters of y, CHECK as in sh1.
+
+SHAMIR_P := u256("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f")
+# 2^256 - p: added back when a sum passes 2^256
+SHAMIR_PC := u256("0x1000003d1")
+
+#: (a + b) mod p for a, b below p
+mem shamir_addp(a: u256, b: u256) -> u256 {
+    s := a + b
+    on s < a { s <- s + SHAMIR_PC }
+    on s >= SHAMIR_P { s <- s - SHAMIR_P }
+    ^ s
+}
+
+#: (a - b) mod p for a, b below p
+mem shamir_subp(a: u256, b: u256) -> u256 {
+    on a >= b { ^ a - b }
+    ^ a - b + SHAMIR_P
+}
+
+#: a random number below p from guptbytes (a draw at or past p is drawn again)
+mem shamir_randp() -> u256 {
+    rep 1 == 1 {
+        r := u256("0x" + shamir_hex(guptbytes(32)))
+        on r < SHAMIR_P { ^ r }
+    }
+    ^ u256(0)
+}
+
+#: y as 64 hex letters
+mem shamir_hex64(y: u256) -> str {
+    h := cut(hex(y), 2, 66)
+    rep len(h) < 64 { h <- "0" + h }
+    ^ h
+}
+
+#: n shares of s with the coefficients cs (k - 1 numbers below p)
+mem shamir_split_big_with(s: u256, k: num, n: num, cs) {
+    on k < 2 || k > n || n > 255 || k != floor(k) || n != floor(n) { dosh("shamir: need 2 <= k <= n <= 255") }
+    on s >= SHAMIR_P { dosh("shamir: the secret must be below the secp256k1 prime") }
+    on len(cs) < k - 1 { dosh("shamir: too few coefficients") }
+    shares := []
+    rep x in 1..n + 1 {
+        ux := u256(x)
+        # Horner from the top: ((c(k-1) x + c(k-2)) x + ...) x + s
+        y := u256(0)
+        j := k - 1
+        rep j >= 1 {
+            y <- shamir_addp(mulmod(y, ux, SHAMIR_P), cs[j - 1])
+            j <- j - 1
+        }
+        y <- shamir_addp(mulmod(y, ux, SHAMIR_P), s)
+        body := "sh2-" + k + "-" + x + "-" + shamir_hex64(y)
+        shares <- push(shares, body + "-" + shamir_check(body))
+    }
+    ^ shares
+}
+
+#: n shares of the u256 s, any k of them enough; the coefficients from guptbytes
+mem shamir_split_big(s: u256, k: num, n: num) {
+    cs := []
+    rep i in 0..k - 1 { cs <- push(cs, shamir_randp()) }
+    ^ shamir_split_big_with(s, k, n, cs)
+}
+
+#: the u256 from k or more shares of one split
+mem shamir_join_big(shares) {
+    xs := []
+    ys := []
+    need := 0
+    rep sh in shares {
+        ps := split(sh, "-")
+        on len(ps) != 5 || ps[0] != "sh2" || len(ps[3]) != 64 { dosh("shamir: not a share: " + sh) }
+        on shamir_check(ps[0] + "-" + ps[1] + "-" + ps[2] + "-" + ps[3]) != ps[4] { dosh("shamir: a share is damaged (its check does not match)") }
+        k := val(ps[1])
+        x := val(ps[2])
+        on need == 0 { need <- k }
+        on k != need { dosh("shamir: shares of different splits") }
+        on x < 1 || x > 255 || x != floor(x) { dosh("shamir: a share's place is not 1..255") }
+        on x in xs { dosh("shamir: the same share twice") }
+        shamir_unhex(ps[3])
+        y := u256("0x" + ps[3])
+        on y >= SHAMIR_P { dosh("shamir: a share's value is not below the prime") }
+        xs <- push(xs, x)
+        ys <- push(ys, y)
+    }
+    on len(xs) < need || need == 0 { dosh("shamir: " + len(xs) + " share(s), " + need + " needed") }
+    # Lagrange at 0: s = sum of y_a * prod over b != a of x_b / (x_b - x_a)
+    s := u256(0)
+    rep a in 0..need {
+        num := u256(1)
+        den := u256(1)
+        rep b in 0..need {
+            on b != a {
+                num <- mulmod(num, u256(xs[b]), SHAMIR_P)
+                den <- mulmod(den, shamir_subp(u256(xs[b]), u256(xs[a])), SHAMIR_P)
+            }
+        }
+        s <- shamir_addp(s, mulmod(ys[a], mulmod(num, inv(den, SHAMIR_P), SHAMIR_P), SHAMIR_P))
+    }
+    ^ s
+}
