@@ -121,7 +121,7 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 # either side of an operator: run and native must stop with the same words
                 ops := ["+", "-", "*", "/", "%", "<", "=="]
                 op := pick(ops)
-                m := "[nil, \"a\", true, 3][" + expr(local, 2) + " % 4]"
+                m := "[nil, \"a\", true, 3, [1, 2], [3, 1]][" + expr(local, 2) + " % 6]"
                 on r == 3 { out <- push(out, pad + "say(" + m + " " + op + " " + expr(local, 2) + ")") }
                 el { out <- push(out, pad + "say(" + expr(local, 2) + " " + op + " " + m + ")") }
             }
