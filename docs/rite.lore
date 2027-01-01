@@ -79,7 +79,7 @@ The repo's tools went from 8.8 s (bash) to 0.9 s (`.rite` with `cmds`) to 0.5 s 
 | `starts(t, p)`, `ends(t, p)` | does `t` start or end with `p` |
 | `val(t)` | the number written in `t`, or `nil` |
 | `push(xs, v)` | `xs` with `v` added at the end (`xs <- push(xs, v)` adds in place) |
-| `sort(xs)` | numbers or texts in order |
+| `sort(xs)` | in order: numbers by size, then texts, then other values (kept in their order) |
 | `glue(xs, sep)` | the items as one text, `sep` between them |
 | `seed(n)`, `rand(n)` | a random whole number from 0 to n-1; the same seed gives the same numbers |
 | `keys(p)`, `has(p, k)`, `drop(p, k)` | a kosh's keys in order; is key k there; the kosh without k |
