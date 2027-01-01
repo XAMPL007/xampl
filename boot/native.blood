@@ -3565,7 +3565,21 @@ pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool, cv: f64) {
         // (-(2^53 - 1) % 3 is 1 in xampl run): those, fractions and the rest take the divide.
         let l_slow = new_label(mut g.a)
         let l_done = new_label(mut g.a)
-        if g.idx_whole {
+        if g.idx_whole && cv >= 2.0 && cv < 4096.0 && floor(cv) == cv {
+            // a whole loop name by a whole c in 2..4095: in whole numbers. For 0 <= a < 2^52,
+            // q = high word of a * ceil(2^64 / c) is floor(a / c) exactly (the error e of the
+            // multiplier is below c, so a * e < 2^64); r = a - q c. Other a take the divide
+            let c = cv.to_u64()
+            let mg: u64 = 18446744073709551615 / c + 1
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x34])
+            jcc(mut g.a, 5, l_slow)
+            bs(mut g.a, [0x48, 0x89, 0xC1, 0x48, 0xBA])
+            for k in 0..8 { b1(mut g.a, (mg >> (8 * k)) & 255) }
+            bs(mut g.a, [0x48, 0xF7, 0xE2, 0x48, 0x69, 0xD2])
+            d32(mut g.a, c.to_i64())
+            bs(mut g.a, [0x48, 0x29, 0xD1, 0xF2, 0x48, 0x0F, 0x2A, 0xC1])
+            jmp(mut g.a, l_done)
+        } else if g.idx_whole {
             // a whole loop name: only into a word for the size test
             bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
         } else {

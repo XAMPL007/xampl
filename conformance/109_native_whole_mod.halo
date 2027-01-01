@@ -1,0 +1,21 @@
+# 109: % of a whole loop name by a written whole number 2..4095 works in whole numbers (a multiply
+# by ceil(2^64 / c), exact below 2^52); negatives, numbers near 2^52 and other divisors keep the divide
+#! native
+#! out 253457490
+#! out 300
+#! out 33
+#! out 0 0 0
+#! out 1 0 1
+#! out 2 0 2
+#! out 2
+s := 0
+rep i in 0..100000 { s <- s + i % 7 + i % 3 * 5 + i % 4095 + i % 2 + i % 1000 }
+say(s)
+t := 0
+rep i in -50..50 { t <- t + i % 7 }
+say(t)
+u := 0
+rep i in 4503599627370490..4503599627370500 { u <- u + i % 7 }
+say(u)
+rep i in 0..3 { say(i % 4096, i % 1, i % 2.5) }
+say(9007199254740990 % 7)
