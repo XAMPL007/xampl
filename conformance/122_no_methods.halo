@@ -1,0 +1,14 @@
+# 122: a field of a value surely not a kosh (a method from another language: xs.length,
+# t.upper(), [1].append(2)) stops in xampl run's words, and check says so before running;
+# a kosh's field, or a value whose kind is not sure, is fine
+#! err X0302 10
+#! err X0302 13
+#! err X0302 13
+p := {size: 2}
+mem f(q) {
+    xs := [1]
+    n := xs.length
+    ^ q.size + n
+}
+say([1].append(2), "ab".upper())
+say(f(p), p.size)

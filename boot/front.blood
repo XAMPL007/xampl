@@ -387,6 +387,11 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
             let ch = bstr(b, i, std.num.min(i + clen, n))
             let x = err(line | (f.file << 32) | col_at(b, i), "unexpected character '$ch'")
             if c == 61 { x.hint = "use := to keep a new value, <- to change one, == to compare" }
+            if c == 61 && i > 0 && (b[i - 1] == 43 || b[i - 1] == 45 || b[i - 1] == 42 || b[i - 1] == 47 || b[i - 1] == 37) {
+                x.hint = "x ${bstr(b, i - 1, i)}= v is written x <- x ${bstr(b, i - 1, i)} v"
+            }
+            if c == 39 { x.hint = "text is written in double quotes: \"a\"" }
+            if c == 96 { x.hint = "text is written in double quotes; join values in with +: \"n=\" + n" }
             f.errs.push(x)
             f.tk = tk
             return false
@@ -552,9 +557,30 @@ pub fn found(f: Front) -> str {
     if k == K_NAME || k == K_NUM { tok_text(f, f.pos) } else { kind_text(k) }
 }
 
+// a hint for the token at f.pos when it is a slip from another language (and, or, x++, //,
+// el if, a text right after a name as in f"..")
+pub fn tok_hint(f: Front) -> str {
+    let k = cur(f)
+    let pk = if f.pos > 0 { f.tk[f.pos - 1] } else { 0u8 }
+    if k == K_NAME {
+        let t = tok_text(f, f.pos)
+        if t == "and" { return "Xampl's and is &&" }
+        if t == "if" && pk == K_EL { return "else if is written: or cond { ... }" }
+        if t == "then" || t == "do" { return "a block is written in { }" }
+    }
+    if k == K_OR && pk != K_RB { return "Xampl's or is || (the word or follows a } as else if)" }
+    if k == K_SLASH && pk == K_SLASH { return "// is no comment in Xampl: # starts one; a whole division is floor(a / b)" }
+    if k == K_PLUS && pk == K_PLUS { return "x++ is written x <- x + 1" }
+    if k == K_MINUS && pk == K_MINUS { return "x-- is written x <- x - 1" }
+    if k == K_STR && pk == K_NAME { return "join values into text with +: \"n=\" + n" }
+    ""
+}
+
 pub fn expect_k(mut f: Front, k: u8) fails { XErr } {
     if cur(f) != k {
-        fail err(cpos(f), "expected '${kind_text(k)}' but found '${found(f)}'")
+        let x = err(cpos(f), "expected '${kind_text(k)}' but found '${found(f)}'")
+        x.hint = tok_hint(f)
+        fail x
     }
     f.pos += 1
 }
@@ -979,7 +1005,9 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
                     f.stack.push(arg)
                 }
                 if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
-                    fail err(cpos(f), "expected ',' or ')' in a call but found '${found(f)}'")
+                    let x = err(cpos(f), "expected ',' or ')' in a call but found '${found(f)}'")
+                    x.hint = tok_hint(f)
+                    fail x
                 }
             }
             f.pos += 1
@@ -1074,6 +1102,8 @@ pub fn primary_f(mut f: Front) -> u64 fails { XErr } {
     }
     let x = err(cpos(f), "unexpected '${found(f)}'")
     if k == K_RB { x.hint = "a block was closed here without a statement before it" }
+    let th = tok_hint(f)
+    if th != "" { x.hint = th }
     fail x
 }
 

@@ -43,6 +43,28 @@ pub fn ck_thrown(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, e: u64) {
     c.errs.push(x)
 }
 
+// Xampl has no methods: the word for a method name from another language
+pub fn method_hint(m: str) -> str {
+    let w = match m {
+        "append" | "push" | "add" | "push_back" => "push(xs, v) gives xs with v at the end: xs <- push(xs, v)",
+        "length" | "len" | "size" | "count" => "len(x)",
+        "lower" | "toLowerCase" | "to_lowercase" => "low(t)",
+        "split" => "split(t, sep)",
+        "join" => "glue(xs, sep)",
+        "strip" | "trim" => "trim(t)",
+        "keys" => "keys(p)",
+        "sort" | "sorted" => "sort(xs)",
+        "extend" | "concat" => "jod(a, b)",
+        "contains" | "includes" | "has" => "v in xs, or has(p, k) for a kosh",
+        "find" | "index" | "indexOf" => "find(t, s)",
+        "startswith" | "startsWith" | "starts_with" => "starts(t, p)",
+        "endswith" | "endsWith" | "ends_with" => "ends(t, p)",
+        _ => "",
+    }
+    if w == "" { return "Xampl has no methods: a field is a kosh's key; words take the value first, word(x, ..)" }
+    "Xampl has no methods: $w"
+}
+
 pub fn builtin_names() -> Vec<str> {
     ["say", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
      "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
@@ -534,7 +556,19 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         }
         c.lastk = if nb == 0 { KU } else if list { KL } else if nums { KT } else { KU }
         return
-    } else if k == N_INDEX || k == N_RANGE || k == N_ROLE || k == N_FIELD || k == N_KOSH {
+    } else if k == N_FIELD {
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        let bk = kind_of(f, r, c, kid(f, n, 0), false)
+        if bk != KU && bk != KK && bk != KMIX {
+            // a field of a value surely not a kosh: xampl run stops there, in these words; most
+            // often a method from another language (xs.append(v), t.upper(), xs.length)
+            let fname = sym_name(s, r[f.nc[n].to_u64()])
+            let x = err((f.nl[n].to_u64() | (f.file << 32)), "'.$fname' needs a kosh, not ${kind_name(bk)}")
+            x.code = "X0302"
+            x.hint = method_hint(fname)
+            c.errs.push(x)
+        }
+    } else if k == N_INDEX || k == N_RANGE || k == N_ROLE || k == N_KOSH {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
     }
     c.lastk = leaf_kind(f, r, c, n)

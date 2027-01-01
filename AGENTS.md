@@ -43,7 +43,7 @@ test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok
 
 Check mistakes name a column (from 1, in letters; 0 only where none is known yet): a quoted name's place, or the operator, sign
 or called memory it is about. A word from another language (`import print return if def while let
-try None ...`) gets Xampl's own way as its hint (`rem`, `say`, `^`, `on`, `mem`, `rep`, `:=`, `bach`, `nil`).
+try None ...`) gets Xampl's own way as its hint (`rem`, `say`, `^`, `on`, `mem`, `rep`, `:=`, `bach`, `nil`); so do `and or x++ x += 1 // 'a' f".." el if` and methods (`xs.append(v)`, `t.length`: Xampl has no methods, words take the value first: `push(xs, v)`, `len(t)`).
 
 ### Error codes
 
