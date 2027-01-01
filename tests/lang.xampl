@@ -66,3 +66,12 @@ pro "math" {
 pro "softmax sums to one" {
     ok abs(sum(softmax([1, 2, 3])) - 1) < 1e-12
 }
+pro "a stop setting a part keeps the name and its value" {
+    t := [1, 2]
+    m := ""
+    bach { t[1] <- "x" } or e { m <- e.msg }
+    ok m == "a tensor's number should be a number but is str"
+    ok t == [1, 2]
+    bach { t[5] <- 3 } or e { m <- e.msg }
+    ok t[1] == 2
+}
