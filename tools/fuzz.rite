@@ -133,6 +133,18 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 out <- push(out, pad + n + " := nv()")
                 out <- push(out, pad + "say(" + n + ", [nv(), " + expr(local, 2) + "], {k: nv()}, kind(nv()), nv() == nil, \"a\" + nv())")
             }
+            on r == 6 {
+                # a field of a kosh inside a list changed (l[i].n <- v, l2[0][i].n <- v), where the
+                # item may be no kosh; a copy taken before keeps its values
+                l := fresh("l", local)
+                c := fresh("c", push(local, l))
+                k := "[nil, \"a\", true, 3, {n: 1}][" + expr(local, 2) + " % 5]"
+                out <- push(out, pad + l + " := [{n: 1, s: \"a\"}, {n: 2}, " + k + "]")
+                out <- push(out, pad + c + " := [" + l + "]")
+                out <- push(out, pad + "bach { " + l + "[" + expr(local, 2) + " % 3].n <- " + expr(local, 2) + " } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "bach { " + c + "[0][" + expr(local, 2) + " % 3].s <- " + l + "[0].n } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "say(" + l + ", " + c + ", " + l + "[1].n + 1)")
+            }
             on r >= 5 {
                 # a list built from values whose kind is known only while running: pushed, set
                 # (inside bach, as a set may stop) and shown; run and native must agree

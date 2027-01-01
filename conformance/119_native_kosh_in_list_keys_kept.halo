@@ -1,0 +1,34 @@
+# 119: a kosh inside a list changed where an index calls a memory (ms[f()].n <- v): the value first,
+# then the keys outermost first, each worked out once, as xampl run does; a field of a list stops
+# in run's words (native builds refused these)
+#! native
+#! out val
+#! out key
+#! out key
+#! out [[{a: 1}, {a: 7}], [{a: 3}]]
+#! out [[{a: 9}, {a: 7}], [{a: 3}]] [[{a: 1}, {a: 7}], [{a: 3}]]
+#! out X0401 index 9 is outside 0..2
+#! out X0700 stop
+#! out X0700 stop
+#! out [{n: 4}]
+mem nx() -> num {
+    say("key")
+    ^ 1
+}
+mem vv() -> num {
+    say("val")
+    ^ 7
+}
+mem st() { dosh("stop") }
+ms := [[{a: 1}, {a: 2}], [{a: 3}]]
+ms[nx() - 1][nx()].a <- vv()
+say(ms)
+c := ms
+ms[ms[0][0].a - 1][0].a <- 9
+say(ms, c)
+bach { ms[ms[0][0].a].a <- 9 } or e { say(e.code, e.msg) }
+ks := [{n: 1}]
+bach { ks[st()].n <- 2 } or e { say(e.code, e.msg) }
+bach { ks[0].n <- st() } or e { say(e.code, e.msg) }
+rep i in 0..3 { ks[i * 0].n <- ks[0].n + i }
+say(ks)

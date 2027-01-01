@@ -2986,6 +2986,12 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                     .Some(a) => a,
                     .None => {
                         let q = list_prefix(g, nd.kids[0])
+                        if q == NONE && list_prefix_any(g, nd.kids[0]) != NONE {
+                            // indexes that call memories: worked out once, first (not kept in
+                            // kosh_lower: the tree names this pass's slots)
+                            gen_setat_keep(mut g, nd)?
+                            return
+                        }
                         let a = if q != NONE { lower_setat_to(mut g, nd.kids[0], nd.kids[1], q, nd.line) } else { lower_setat(mut g, nd.kids[0], nd.kids[1], nd.line) }
                         g.kosh_lower.insert(n, a)
                         a
@@ -3071,6 +3077,15 @@ pub fn set_global_type(mut g: Gen, name: str, t: u8, line: u64) fails { XErr } {
 pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
     let nd = g.nodes[n].clone()
     match nd.kind {
+        "slotv" => {
+            // a value worked out before, kept in a slot (see gen_setat_keep): read, one more owner
+            let v = nd.num.to_u64()
+            let t = (v % 256).to_u8()
+            let d = 0 - (v / 256).to_i64()
+            movsd_load(mut g.a, 0, d)
+            inc_x0_inline(mut g, t)
+            return t
+        },
         "num" => {
             let off = rd_f64(mut g.a, nd.num)
             movsd_rd(mut g.a, 0, off)
@@ -4207,6 +4222,11 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             // a list (t[i].k <- v on a list of koshes): std/kut.xa kut_part / kut_pput take its
             // item or put it back, and the list comes back as the list it was
             let w = if name == "part_get" { if lst { "kut_part" } else { "kosh_get" } } else { if lst || boxp { "kut_pput" } else { "kosh_put" } }
+            if lst && tk == TS && name == "part_put" {
+                // a field of a list (xs[0].k <- v where xs[0] is a list): xampl run stops there
+                emit_fail(mut g, line, rd_str(mut g.a, "index should be a number but is str"), "X0300")
+                return tc
+            }
             if lst && name == "part_put" && tc != TA + TL { fail err(line, "changing a kosh inside a list whose indexes call memories is not available in native builds yet (keep the index in a name first; xampl run has it)") }
             let tr = call_mem(mut g, w, ts, slots, line)?
             if lst && name == "part_put" && tr == TA {
@@ -5485,6 +5505,68 @@ pub fn list_prefix(g: Gen, target: u64) -> u64 {
         r = g.nodes[r].kids[0]
     }
     q
+}
+
+// list_prefix with any indexes (they may call memories or read the name)
+pub fn list_prefix_any(g: Gen, target: u64) -> u64 {
+    let p = target
+    let q = NONE
+    while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
+        if g.nodes[p].kind == "field" { q = NONE } else if q == NONE { q = p }
+        p = g.nodes[p].kids[0]
+    }
+    if q == NONE || q == target { return NONE }
+    let b = g.nodes[p].clone()
+    if b.kind != "var" { return NONE }
+    let (_, vt, depth) = lookup_local(g, b.text)
+    let t = if depth == NONE { g.g_ty.lookup(b.text) ?? TU } else { vt }
+    if !is_list(t) || t == TA { return NONE }
+    q
+}
+
+pub fn slot_node(mut g: Gen, d: i64, t: u8, line: u64) -> u64 {
+    let v = (0 - d).to_u64() * 256 + t.to_u64()
+    let k = mk_node(mut g, "slotv", "", [], line)
+    g.nodes[k].num = v.to_f64()
+    k
+}
+
+// the path with each index that calls or reads the name worked out now, into a slot (run's
+// order: outermost first), rebuilt as a new path reading those slots
+pub fn keep_keys(mut g: Gen, p: u64, base: str, mut kept: Vec<i64>, mut kt: Vec<u8>) -> u64 fails { XErr } {
+    let nd = g.nodes[p].clone()
+    if nd.kind != "index" && nd.kind != "field" { return p }
+    let key = if nd.kind == "index" && reads_name_or_calls(g, nd.kids[1], base) {
+        let t = gen_expr(mut g, nd.kids[1])?
+        let d = new_slot(mut g)
+        movsd_store(mut g.a, 0, d)
+        kept.push(d)
+        kt.push(t)
+        slot_node(mut g, d, t, nd.line)
+    } else if nd.kind == "index" { nd.kids[1] } else { NONE }
+    let inner = keep_keys(mut g, nd.kids[0], base, mut kept, mut kt)?
+    if nd.kind == "index" { return mk_node(mut g, "index", nd.text.clone(), [inner, key], nd.line) }
+    mk_node(mut g, "field", nd.text.clone(), [inner], nd.line)
+}
+
+// xs[f()].k <- v: v first, then the keys that call (as xampl run works them out), then the change
+// as list_prefix would lower it; the kept values are let go after
+pub fn gen_setat_keep(mut g: Gen, nd: Node) fails { XErr } {
+    let p = nd.kids[0]
+    while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" { p = g.nodes[p].kids[0] }
+    let base = g.nodes[p].text.clone()
+    let tv = gen_expr(mut g, nd.kids[1])?
+    let sv = new_slot(mut g)
+    movsd_store(mut g.a, 0, sv)
+    let kept: Vec<i64> = [sv]
+    let kt: Vec<u8> = [tv]
+    let vn = slot_node(mut g, sv, tv, nd.line)
+    let tgt = keep_keys(mut g, nd.kids[0], base, mut kept, mut kt)?
+    let q = list_prefix(g, tgt)
+    if q == NONE { fail err(nd.line, "internal: a kept path is not a list part") }
+    let a = lower_setat_to(mut g, tgt, vn, q, nd.line)
+    gen_stmt(mut g, a)?
+    for i in 0..kept.len() { drop_slot(mut g, kt[i], kept[i]) }
 }
 
 // as lower_setat, down to the list part q: q <- part_put(q, k, ...)
