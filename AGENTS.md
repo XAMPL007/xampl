@@ -151,7 +151,8 @@ digits as `xampl run`) and the kosh words. They stand on a few primitives: `ank(
 i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind kut_list
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` adds onto s in place when no other name shares it.
-Not yet native (use `xampl run`): tensor math (`[1, 2] + 1`), comparing lists, `sort` of mixed
+Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`. Not yet native (use
+`xampl run`): comparing lists, `sort` of mixed
 kinds, quantization, `u256`, `kot`, `mudra`, cases/guards/sut/roles, and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
 
