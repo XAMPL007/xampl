@@ -110,7 +110,7 @@ sut debug { mem log(t: str) { say(t) } }     # every mem inside also needs debug
 area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text
 ```
-Cases and guards are native too. Not native yet: sut, roles (use `xampl run`).
+Cases, guards, sut and roles are native too (a role value that must be worked out out of order, or roles for a memory with cases, still needs `xampl run`).
 
 ## Built-in memories
 
@@ -152,7 +152,7 @@ i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` adds onto s in place when no other name shares it.
 Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`; so is `xs == ys`. Not yet native (use
-`xampl run`): ordering lists (`<`), quantization, `u256`, `kot`, `mudra`, sut, roles, and system words. A stop inside
+`xampl run`): ordering lists (`<`), quantization, `u256`, `kot`, `mudra`, and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
