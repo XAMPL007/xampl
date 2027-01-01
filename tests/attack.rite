@@ -74,5 +74,10 @@ fwrite(f, "x := []\nrep i in 0..3000 { x <- [x] }\nt := \"\" + x\nsay(len(t), x 
 r <- cmd([x, "run", "--interp", f])
 check("a 3000-deep list shows, compares and becomes json", r[0] == 0 && r[1] == "6002 true 6002\n")
 
-say("tests: " + (15 - fails) + " passed, " + fails + " failed")
+fwrite(f, "k := {}\nrep i in 0..100000 { k[\"key\" + i] <- i }\ns := 0\nrep i in 0..100000 { s <- s + k[\"key\" + i] }\nsay(s)\n")
+t0 := now()
+r <- cmd([x, "run", "--interp", f])
+check("a 100000-key kosh written and read back in under 5 s (no copy per read)", r[0] == 0 && r[1] == "4999950000\n" && now() - t0 < 5000)
+
+say("tests: " + (16 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
