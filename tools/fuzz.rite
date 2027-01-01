@@ -102,6 +102,17 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
             out <- push(out, pad + t + " := " + text(local, 0))
             on maybe(0.5) { out <- push(out, pad + t + " <- " + t + " + " + text(local, 0)) }
             out <- push(out, pad + "say(" + t + ", len(" + t + "), " + t + " == " + text(local, 0) + ")")
+        } or k < 93 {
+            # a statement that may stop while running (division by zero, a cell outside a list,
+            # a 32-bit word of a fraction): run and native must stop alike
+            r := rand(3)
+            on r == 0 { out <- push(out, pad + "say(" + expr(local, 1) + " / (" + expr(local, 2) + " % 3))") }
+            on r == 1 {
+                l := fresh("l", local)
+                out <- push(out, pad + l + " := [" + expr(local, 2) + ", " + expr(local, 2) + ", " + expr(local, 2) + "]")
+                out <- push(out, pad + "say(" + l + "[" + expr(local, 2) + " % 5])")
+            }
+            on r == 2 { out <- push(out, pad + "say(xor32(" + expr(local, 2) + ", " + expr(local, 2) + " / 2))") }
         } el {
             out <- push(out, pad + "say(" + expr(local, 0) + ")")
         }
@@ -165,15 +176,28 @@ mem damage(t: str) -> str {
 }
 
 bad := 0
+stops := 0
 on what == "diff" {
     rep i in 0..n {
         p := program()
         fwrite("fuzz-out/p.xa", p)
         r1 := cmd([x, "run", "--interp", "fuzz-out/p.xa"])
         on r1[0] != 0 {
-            on find(r1[2], "X04") < 0 {
+            on find(r1[2], "X04") < 0 && find(r1[2], "X03") < 0 {
                 bad <- bad + 1
                 say("run failed: " + save("diff", i, p, r1[2]))
+            } el {
+                # a run-time stop: a native build (when it takes the program) must print the same
+                # lines, stop too, and say the same words
+                r2 := cmd([x, "build", "fuzz-out/p.xa", "-o", "fuzz-out/p.exe"])
+                on r2[0] == 0 {
+                    stops <- stops + 1
+                    r3 := cmd(["fuzz-out/p.exe"])
+                    on r3[1] != r1[1] || r3[0] != 1 || trim(r3[2]) != trim(r1[2]) {
+                        bad <- bad + 1
+                        say("stop differs: " + save("diff", i, p, "run [" + r1[1] + "|" + trim(r1[2]) + "] native [" + r3[1] + "|" + trim(r3[2]) + "]"))
+                    }
+                }
             }
         } el {
             r2 := cmd([x, "build", "fuzz-out/p.xa", "-o", "fuzz-out/p.exe"])
@@ -189,7 +213,7 @@ on what == "diff" {
             }
         }
     }
-    say("diff: " + n + " programs, " + bad + " problem(s)")
+    say("diff: " + n + " programs (" + stops + " stopping, compared stop for stop), " + bad + " problem(s)")
 } el {
     srcs := []
     rep d in ["tests", "std", "examples", "conformance"] {
