@@ -775,12 +775,11 @@ pub fn learn_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, m: u64) {
     c.pl.clear()
     for round in 0..2 {
         if round == 1 {
-            c.pg = c.mg.clone()
-            c.pk = c.mk.clone()
-            c.pl = c.ml.clone()
-            c.mg.clear()
-            c.mk.clear()
-            c.ml.clear()
+            // this round's record becomes the previous one: swapped, so nothing is copied or
+            // made anew per memory (pg was cleared above)
+            std.mem.swap(mut c.pg, mut c.mg)
+            std.mem.swap(mut c.pk, mut c.mk)
+            std.mem.swap(mut c.pl, mut c.ml)
         }
         for i in 0..np {
             let p = kid(f, m, i)
