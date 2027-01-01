@@ -92,6 +92,15 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("loop ran") { return "X0403" }
     if msg.contains("recursion") { return "X0404" }
     if msg.contains("unknown format") { return "X0405" }
+    // a word given a value of the wrong kind in its own words ("len needs a list, tensor or
+    // text, not nil")
+    if (msg.contains(" needs a ") && msg.contains(", not ")) || msg.contains("needs a program name") { return "X0300" }
+    if msg.contains("names ") && msg.contains(" value(s) but ") { return "X0203" }
+    // a value of the right kind outside what the word takes (rand(0), a zero modulus, ...)
+    if msg.contains(" must be ") || msg.contains("needs a limit of") || msg.contains("modulus is zero") || msg.contains("has no inverse") || msg.contains("is not below") || msg.contains("that fits in 256 bits") || msg.contains("needs a text of at least") || msg.contains("needs one weight per value") { return "X0407" }
+    // the system did not do what was asked (a file not written, a program not started)
+    if msg.contains("cannot write") || msg.contains("could not be started") || msg.contains("did not answer") { return "X0802" }
+    // X0999: an engine fault (a check inside Xampl failed); a program never causes it
     "X0999"
 }
 
