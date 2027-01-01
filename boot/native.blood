@@ -272,6 +272,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         for w in ["kut_chars", "kut_iter", "kosh_keys"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "bach" { out.insert("kut_code", true) }
+    if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     if nd.kind == "index" {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
@@ -420,6 +421,9 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_SLIM)
     // stdout in binary mode: a new line is "\n" alone, the same as `xampl run` (core 6)
     bs(mut g.a, [0xB9, 0x01, 0x00, 0x00, 0x00, 0xBA, 0x00, 0x80, 0x00, 0x00])
+    call_imp(mut g.a, I_SETMODE)
+    // stderr too (a stop's message ends in "\n" alone, as xampl run's does)
+    bs(mut g.a, [0xB9, 0x02, 0x00, 0x00, 0x00, 0xBA, 0x00, 0x80, 0x00, 0x00])
     call_imp(mut g.a, I_SETMODE)
     g.in_main = true
     g.nslots = 0
@@ -2225,11 +2229,12 @@ pub fn err_line(g: Gen, line: u64) -> i64 {
     line_of(line).to_i64()
 }
 
-// the written text a message starts with ("mm: sizes differ: " + ...), or ""
-pub fn lead_text(g: Gen, n: u64) -> str {
+// the written pieces of a message ("index " + i + " is outside 0.." + n -> "index  is outside 0.."),
+// or "" when none is written: enough for code_for, which looks for words
+pub fn lead_words(g: Gen, n: u64) -> str {
     let nd = g.nodes[n].clone()
     if nd.kind == "str" { return nd.text.clone() }
-    if nd.kind == "bin" && nd.text == "+" { return lead_text(g, nd.kids[0]) }
+    if nd.kind == "bin" && nd.text == "+" { return "${lead_words(g, nd.kids[0])}${lead_words(g, nd.kids[1])}" }
     ""
 }
 
@@ -3264,7 +3269,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             // word gives for that message: from its written start when it has one (code_for looks
             // for words that start the message), else 0 (worked out from the message when asked)
             if file_of(line) == g.kut_file && g.kut_file != 0 {
-                let lead = lead_text(g, nd.kids[1])
+                let lead = lead_words(g, nd.kids[1])
                 let c = if lead == "" { "" } else { code_for(lead) }
                 if c == "" || c == "X0999" {
                     bs(mut g.a, [0x4D, 0x31, 0xC0])
@@ -3816,14 +3821,29 @@ pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
 pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     let l_bad = new_label(mut g.a)
     let l_ok = new_label(mut g.a)
+    // the list first (in rcx on every way out: the stop says its length)
+    if reload { rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot) }
     bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
     jcc(mut g.a, 0xA, l_bad)
     jcc(mut g.a, 5, l_bad)
-    if reload { rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot) }
     bs(mut g.a, [0x48, 0x3B, 0x01])
     jcc(mut g.a, 2, l_ok)
     place(mut g.a, l_bad)
-    emit_fail(mut g, line, g.m_index, "X0401")
+    match g.fn_label.lookup("kut_idx_err") {
+        .Some(lb) => {
+            // "index 10 is outside 0..10", as xampl run says it: std/kut.xa's kut_idx_err(i, len)
+            g.called.insert("kut_idx_err", true)
+            g.max_out = std.num.max(g.max_out, 16)
+            bs(mut g.a, [0xF2, 0x0F, 0x11, 0x04, 0x24, 0xF2, 0x48, 0x0F, 0x2A, 0x09, 0xF2, 0x0F, 0x11, 0x4C, 0x24, 0x08])
+            if !(g.kut_file != 0 && file_of(line) == g.kut_file) {
+                b1(mut g.a, 0xB9)
+                d32(mut g.a, line_of(line).to_i64())
+                rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
+            }
+            call_label(mut g.a, lb)
+        },
+        .None => emit_fail(mut g, line, g.m_index, "X0401"),
+    }
     place(mut g.a, l_ok)
 }
 

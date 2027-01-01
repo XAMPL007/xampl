@@ -1,0 +1,19 @@
+# 91: a cell number outside a list stops in xampl run's words in a native build too
+# (index 3 is outside 0..3), for reads and changes, whole or not; stop messages end in a lone
+# new line
+#! native
+#! out index 3 is outside 0..3 X0401 2
+#! out index -1 is outside 0..3
+#! out index 1.5 is outside 0..3
+#! out index 7 is outside 0..3
+#! out index 4 is outside 0..4
+#! stop X0400
+xs := [1, 2, 3]
+bach { say(xs[3]) } or e { say(e.msg, e.code, e.line) }
+bach { say(xs[-1]) } or e { say(e.msg) }
+bach { say(xs[1.5]) } or e { say(e.msg) }
+bach { xs[7] <- 1 } or e { say(e.msg) }
+ys := []
+rep i in 0..4 { ys <- push(ys, "a") }
+bach { say(ys[4]) } or e { say(e.msg) }
+say(xs[0 / 0])

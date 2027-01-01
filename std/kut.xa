@@ -1243,3 +1243,10 @@ mem kut_lcg(s) {
 mem kut_unit(s) -> num {
     ^ (s[3] * 137438953472 + s[2] * 2097152 + s[1] * 32 + floor(s[0] / 2048) + 0.5) / 9007199254740992
 }
+
+#: a cell number outside a list: the stop xampl run makes there, in its words (a native build's
+#: index check calls it)
+mem kut_idx_err(i: num, n: num) -> num {
+    dosh("index " + i + " is outside 0.." + n)
+    ^ 0
+}
