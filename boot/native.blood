@@ -134,6 +134,8 @@ pub struct Gen {
     // slots of loop names that are surely whole (a for counter from a written whole number the
     // body never changes): a list read by one needs no whole-number test, only the length test
     whole_slots: Vec<i64>,
+    // top-level names kept once from a written whole number and never changed anywhere
+    whole_globals: Map<str, bool>,
     idx_whole: bool,
     cols: Vec<u64>,
     call_col: u64,
@@ -220,7 +222,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -229,6 +231,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
     drop_unused(mut g, root)
     lower_cases(mut g, root)?
     fold_all(mut g)
+    g.whole_globals = whole_globals(g.nodes, root)
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -4022,14 +4025,15 @@ pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     // the list first (in rcx on every way out: the stop says its length)
     if reload { rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot) }
     if g.idx_whole {
-        // a surely whole index: only into a word (a negative one is huge unsigned: outside)
+        // a surely whole index: into a word and the length test only (a negative one is huge
+        // unsigned: outside); when that fails the full test below runs, so the stop is the same
         g.idx_whole = false
-        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
-    } else {
-        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
-        jcc(mut g.a, 0xA, l_bad)
-        jcc(mut g.a, 5, l_bad)
+        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x3B, 0x01])
+        jcc(mut g.a, 2, l_ok)
     }
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l_bad)
+    jcc(mut g.a, 5, l_bad)
     bs(mut g.a, [0x48, 0x3B, 0x01])
     jcc(mut g.a, 2, l_ok)
     place(mut g.a, l_bad)
@@ -4051,12 +4055,79 @@ pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     place(mut g.a, l_ok)
 }
 
+// the top-level names kept exactly once, at the top, from a written whole number, that nothing
+// else keeps, changes, loops over or takes as a parameter anywhere in the program (so they are
+// whole wherever they are read)
+pub fn whole_globals(nodes: Vec<Node>, root: u64) -> Map<str, bool> {
+    let times: Map<str, u64> = Map.new()
+    for k in nodes[root].kids {
+        if nodes[k].kind == "fn" {
+            // a memory changes a top-level name only by <- (or a part of it) on a name that is
+            // not its own (a parameter, or kept, looped over or caught inside it)
+            let own: Map<str, bool> = Map.new()
+            wg_own(nodes, k, mut own)
+            wg_changes(nodes, k, own, mut times)
+        } else {
+            wg_top(nodes, k, mut times)
+        }
+    }
+    let out: Map<str, bool> = Map.new()
+    for k in nodes[root].kids {
+        let nd = nodes[k].clone()
+        if nd.kind != "let" || nd.ty != "" || nd.kids.len() != 1 { continue }
+        let v = nodes[nd.kids[0]].clone()
+        if v.kind == "num" && std.f64.floor(v.num) == v.num && v.num > -1e308 && v.num < 1e308 && (times.lookup(nd.text) ?? 0) == 1 {
+            out.insert(nd.text.clone(), true)
+        }
+    }
+    out
+}
+
+// the names a memory keeps as its own
+pub fn wg_own(nodes: Vec<Node>, n: u64, mut own: Map<str, bool>) {
+    let k = nodes[n].kind
+    if k == "param" || k == "let" || k == "for" || k == "each" || k == "bach" { own.insert(nodes[n].text.clone(), true) }
+    for c in nodes[n].kids { wg_own(nodes, c, mut own) }
+}
+
+// count the top-level names a memory changes
+pub fn wg_changes(nodes: Vec<Node>, n: u64, own: Map<str, bool>, mut times: Map<str, u64>) {
+    let k = nodes[n].kind
+    if k == "assign" && !own.contains(nodes[n].text) { times.insert(nodes[n].text.clone(), 99) }
+    if k == "setat" {
+        let p = nodes[n].kids[0]
+        while nodes[p].kind == "index" || nodes[p].kind == "field" { p = nodes[p].kids[0] }
+        if !own.contains(nodes[p].text) { times.insert(nodes[p].text.clone(), 99) }
+    }
+    for c in nodes[n].kids { wg_changes(nodes, c, own, mut times) }
+}
+
+// count how often top-level code keeps, changes or loops over each name
+pub fn wg_top(nodes: Vec<Node>, n: u64, mut times: Map<str, u64>) {
+    let k = nodes[n].kind
+    if k == "let" || k == "assign" || k == "for" || k == "each" || k == "bach" {
+        times.insert(nodes[n].text.clone(), (times.lookup(nodes[n].text) ?? 0) + 1)
+    }
+    if k == "setat" {
+        let p = nodes[n].kids[0]
+        while nodes[p].kind == "index" || nodes[p].kind == "field" { p = nodes[p].kids[0] }
+        times.insert(nodes[p].text.clone(), 99)
+    }
+    for c in nodes[n].kids { if nodes[c].kind != "fn" { wg_top(nodes, c, mut times) } }
+}
+
 // is node n a loop name that is surely whole (see whole_slots)
 pub fn whole_index(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
+    // a whole number written out; + - * of whole numbers are whole doubles too (past 2^53 every
+    // double is whole; only overflow to inf is not, and the length test's way out looks again)
+    if nd.kind == "num" { return std.f64.floor(nd.num) == nd.num && nd.num > -1e308 && nd.num < 1e308 }
+    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*") {
+        return whole_index(g, nd.kids[0]) && whole_index(g, nd.kids[1])
+    }
     if nd.kind != "var" { return false }
     let (d, _t, depth) = lookup_local(g, nd.text)
-    if depth == NONE { return false }
+    if depth == NONE { return g.whole_globals.contains(nd.text) }
     // the innermost name of that spelling must be the loop's own slot
     for w in g.whole_slots { if w == d { return true } }
     false

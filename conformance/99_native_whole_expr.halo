@@ -1,0 +1,26 @@
+# 99: list reads by + - * of whole loop names, whole numbers and top-level names kept once from a
+# whole number skip the whole-number test natively; a name a memory changes, or one kept twice,
+# keeps it; a read past the end, or an index grown to inf, stops with xampl run's words
+#! native
+#! out 27
+#! out 3.5
+#! out 5 30
+#! out 1
+#! stop X0401
+n := 3
+xs := [1, 2, 3, 4, 5, 6, 7, 8, 9]
+s := 0
+rep i in 0..n {
+    rep j in 0..2 { s <- s + xs[i * n + j] }
+}
+say(s)
+h := 2
+mem grow() { h <- 0.5 }
+grow()
+ys := [1, 2, 3.5]
+say(ys[h * 4])
+mem own(n) { n <- n + 1 ^ n }
+say(xs[own(3)], xs[n - 3] * 30)
+big := 1e308
+bach { say(xs[big * 10]) } or e { say(1) }
+say(xs[n * n])
