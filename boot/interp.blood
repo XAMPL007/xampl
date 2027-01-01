@@ -33,13 +33,44 @@ pub enum Val {
 pub struct Kosh {
     keys: Vec<str>,
     vals: Vec<Val>,
-    at: Map<str, u64>,
+    // the keys' places, only once a kosh has more than KOSH_SCAN keys (a few keys are found faster
+    // by looking at each); keyed SipHash with a key of its own (kavach: crafted keys cannot pile
+    // into one slot and make every lookup slow)
+    at: std.SecureMap<str, u64>,
 }
 
-pub fn kosh_new() -> Kosh { Kosh { keys: [], vals: [], at: Map.new() } }
+pub const KOSH_SCAN: u64 = 8
+
+pub fn kosh_new() -> Kosh { Kosh { keys: [], vals: [], at: std.SecureMap.with_key(std.crypto.SipKey.from_bytes([0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])) } }
+
+// a key for a kosh's index: the clock's nanoseconds and the kosh's size, mixed (splitmix), so an
+// attacker outside cannot know it
+pub fn kosh_seed(n: u64) -> std.crypto.SipKey {
+    let a = mix64(std.perf.now_ns() ^ std.u64.wrapping_mul(n + 1, 0x9E3779B97F4A7C15))
+    let b = mix64(a ^ 0xD1B54A32D192ED03)
+    std.crypto.SipKey.from_bytes([byte_at(a, 0), byte_at(a, 1), byte_at(a, 2), byte_at(a, 3), byte_at(a, 4), byte_at(a, 5), byte_at(a, 6), byte_at(a, 7), byte_at(b, 0), byte_at(b, 1), byte_at(b, 2), byte_at(b, 3), byte_at(b, 4), byte_at(b, 5), byte_at(b, 6), byte_at(b, 7)])
+}
+
+pub fn byte_at(x: u64, i: u64) -> u8 { ((x >> (8 * i)) & 0xFF).to_u8() }
+
+pub fn mix64(x: u64) -> u64 {
+    let z = std.u64.wrapping_add(x, 0x9E3779B97F4A7C15)
+    let y = std.u64.wrapping_mul(z ^ (z >> 30), 0xBF58476D1CE4E5B9)
+    let w = std.u64.wrapping_mul(y ^ (y >> 27), 0x94D049BB133111EB)
+    w ^ (w >> 31)
+}
+
+// where key is in k
+pub fn kosh_find(k: Kosh, key: str) -> Option<u64> {
+    if k.keys.len() <= KOSH_SCAN {
+        for i in 0..k.keys.len() { if k.keys[i] == key { return .Some(i) } }
+        return .None
+    }
+    k.at.get_cloned(key)
+}
 
 pub fn kosh_get(k: Kosh, key: str) -> Val {
-    let o: Option<u64> = k.at.lookup(key)
+    let o: Option<u64> = kosh_find(k, key)
     match o {
         .Some(i) => k.vals[i].clone(),
         .None => Val.Nil,
@@ -47,13 +78,20 @@ pub fn kosh_get(k: Kosh, key: str) -> Val {
 }
 
 pub fn kosh_put(mut k: Kosh, key: str, move v: Val) {
-    let o: Option<u64> = k.at.lookup(key)
+    let o: Option<u64> = kosh_find(k, key)
     match o {
         .Some(i) => { k.vals[i] = v },
         .None => {
-            k.at.insert(key.clone(), k.keys.len())
+            let n = k.keys.len()
             k.keys.push(key.clone())
             k.vals.push(v)
+            if n == KOSH_SCAN {
+                // grown past a few keys: make the index, with a fresh key
+                k.at = std.SecureMap.with_key(kosh_seed(n))
+                for i in 0..k.keys.len() { k.at.insert(k.keys[i].clone(), i) }
+            } else if n > KOSH_SCAN {
+                k.at.insert(key.clone(), n)
+            }
         },
     }
 }
@@ -969,6 +1007,17 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, s
             }
         },
         "index" => {
+            // name[key]: the value is read where it lies (no copy of a whole list or kosh per
+            // read); the key first, which is the same order when the key calls nothing
+            let b0 = nd.kids[0]
+            if kc_at(e, b0) == KC_VAR && no_call(e, nd.kids[1]) {
+                let p = find_at(e, b0)
+                if p != NO {
+                    let kv = eval(mut e, nd.kids[1])?
+                    if p != GLOB { return index_in(e.vv[p], kv, nd.line)? }
+                    if e.glob.get_view_str(e.nodes[b0].text) is .Some(gv) { return index_in(gv, kv, nd.line)? }
+                }
+            }
             let base = eval(mut e, nd.kids[0])?
             if base is .Kosh(k) {
                 let key = kosh_key(eval(mut e, nd.kids[1])?, nd.line)?
@@ -990,6 +1039,40 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, s
         "call" => call(mut e, nd)?,
         _ => fail err(nd.line, "cannot evaluate '${nd.kind}'"),
     }
+}
+
+// does the expression at n call nothing (so working it out cannot change any name)
+pub fn no_call(e: Env, n: u64) -> bool {
+    let kd = kc_at(e, n)
+    if kd == KC_NUM || kd == KC_VAR { return true }
+    let k = e.nodes[n].kind.clone()
+    if k == "str" { return true }
+    if k != "bin" && k != "un" && k != "index" { return false }
+    for c in e.nodes[n].kids { if !no_call(e, c) { return false } }
+    true
+}
+
+// base[key] for a value read in place
+pub fn index_in(base: Val, kv: Val, line: u64) -> Val fails { XErr } {
+    if base is .Kosh(k) { return kosh_get(k, kosh_key(kv, line)?) }
+    let i = as_num(kv, "index", line)?
+    if base is .List(xs) {
+        if i < 0.0 || !is_int(i) || i.to_u64() >= xs.len() {
+            fail err(line, "index ${num_text(i)} is outside 0..${xs.len()}")
+        }
+        return xs[i.to_u64()].clone()
+    }
+    if base is .Ten(t) {
+        if i < 0.0 || !is_int(i) || i.to_u64() >= t.data.len() {
+            fail err(line, "index ${num_text(i)} is outside 0..${t.data.len()}")
+        }
+        return Val.Num(t.data[i.to_u64()])
+    }
+    let t = as_ten(base.clone(), "indexed value", line)?
+    if i < 0.0 || !is_int(i) || i.to_u64() >= t.data.len() {
+        fail err(line, "index ${num_text(i)} is outside 0..${t.data.len()}")
+    }
+    Val.Num(t.data[i.to_u64()])
 }
 
 // the operators eval works out in place: 1 + 2 - 3 * 4 / 5 % 6 < 7 <= 8 > 9 >= 10 == 11 !=
@@ -1222,7 +1305,7 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Stdio, std.sys.Fs, std
                 hit
             },
             .Kosh(k) => {
-                let o: Option<u64> = k.at.lookup(kosh_key(v, nd.line)?)
+                let o: Option<u64> = kosh_find(k, kosh_key(v, nd.line)?)
                 o is .Some(_)
             },
             _ => fail err(nd.line, "in needs a range a..b, a list, a kosh, a tensor or a text on its right, not ${type_name(set)}"),
@@ -1334,7 +1417,7 @@ pub fn same(a: Val, b: Val) -> bool {
                 // the same keys with the same values, in any order
                 if k.keys.len() != j.keys.len() { return false }
                 for i in 0..k.keys.len() {
-                    let o: Option<u64> = j.at.lookup(k.keys[i])
+                    let o: Option<u64> = kosh_find(j, k.keys[i])
                     match o {
                         .Some(w) => { if !same(k.vals[i], j.vals[w]) { return false } },
                         .None => { return false },
