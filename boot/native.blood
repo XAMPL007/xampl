@@ -192,6 +192,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
     // collect functions (memories brought in from std/kut.xa only when something calls them)
     drop_unused(mut g, root)
     lower_cases(mut g, root)?
+    fold_all(mut g)
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -3329,6 +3330,34 @@ pub fn gen_in(mut g: Gen, nd: Node) -> u8 fails { XErr } {
 // says yes or no (name·guardN), and under the name itself a memory that tries the cases in the
 // order xampl run tries them (the most specific first; among equals the later one): every fixed
 // value of a case is checked, then its guards, and the first case that fits is called.
+// mend 4: constant folding. + - * of two number literals, / by a literal that is not 0, and - of
+// a literal become one literal before any code is made (the same IEEE double steps the program
+// would take, so the printed result is the same). Children come before their parent in the node
+// list, so one pass in order folds whole trees like 2 * 3 + 1.
+pub fn fold_all(mut g: Gen) {
+    for n in 0..g.nodes.len() {
+        let nd = g.nodes[n].clone()
+        if nd.kind == "un" && nd.text == "-" && nd.kids.len() == 1 && nd.kids[0] < n {
+            let a = g.nodes[nd.kids[0]].clone()
+            if a.kind == "num" { g.nodes[n] = fold_num(nd, 0.0 - a.num) }
+            continue
+        }
+        if nd.kind != "bin" || nd.kids.len() != 2 || nd.kids[0] >= n || nd.kids[1] >= n { continue }
+        let a = g.nodes[nd.kids[0]].clone()
+        let b = g.nodes[nd.kids[1]].clone()
+        if a.kind != "num" || b.kind != "num" { continue }
+        let op = nd.text.clone()
+        if op == "+" { g.nodes[n] = fold_num(nd, a.num + b.num) }
+        else if op == "-" { g.nodes[n] = fold_num(nd, a.num - b.num) }
+        else if op == "*" { g.nodes[n] = fold_num(nd, a.num * b.num) }
+        else if op == "/" && b.num != 0.0 { g.nodes[n] = fold_num(nd, a.num / b.num) }
+    }
+}
+
+pub fn fold_num(nd: Node, v: f64) -> Node {
+    Node { kind: "num", text: "", ty: nd.ty.clone(), num: v, kids: [], line: nd.line }
+}
+
 pub fn lower_cases(mut g: Gen, root: u64) fails { XErr } {
     let top = g.nodes[root].kids.clone()
     let names: Vec<str> = []
