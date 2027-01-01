@@ -96,7 +96,7 @@ mem ab_ms(k: str, e: str, t: str, dir: str) -> num {
     }
     on k == "same" { ^ cmd([e, "check", big])[3] }
     on k == "fib" { ^ cmd([w + "/fib_" + t + ".exe"])[3] }
-    on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa"])[3] }
+    on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa", "--interp"])[3] }
     cmd(["cmd", "/c", "copy", "/y", win(e), win(dir + "/bin/xampl.exe")])
     ^ cmdin(dir, [dir + "/bin/xampl.exe", "tools/test.rite"])[3]
 }
@@ -167,7 +167,7 @@ got <- push(got, least(run_ms([x, "check", big]), run_ms([x, "check", big]), run
 got <- push(got, least(edit_ms(text_b), edit_ms(text_a), edit_ms(text_b)))
 fwrite(big, text_a)
 got <- push(got, least(run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"])))
-got <- push(got, least(run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"]), run_ms([x, "run", w + "/pm.xa"])))
+got <- push(got, least(run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"])))
 pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
 got <- push(got, val(pm[1]))
 # suite: the whole test run, the sum of every junction's friction (grip, f = μN)

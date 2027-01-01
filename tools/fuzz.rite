@@ -169,7 +169,7 @@ on what == "diff" {
     rep i in 0..n {
         p := program()
         fwrite("fuzz-out/p.xa", p)
-        r1 := cmd([x, "run", "fuzz-out/p.xa"])
+        r1 := cmd([x, "run", "--interp", "fuzz-out/p.xa"])
         on r1[0] != 0 {
             on find(r1[2], "X04") < 0 {
                 bad <- bad + 1
