@@ -75,7 +75,14 @@ priv const D_PASS: u64 = 288
 priv const D_FAIL: u64 = 296
 // the lowest the stack may go (kavach: runaway recursion stops with an error, not a crash)
 priv const D_SLIM: u64 = 304
-priv const D_GLOBALS: u64 = 312
+// bach: where a stop inside it goes (rsp, rbp, the handler; 0 = no bach), and what stopped
+priv const D_BRSP: u64 = 312
+priv const D_BRBP: u64 = 320
+priv const D_BRES: u64 = 328
+priv const D_BLINE: u64 = 336
+priv const D_BMSG: u64 = 344
+priv const D_BCODE: u64 = 352
+priv const D_GLOBALS: u64 = 360
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
@@ -117,6 +124,10 @@ pub struct Gen {
     tests: bool,
     in_main: bool,
     cur_fn: str,
+    kut_file: u64,
+    // the bach handlers being written: the error's name and the slots of its line, message, code
+    bach_e: Vec<str>,
+    bach_sl: Vec<i64>,
     epi: u64,
     changed: bool,
     l_n2s: u64,
@@ -183,7 +194,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), fn_decl: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
-        cur_fn: "", epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
+        cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
@@ -254,6 +265,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     if nd.kind == "each" {
         for w in ["kut_chars", "kut_iter", "kosh_keys"] { out.insert(w.clone(), true) }
     }
+    if nd.kind == "bach" { out.insert("kut_code", true) }
     if nd.kind == "index" {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
@@ -465,7 +477,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let deep_ok = new_label(mut g.a)
     jcc(mut g.a, 0x3, deep_ok)
     let msg = rd_str(mut g.a, "too much recursion in '$nm'")
-    emit_fail(mut g, f.line, msg)
+    emit_fail(mut g, f.line, msg, "X0404")
     place(mut g.a, deep_ok)
     g.nslots = 0
     g.max_out = 32
@@ -1148,6 +1160,19 @@ pub fn emit_helpers(mut g: Gen) {
     set_frame(mut g.a, fe, 64)
     rbp_op(mut g.a, [0x48, 0x89], 1, -8)
     rbp_op(mut g.a, [0x48, 0x89], 2, -16)
+    // inside a bach: keep what stopped and go back to its handler, in the frame that ran it
+    let l_nobach = new_label(mut g.a)
+    rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, D_BRSP)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, l_nobach)
+    rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_BLINE)
+    rip_op(mut g.a, [0x48, 0x89], 2, SEC_DATA, D_BMSG)
+    rip_op(mut g.a, [0x4C, 0x89], 0, SEC_DATA, D_BCODE)
+    rip_op(mut g.a, [0x48, 0x8B], 4, SEC_DATA, D_BRSP)
+    rip_op(mut g.a, [0x48, 0x8B], 5, SEC_DATA, D_BRBP)
+    rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, D_BRES)
+    bs(mut g.a, [0xFF, 0xE0])
+    place(mut g.a, l_nobach)
     let l_fatal = new_label(mut g.a)
     rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, D_TRSP)
     bs(mut g.a, [0x48, 0x85, 0xC0])
@@ -1299,6 +1324,7 @@ pub fn emit_any_helpers(mut g: Gen) {
     call_imp(mut g.a, I_SPRINTF)
     place(mut g.a, u_out)
     bs(mut g.a, [0x8B, 0x4D, 0x20, 0x48, 0x8B, 0x55, 0xF8])
+    rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0300"))
     call_label(mut g.a, g.l_err)
 
     // a2s(box, quote) -> a new text: what say shows (quote = 1 inside a list: texts in quotes)
@@ -1983,14 +2009,145 @@ pub fn oom_check(mut g: Gen) {
     let ok = new_label(mut g.a)
     bs(mut g.a, [0x48, 0x85, 0xC0])
     jcc(mut g.a, 5, ok)
-    emit_fail(mut g, 0, g.m_oom)
+    emit_fail(mut g, 0, g.m_oom, "X0999")
     place(mut g.a, ok)
 }
 
-pub fn emit_fail(mut g: Gen, line: u64, msg: u64) {
+// bach { body } or e { handler }: a stop inside body (in it or in any memory it calls) goes to
+// the handler with e.code, e.line, e.msg, as xampl run does; bachs nest. What the stopped part held
+// is not let go (a little memory stays taken), which cannot change any answer.
+pub fn gen_bach(mut g: Gen, nd: Node) fails { XErr } {
+    if has_kind(g, nd.kids[0], "ret") { fail err(nd.line, "^ inside bach is not available in native builds yet (use xampl run)") }
+    let en = nd.text.clone()
+    if nd.kids.len() > 1 && en != "" && !err_fields_only(g, nd.kids[1], en) {
+        fail err(nd.line, "a bach error used other than as ${en}.code, ${en}.line, ${en}.msg is not available in native builds yet (use xampl run)")
+    }
+    let o_sp = new_slot(mut g)
+    let o_bp = new_slot(mut g)
+    let o_re = new_slot(mut g)
+    for (d, at) in [(o_sp, D_BRSP), (o_bp, D_BRBP), (o_re, D_BRES)] {
+        rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, at)
+        rbp_op(mut g.a, [0x48, 0x89], 0, d)
+    }
+    let l_catch = new_label(mut g.a)
+    let l_end = new_label(mut g.a)
+    rip_op(mut g.a, [0x48, 0x89], 4, SEC_DATA, D_BRSP)
+    rip_op(mut g.a, [0x48, 0x89], 5, SEC_DATA, D_BRBP)
+    bs(mut g.a, [0x48, 0x8D, 0x05])
+    rel_label(mut g.a, l_catch)
+    rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_BRES)
+    gen_stmt(mut g, nd.kids[0])?
+    bach_restore(mut g, o_sp, o_bp, o_re)
+    jmp(mut g.a, l_end)
+    place(mut g.a, l_catch)
+    bach_restore(mut g, o_sp, o_bp, o_re)
+    mir_reload(mut g)
+    if nd.kids.len() > 1 {
+        let sl = new_slot(mut g)
+        let sm = new_slot(mut g)
+        let sc = new_slot(mut g)
+        for (d, at) in [(sl, D_BLINE), (sm, D_BMSG), (sc, D_BCODE)] {
+            rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, at)
+            rbp_op(mut g.a, [0x48, 0x89], 0, d)
+        }
+        g.bach_e.push(en.clone())
+        g.bach_sl.push(sl)
+        gen_stmt(mut g, nd.kids[1])?
+        g.bach_e.truncate(g.bach_e.len() - 1)
+        g.bach_sl.truncate(g.bach_sl.len() - 1)
+    }
+    place(mut g.a, l_end)
+}
+
+pub fn bach_restore(mut g: Gen, o_sp: i64, o_bp: i64, o_re: i64) {
+    for (d, at) in [(o_sp, D_BRSP), (o_bp, D_BRBP), (o_re, D_BRES)] {
+        rbp_op(mut g.a, [0x48, 0x8B], 0, d)
+        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, at)
+    }
+}
+
+pub fn has_kind(g: Gen, n: u64, k: str) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == k { return true }
+    for c in nd.kids { if has_kind(g, c, k) { return true } }
+    false
+}
+
+// name en appears under n only as en.code / en.line / en.msg
+pub fn err_fields_only(g: Gen, n: u64, en: str) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "field" && g.nodes[nd.kids[0]].kind == "var" && g.nodes[nd.kids[0]].text == en {
+        return nd.text == "code" || nd.text == "line" || nd.text == "msg"
+    }
+    if nd.kind == "var" && nd.text == en { return false }
+    if (nd.kind == "let" || nd.kind == "assign") && nd.text == en { return false }
+    for c in nd.kids { if !err_fields_only(g, c, en) { return false } }
+    true
+}
+
+// which bach handler's error node n names (NONE when it names none)
+pub fn bach_err_at(g: Gen, n: u64) -> u64 {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "var" || g.bach_e.len() == 0 { return NONE }
+    let i = g.bach_e.len()
+    while i > 0 {
+        i -= 1
+        if g.bach_e[i] == nd.text { return i }
+    }
+    NONE
+}
+
+// e.line, e.msg, e.code of bach handler bi into xmm0
+pub fn bach_field(mut g: Gen, bi: u64, f: str, line: u64) -> u8 fails { XErr } {
+    let sl = g.bach_sl[bi]
+    let sm = sl - 8
+    let sc = sl - 16
+    if f == "line" {
+        rbp_op(mut g.a, [0x48, 0x8B], 0, sl)
+        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+        return TN
+    }
+    if f == "msg" {
+        text_of_cstr(mut g, sm)
+        return TS
+    }
+    if f != "code" { fail err(line, "a bach error has code, line and msg") }
+    let l_word = new_label(mut g.a)
+    let l_done = new_label(mut g.a)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sc)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, l_word)
+    text_of_cstr(mut g, sc)
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_word)
+    // stopped inside a std/kut.xa word: the code xampl run gives for its message
+    text_of_cstr(mut g, sm)
+    let st = new_slot(mut g)
+    movsd_store(mut g.a, 0, st)
+    call_mem(mut g, "kut_code", [TS], [st], line)?
+    place(mut g.a, l_done)
+    TS
+}
+
+// a new text (owner count 1) holding the C text whose address is in slot d, into xmm0
+pub fn text_of_cstr(mut g: Gen, d: i64) {
+    let st = new_slot(mut g)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+    call_imp(mut g.a, I_STRLEN)
+    bs(mut g.a, [0x48, 0x8D, 0x48, 0x01])
+    call_label(mut g.a, g.l_new)
+    rbp_op(mut g.a, [0x48, 0x89], 0, st)
+    bs(mut g.a, [0x48, 0x89, 0xC1])
+    rbp_op(mut g.a, [0x48, 0x8B], 2, d)
+    call_imp(mut g.a, I_STRCPY)
+    movsd_load(mut g.a, 0, st)
+}
+
+pub fn emit_fail(mut g: Gen, line: u64, msg: u64, code: str) {
     b1(mut g.a, 0xB9)
     d32(mut g.a, line_of(line).to_i64())
     rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, msg)
+    rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, code))
     call_label(mut g.a, g.l_err)
 }
 
@@ -2286,6 +2443,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             // a --test build would pass a broken promise silently: refused, so xampl test keeps it
             if g.tests { fail err(nd.line, "promises (pro ${nd.text}(..)) are not available in native builds yet with --test (xampl test keeps them)") }
         },
+        "bach" => gen_bach(mut g, nd)?,
         "test" => {
             if !g.in_main || g.sc_disp.len() != 1 {
                 fail err(nd.line, "test blocks must be at the top level")
@@ -2318,7 +2476,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             drop_x0(mut g, t)
             let l_ok = new_label(mut g.a)
             jtruthy(mut g, t, l_ok)
-            emit_fail(mut g, nd.line, g.m_assert)
+            emit_fail(mut g, nd.line, g.m_assert, "X0402")
             place(mut g.a, l_ok)
         },
         "expr" => {
@@ -2447,6 +2605,8 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             TK
         },
         "field" => {
+            let bi = bach_err_at(g, nd.kids[0])
+            if bi != NONE { return bach_field(mut g, bi, nd.text, nd.line)? }
             let tb = gen_expr(mut g, nd.kids[0])?
             if tb != TK && tb != TA && tb != TU {
                 fail err(nd.line, "'.${nd.text}' needs a kosh, not ${tname(tb)}")
@@ -2797,7 +2957,7 @@ pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool) {
         bs(mut g.a, [0x66, 0x0F, 0x57, 0xD2, 0x66, 0x0F, 0x2E, 0xCA])
         jcc(mut g.a, 0xA, l_ok)
         jcc(mut g.a, 5, l_ok)
-        emit_fail(mut g, line, g.m_divz)
+        emit_fail(mut g, line, g.m_divz, "X0400")
         place(mut g.a, l_ok)
     }
     if op == "/" {
@@ -2974,6 +3134,13 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             to_text(mut g, t)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2, 0xB9])
             d32(mut g.a, line_of(line).to_i64())
+            // a program's own dosh is X0700; one inside a std/kut.xa word has the code xampl run's
+            // word gives for that message (0 here: worked out from the message when asked)
+            if file_of(line) == g.kut_file && g.kut_file != 0 {
+                bs(mut g.a, [0x4D, 0x31, 0xC0])
+            } else {
+                rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0700"))
+            }
             call_label(mut g.a, g.l_err)
             return TV
         },
@@ -3081,7 +3248,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             // a sure value that is no kosh stops here, in xampl run's words (it was read as a
             // kosh and crashed)
             let what = if t == TL + TN { "tensor" } else if is_list(t) { "list" } else { tname(t) }
-            emit_fail(mut g, line, rd_str(mut g.a, "$name needs a kosh, not $what"))
+            emit_fail(mut g, line, rd_str(mut g.a, "$name needs a kosh, not $what"), "X0302")
             return TU
         }
         let tk = gen_expr(mut g, nd.kids[2])?
@@ -3459,7 +3626,7 @@ pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
     bs(mut g.a, [0x48, 0x3B, 0x01])
     jcc(mut g.a, 2, l_ok)
     place(mut g.a, l_bad)
-    emit_fail(mut g, line, g.m_index)
+    emit_fail(mut g, line, g.m_index, "X0401")
     place(mut g.a, l_ok)
 }
 
@@ -4100,12 +4267,22 @@ pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
     if gl && !g.g_off.contains(nd.text) { return false }
     let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
     if t != TS { return false }
+    // a top-level s can be changed by a memory a piece calls: then s must be read first (plain way)
+    if gl {
+        for pc in pieces { if reads_name_or_calls(g, pc, "") { return false } }
+    }
+    // every piece is worked out before s changes, so a stop part way leaves s as it was
     let k = pieces.len()
+    let ses: Vec<i64> = []
     for j in 0..k {
         let tr = gen_expr(mut g, pieces[k - 1 - j])?
         to_text(mut g, tr)
         let se = new_slot(mut g)
         movsd_store(mut g.a, 0, se)
+        ses.push(se)
+    }
+    for j in 0..k {
+        let se = ses[j]
         rbp_op(mut g.a, [0x48, 0x8B], 2, se)
         if gl {
             rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)

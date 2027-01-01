@@ -1132,3 +1132,49 @@ pro "val, json, unjson" {
     p := kut_unjson("{\"a\": [1, 2], \"b\": {\"c\": \"x\\u00e9\\n\"}, \"d\": null, \"e\": [true, \"s\"]}")
     ok p.a[1] == 2 && p.b.c == "xé\n" && p.d == nil && p.e[1] == "s" && kut_json(p) == json(p)
 }
+
+#: the error code of a stop message, the same as xampl run gives it (lang.blood code_for): what
+#: a native bach handler reads as e.code when the stop came from a word written here
+mem kut_code(m: str) -> str {
+    on find(m, "unexpected character") >= 0 { ^ "X0001" }
+    on find(m, "text never closed") >= 0 { ^ "X0002" }
+    on find(m, "bad number") >= 0 { ^ "X0003" }
+    on find(m, "cannot read") >= 0 { ^ "X0005" }
+    on find(m, "cannot find module") >= 0 { ^ "X0006" }
+    on find(m, "leaves the project: rem takes") >= 0 { ^ "X0007" }
+    on find(m, "block never closed") >= 0 { ^ "X0102" }
+    on find(m, "nested too deep (more than") >= 0 { ^ "X0107" }
+    on find(m, "needs a name in quotes") >= 0 || find(m, "needs a module path") >= 0 { ^ "X0103" }
+    on find(m, "must be defined at the top level, not inside") >= 0 { ^ "X0104" }
+    on find(m, "can be changed with <-") >= 0 { ^ "X0106" }
+    on find(m, "network:") >= 0 { ^ "X0800" }
+    on find(m, "unjson:") >= 0 { ^ "X0801" }
+    on find(m, "a kosh key is") >= 0 { ^ "X0100" }
+    on find(m, "expected") >= 0 { ^ "X0100" }
+    on find(m, "unexpected '") >= 0 { ^ "X0101" }
+    on find(m, "unknown name") >= 0 { ^ "X0200" }
+    on find(m, "never declared") >= 0 || find(m, "never kept") >= 0 { ^ "X0201" }
+    on find(m, "unknown function") >= 0 { ^ "X0202" }
+    on find(m, " takes ") >= 0 { ^ "X0203" }
+    on find(m, "is only allowed inside a mem") >= 0 { ^ "X0204" }
+    on find(m, "defined twice") >= 0 || find(m, "have the same condition") >= 0 { ^ "X0205" }
+    on find(m, "has no value named") >= 0 || find(m, "is given twice") >= 0 || find(m, "by role") >= 0 || find(m, "is missing value") >= 0 { ^ "X0206" }
+    on find(m, "take different numbers of values") >= 0 { ^ "X0207" }
+    on find(m, "sut block") >= 0 { ^ "X0105" }
+    on find(m, "not native yet") >= 0 { ^ "X0500" }
+    on find(m, "is a system word") >= 0 { ^ "X0303" }
+    on find(m, "no case of") >= 0 { ^ "X0406" }
+    on find(m, "ok got") >= 0 { ^ "X0402" }
+    on find(m, "not available in native") >= 0 || find(m, "not in native") >= 0 || find(m, "must be defined at the top") >= 0 || find(m, "must be at the top") >= 0 { ^ "X0500" }
+    on find(m, "should be") >= 0 || find(m, "elsewhere but") >= 0 || find(m, "gets nothing") >= 0 { ^ "X0300" }
+    on find(m, "is not a function") >= 0 || find(m, "only named functions") >= 0 { ^ "X0301" }
+    on find(m, "needs a kosh") >= 0 || find(m, "cannot change a part of") >= 0 || find(m, "has no parts inside") >= 0 { ^ "X0302" }
+    on find(m, "cannot use") >= 0 || find(m, "cannot negate") >= 0 || find(m, "sizes differ") >= 0 { ^ "X0302" }
+    on find(m, "division by zero") >= 0 { ^ "X0400" }
+    on find(m, "outside") >= 0 { ^ "X0401" }
+    on find(m, "assertion failed") >= 0 { ^ "X0402" }
+    on find(m, "loop ran") >= 0 { ^ "X0403" }
+    on find(m, "recursion") >= 0 { ^ "X0404" }
+    on find(m, "unknown format") >= 0 { ^ "X0405" }
+    ^ "X0999"
+}

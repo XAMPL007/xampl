@@ -1,0 +1,41 @@
+# 79: native bach: a stop inside it (in a memory it calls, runaway recursion, a std word, a nested
+# bach) goes to its handler with xampl run's code, line and message, and a text being joined onto
+# is left as it was; the answers must stay xampl run's
+#! native
+#! out [1, 9, 5]
+#! out deep X0404
+#! out 2 X0700 two 29
+#! out 3 X0400 division by zero 30
+#! out 1.666666666666666
+#! out inner in
+#! out outer out
+#! out uj X0801
+#! out end
+xs := [1]
+mem g2() -> num {
+    xs <- push(xs, 9)
+    ^ 5
+}
+xs <- push(xs, g2())
+say(xs)
+mem deep(n) { ^ deep(n + 1) + 1 }
+bach { say(deep(0)) } or e { say("deep", e.code) }
+mem inner(a) {
+    bach { ^ 1 / a } or e { say("never") }
+}
+s := 0
+rep i in 0..5 {
+    bach {
+        on i == 2 { dosh("two") }
+        s <- s + 10 / (i - 3)
+    } or err { say(i, err.code, err.msg, err.line) }
+}
+say(s)
+bach {
+    bach { dosh("in") } or e { say("inner", e.msg) }
+    dosh("out")
+} or e { say("outer", e.msg) }
+bach { x := unjson("{bad") } or e { say("uj", e.code) }
+bach { q := [1, 2]
+    z := q[7] }
+say("end")
