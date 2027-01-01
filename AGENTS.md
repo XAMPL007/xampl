@@ -36,10 +36,14 @@ Proof failures look like `  FAIL  <proof name>: line N: message`.
 ### JSON (`--json`)
 
 ```json
-check: {"ok":false,"errors":[{"code":"X0202","file":"a.xampl","line":3,"col":0,"message":"unknown function 'sy'","hint":"did you mean 'say'?"}]}
+check: {"ok":false,"errors":[{"code":"X0202","file":"a.xampl","line":3,"col":1,"message":"unknown function 'sy'","hint":"did you mean 'say'?"}]}
 run:   {"ok":true,"output":["line printed", "..."],"error":null}
 test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok":false,"error":{...}}],"error":null}
 ```
+
+Check mistakes name a column (from 1, in letters; 0 only where none is known yet): a quoted name's place, or the operator, sign
+or called memory it is about. A word from another language (`import print return if def while let
+try None ...`) gets Xampl's own way as its hint (`rem`, `say`, `^`, `on`, `mem`, `rep`, `:=`, `bach`, `nil`).
 
 ### Error codes
 

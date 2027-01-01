@@ -440,7 +440,8 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             if !c.in_mem && s.keep_at[g] != NO {
                 x.hint = "it is kept further down; move the := above this line"
             } else {
-                x.hint = suggest(s, c, g)
+                let fh = foreign_hint(sym_name(s, g))
+                x.hint = if fh != "" { fh } else { suggest(s, c, g) }
             }
             c.errs.push(x)
         }
@@ -459,7 +460,8 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
                 let ar = builtin_arity_id(g)
                 if ar == 0 {
                     let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown function '${sym_name(s, g)}'")
-                    x.hint = suggest(s, c, g)
+                    let fh = foreign_hint(sym_name(s, g))
+                    x.hint = if fh != "" { fh } else { suggest(s, c, g) }
                     c.errs.push(x)
                 } else if ar != 255 && (if ar == 100 { 0 } else { ar }) != nargs && !(sym_name(s, g) == "recv" && nargs == 2) && !(sym_name(s, g) == "sun" && nargs == 1) {
                     let want = if ar == 100 { 0 } else { ar }
@@ -594,6 +596,28 @@ pub fn ck_roles(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
 }
 
 // "did you mean 'x'?" for the closest known name (at most 1 edit per 3 letters); runs only on errors
+// a word other languages use, with Xampl's own way to say it (shown in place of a near name, which
+// would mislead: import is not port)
+pub fn foreign_hint(w: str) -> str {
+    match w {
+        "import" | "use" | "require" | "include" | "from" => "Xampl loads a module with rem \"path\" at the top",
+        "print" | "println" | "printf" | "echo" | "puts" | "console" => "Xampl writes a line with say(...)",
+        "return" => "Xampl gives a memory's result with ^ value",
+        "if" => "Xampl's if is on cond { ... } (or cond { ... } for else if, el { ... } for else)",
+        "else" | "elif" | "elsif" => "Xampl's else is el { ... }, else if is or cond { ... }",
+        "def" | "fn" | "func" | "function" | "fun" | "proc" => "Xampl makes a function with mem name(a, b) { ... }",
+        "while" | "loop" => "Xampl loops with rep cond { ... } (while) or rep i in 0..n { ... }",
+        "for" | "foreach" => "Xampl loops with rep x in xs { ... } or rep i in 0..n { ... }",
+        "let" | "var" | "const" | "val" | "auto" => "Xampl keeps a new value with name := value (change it with <-)",
+        "try" | "catch" | "except" | "rescue" => "Xampl catches a stop with bach { ... } or e { ... }",
+        "null" | "None" | "undefined" | "nullptr" => "Xampl's nothing is nil",
+        "True" | "TRUE" => "Xampl writes true", "False" | "FALSE" => "Xampl writes false",
+        "assert" => "Xampl checks with ok(cond)",
+        "and" => "Xampl's and is &&", "not" => "Xampl's not is !",
+        _ => "",
+    }
+}
+
 pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
     let name = sym_name(s, g)
     let best = ""

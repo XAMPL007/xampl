@@ -33,6 +33,10 @@ fwrite(f, "mem f(n: num) -> num { ^ n }\nsay(1, f(\"a\"))\n")
 r <- cmd([x, "check", "--json", f])
 e <- unjson(r[1]).errors
 check("check: a value of the wrong kind for a parameter has the memory's column", len(e) == 1 && e[0].col == 8)
+fwrite(f, "import \"std/nn\"\nprint(1)\n")
+r <- cmd([x, "check", "--json", f])
+e <- unjson(r[1]).errors
+check("check: words of other languages get Xampl's own way as the hint", len(e) == 2 && "rem" in e[0].hint && "say" in e[1].hint)
 cmd(["cmd", "/c", "rmdir", "/s", "/q", "cols-out"])
-say("tests: " + (7 - fails) + " passed, " + fails + " failed")
+say("tests: " + (8 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
