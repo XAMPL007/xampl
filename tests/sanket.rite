@@ -1,0 +1,81 @@
+# tests/sanket.rite: Sanket (std/sanket, invent 13) on every source file of the repo: the dense
+# form goes back to exactly the same tokens (kind and text, notes left out) with the same line
+# breaks between them, as the Blood reader reads them; and it is smaller
+rem "std/sanket"
+rem "std/fs"
+
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := env("XAMPL_EXE")
+on x == "" { x <- "bin/xampl.exe" }
+d := "sanket-out"
+on !exists(d) { nest(d) }
+
+#: the tokens of file p as "kind text" lines, each marked when it starts a new line (notes out)
+mem toks(p: str) {
+    r := cmd([x, "tokens", p])
+    on r[0] != 0 { ^ nil }
+    t := fread(p)
+    out := []
+    pl := 0 - 1
+    rep l in lines(r[1]) {
+        f := split(l, " ")
+        on len(f) == 4 && f[0] != "4" {
+            k := val(f[0])
+            a := val(f[1])
+            b := val(f[2])
+            on k == 2 {
+                a <- a - 1
+                b <- b + 1
+            }
+            ln := val(f[3])
+            mark := " "
+            on ln != pl { mark <- "|" }
+            out <- push(out, mark + f[0] + " " + cut(t, a, b))
+            pl <- ln
+        }
+    }
+    ^ out
+}
+
+all := []
+rep dd in ["std", "tools", "tests", "examples", "conformance"] {
+    rep p in fs_walk(dd) {
+        on ends(p, ".xa") || ends(p, ".xampl") || ends(p, ".rite") || ends(p, ".halo") { all <- push(all, p) }
+    }
+}
+same := 0
+read := 0
+big := 0
+small := 0
+bad := []
+i := 0
+rep p in all {
+    t := fread(p)
+    s := sanket(t)
+    on s != nil {
+        read <- read + 1
+        back := d + "/b" + i + ".xa"
+        i <- i + 1
+        fwrite(back, sanket_back(s))
+        a := toks(p)
+        b := toks(back)
+        on a != nil && a == b {
+            same <- same + 1
+            big <- big + len(t)
+            small <- small + len(s)
+        } el { bad <- push(bad, p) }
+    }
+}
+rep p in bad { say("    not the same: " + p) }
+check("every file that reads goes there and back (" + same + " of " + read + " files)", same == read && read > 90)
+check("smaller: " + small + " of " + big + " bytes (" + round(100 * small / big) + "%)", small < big * 0.8)
+
+say("tests: " + (2 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

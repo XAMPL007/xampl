@@ -1,0 +1,22 @@
+# tools/sanket.rite: `xampl sanket FILE [--back]` (invent 13). Prints the dense machine form of
+# FILE (std/sanket), or with --back turns a dense form in FILE back into source.
+rem "std/sanket"
+
+back := "--back" in args()
+files := []
+rep a in args() { on a != "--back" { files <- push(files, a) } }
+on len(files) != 1 || !exists(files[0]) {
+    say("use: xampl sanket FILE [--back]")
+    bye(2)
+}
+t := fread(files[0])
+on back {
+    say(sanket_back(t))
+} el {
+    s := sanket(t)
+    on s == nil {
+        say("sanket: " + files[0] + " does not read (run xampl check)")
+        bye(1)
+    }
+    say(cut(s, 0, len(s) - 1))
+}
