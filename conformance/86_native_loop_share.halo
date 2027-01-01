@@ -1,0 +1,51 @@
+# 86: a loop name the body never changes shares the counter's register; number locals a loop
+# adds to stay in registers across calls (which may use every register), stops and catches
+#! native
+#! out 45 285 10
+#! out 0 2 4 6 8 10
+#! out 21 3
+#! out caught 47 6
+mem sq(x: num) -> num {
+    s := 0
+    rep i in 0..x { s <- s + 1 }
+    ^ s * s / x
+}
+a := 0
+b := 0
+n := 0
+rep i in 0..10 {
+    a <- a + i
+    b <- b + sq(i + 1) * i / (i + 1) * i
+    n <- n + 1
+}
+say(a, b, n)
+mem evens() -> str {
+    out := ""
+    rep i in 0..6 {
+        j := i * 2
+        out <- out + j
+        on i < 5 { out <- out + " " }
+    }
+    ^ out
+}
+say(evens())
+mem walk() -> num {
+    t := 0
+    rep i in 0..7 { t <- t + i }
+    k := 0
+    rep i in 0..3 {
+        rep i in 0..1 { k <- k + 1 }
+    }
+    say(t, k)
+    ^ 0
+}
+walk()
+mem risky() -> num {
+    got := 0
+    xs := [1, 2, 3]
+    bach {
+        rep i in 0..5 { got <- got + xs[i] }
+    } or e { say("caught", e.line, got) }
+    ^ got
+}
+risky()

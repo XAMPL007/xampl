@@ -568,8 +568,16 @@ pub fn mirror_globals(mut g: Gen, body: u64) {
     set_names(g, body, mut ns)
     for nm in ns {
         if g.a.mir_d.len() >= 8 { return }
-        let (_d, _t, depth) = lookup_local(g, nm)
-        if depth != NONE { continue }
+        let (d, t, depth) = lookup_local(g, nm)
+        if depth != NONE {
+            // a number local made before the loop (t <- t + ...): its slot kept in a register
+            // too, so the chain of adds never waits on memory
+            if t == TN && mir_of(g.a, d) == NONE {
+                g.a.mir_d.push(d)
+                mir_load(mut g, g.a.mir_d.len() - 1)
+            }
+            continue
+        }
         if (g.g_ty.lookup(nm) ?? TU) != TN { continue }
         if g.g_off.lookup(nm) is .Some(off) {
             let key = GMIR + off.to_i64()
@@ -2431,8 +2439,10 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let se = new_slot(mut g)
             if g.a.mir_d.len() < 8 { g.a.mir_d.push(se) }
             movsd_store(mut g.a, 0, se)
-            let si = new_slot(mut g)
-            if g.a.mir_d.len() < 8 && !name_changed(g, nd.kids[2], nd.text) { g.a.mir_d.push(si) }
+            // a loop name the body never changes is the counter itself (the counter moves on only
+            // after the body): one slot and one register for both
+            let same_ct = !name_changed(g, nd.kids[2], nd.text)
+            let si = if same_ct { sc } else { new_slot(mut g) }
             mirror_globals(mut g, nd.kids[2])
             let top = g.sc_disp.len() - 1
             g.sc_disp[top].insert(nd.text.clone(), si)
@@ -2443,7 +2453,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             movsd_load(mut g.a, 0, sc)
             sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
             jcc(mut g.a, 3, l_end)
-            movsd_store(mut g.a, 0, si)
+            if !same_ct { movsd_store(mut g.a, 0, si) }
             gen_stmt(mut g, nd.kids[2])?
             movsd_load(mut g.a, 0, sc)
             sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
