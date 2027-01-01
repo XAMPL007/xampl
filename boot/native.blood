@@ -2536,6 +2536,8 @@ pub fn kut_what(g: Gen, name: str, i: u64) -> str {
         "trim" => ["trim's text", ""],
         "lines" => ["lines' text", ""],
         "low" => ["low's text", ""],
+        "kut_val" => ["val's text", ""],
+        "kut_unjson" => ["unjson's text", ""],
         "zeros" => ["zeros's value", ""],
         "guptbytes" => ["guptbytes' count", ""],
         _ => ["", ""],

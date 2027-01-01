@@ -1,0 +1,18 @@
+# 115: val and unjson (std/kut.xa kut_val, kut_unjson) on a value that is no text stop natively in
+# xampl run's words (found by tools/fuzz.rite)
+#! native
+#! out X0300 val's text should be text but is num
+#! out X0300 unjson's text should be text but is num
+#! out X0300 val's text should be text but is nil
+#! out X0300 unjson's text should be text but is nil
+#! out 12
+#! out 12
+#! out nil
+#! out [1]
+#! out X0300 val's text should be text but is bool
+#! out X0300 unjson's text should be text but is bool
+xs := [1, nil, "12", "[1]", true]
+rep i in 0..5 {
+    bach { say(val(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(unjson(xs[i])) } or e { say(e.code, e.msg) }
+}
