@@ -47,6 +47,9 @@ fwrite(w + "/mem.xa", "mem tag(s: str, i: num) -> str {\n    t := s + i\n    on 
 # calls: the interpreter's memory calls, 300000 of them, run with --interp (down calls itself once,
 # so it is not a memory that remembers)
 fwrite(w + "/calls.xa", "mem down(n) {\n    on n == 0 { ^ 0 }\n    ^ down(n - 1) + 1\n}\nt := 0\nrep i in 0..1500 { t <- t + down(200) }\nsay(t)\n")
+# fibp: native fib(32) that cannot be remembered (it reads a top-level value): plain calls,
+# compares and arithmetic in registers (mend 4)
+fwrite(w + "/fibp.xa", "k := 2\nmem fib(n: num) -> num {\n    on n < k { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(32))\n")
 # cases: a memory with fixed-value cases, chosen on every call (run with --interp)
 fwrite(w + "/cases.xa", "mem fib(0) {\n    ^ 0\n}\nmem fib(1) {\n    ^ 1\n}\nmem fib(n) {\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(25))\n")
 # index: reading name[key] from a kosh and a list of 5000 (the value is read where it lies)
@@ -117,6 +120,7 @@ mem ab_ms(k: str, e: str, t: str, dir: str) -> num {
     }
     on k == "same" { ^ cmd([e, "check", big])[3] }
     on k == "fib" { ^ cmd([w + "/fib_" + t + ".exe"])[3] }
+    on k == "fibp" { ^ cmd([w + "/fibp_" + t + ".exe"])[3] }
     on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa", "--interp"])[3] }
     on k == "calls" { ^ cmd([e, "run", w + "/calls.xa", "--interp"])[3] }
     on k == "cases" { ^ cmd([e, "run", w + "/cases.xa", "--interp"])[3] }
@@ -155,13 +159,15 @@ on "--ab" in args() {
     rep e in [[old, "o"], [newx, "n"]] {
         cmd([e[0], "build", w + "/fib.xa", "-o", w + "/fib_" + e[1] + ".exe"])
         cmd([e[0], "build", w + "/mem.xa", "-o", w + "/mem_" + e[1] + ".exe"])
+        cmd([e[0], "build", w + "/fibp.xa", "-o", w + "/fibp_" + e[1] + ".exe"])
+        cmd([w + "/fibp_" + e[1] + ".exe"])
         cmd([w + "/fib_" + e[1] + ".exe"])
         cmd([w + "/mem_" + e[1] + ".exe"])
     }
     cmd([old, "check", big])
     cmd([newx, "check", big])
     fail := false
-    rep k in ["read", "same", "fib", "powmod", "calls", "cases", "index", "suite"] {
+    rep k in ["read", "same", "fib", "fibp", "powmod", "calls", "cases", "index", "suite"] {
         bo := 1000000
         bn := 1000000
         rep j in 0..3 {
