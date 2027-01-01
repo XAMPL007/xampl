@@ -102,6 +102,12 @@ pub struct Env {
     vn: Vec<u64>,
     vv: Vec<Val>,
     marks: Vec<u64>,
+    // per node, worked out once: a number for its kind (KC_*), its operator (op_code) and the
+    // number of its name (names: every node text -> that number), so the hot path compares numbers
+    kc: Vec<u8>,
+    oc: Vec<u8>,
+    nid: Vec<u64>,
+    names: Map<str, u64>,
     frames: Vec<u64>,
     fns: Map<str, u64>,
     out: str,
@@ -269,7 +275,19 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("EPS", Val.Num(std.f64.EPSILON))
     g.insert("both", Val.Kot(KOT_BOTH))
     g.insert("none", Val.Kot(KOT_NONE))
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    let kc: Vec<u8> = []
+    let oc: Vec<u8> = []
+    let nid: Vec<u64> = []
+    let names: Map<str, u64> = Map.new()
+    for nd in nodes {
+        kc.push(kind_code(nd.kind))
+        oc.push(if nd.kind == "bin" { op_code(nd.text) } else { 0 })
+        let o: Option<u64> = names.lookup(nd.text)
+        let id = o ?? names.len()
+        if id == names.len() { names.insert(nd.text.clone(), id) }
+        nid.push(id)
+    }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
@@ -284,6 +302,34 @@ pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, 
 }
 
 pub const GLOB: u64 = 9223372036854775808
+
+pub const KC_NUM: u8 = 1
+pub const KC_VAR: u8 = 2
+pub const KC_BIN: u8 = 3
+pub const KC_CALL: u8 = 4
+pub const KC_BLOCK: u8 = 10
+pub const KC_EXPR: u8 = 11
+pub const KC_RET: u8 = 12
+pub const KC_IF: u8 = 13
+pub const KC_WHILE: u8 = 14
+pub const KC_ASSIGN: u8 = 15
+pub const KC_LET: u8 = 16
+
+pub fn kind_code(k: str) -> u8 {
+    match k { "num" => KC_NUM, "var" => KC_VAR, "bin" => KC_BIN, "call" => KC_CALL, "block" => KC_BLOCK,
+        "expr" => KC_EXPR, "ret" => KC_RET, "if" => KC_IF, "while" => KC_WHILE, "assign" => KC_ASSIGN,
+        "let" => KC_LET, _ => 0 }
+}
+
+// the kind number of node n (0 for kinds the hot path does not take, and for nodes made later)
+pub fn kc_at(e: Env, n: u64) -> u8 { if n < e.kc.len() { e.kc[n] } else { 0 } }
+
+// the name number of node n's text (NO when no node has that text)
+pub fn nid_at(e: Env, n: u64) -> u64 {
+    if n < e.nid.len() { return e.nid[n] }
+    let o: Option<u64> = e.names.lookup(e.nodes[n].text)
+    o ?? NO
+}
 
 pub fn nscopes(e: Env) -> u64 { e.marks.len() + 1 }
 
@@ -302,13 +348,23 @@ pub fn scope_cut(mut e: Env, ns: u64) {
 
 // where name is, as seen from the running memory: a place on the flat stack, GLOB, or NO
 pub fn find(e: Env, name: str) -> u64 {
-    let base = e.frames[e.frames.len() - 1]
-    let lo = if base == 0 { 0 } else { e.marks[base - 1] }
-    let p = e.vn.len()
-    while p > lo {
-        p -= 1
-        let k = e.vn[p]
-        if k != NO && e.nodes[k].text == name { return p }
+    let o: Option<u64> = e.names.lookup(name)
+    find_id(e, o ?? NO, name)
+}
+
+// find for the name of node n (no text compared on the stack)
+pub fn find_at(e: Env, n: u64) -> u64 { find_id(e, nid_at(e, n), e.nodes[n].text) }
+
+pub fn find_id(e: Env, id: u64, name: str) -> u64 {
+    if id != NO {
+        let base = e.frames[e.frames.len() - 1]
+        let lo = if base == 0 { 0 } else { e.marks[base - 1] }
+        let p = e.vn.len()
+        while p > lo {
+            p -= 1
+            let k = e.vn[p]
+            if k != NO && nid_at(e, k) == id { return p }
+        }
     }
     if e.glob.contains(name) { return GLOB }
     NO
@@ -322,9 +378,10 @@ pub fn define(mut e: Env, nn: u64, move v: Val) {
         return
     }
     let lo = e.marks[e.marks.len() - 1]
+    let id = nid_at(e, nn)
     for p in lo..e.vn.len() {
         let k = e.vn[p]
-        if k != NO && e.nodes[k].text == e.nodes[nn].text {
+        if k != NO && nid_at(e, k) == id {
             e.vv[p] = v
             return
         }
@@ -347,6 +404,17 @@ pub fn slot_put(mut e: Env, p: u64, name: str, move v: Val) {
     e.vv[p] = v
 }
 
+// get_var for a name node n (its name number found once, at the start)
+pub fn get_var_at(e: Env, n: u64) -> Val fails { XErr } {
+    let p = find_at(e, n)
+    if p == GLOB {
+        if e.glob.lookup(e.nodes[n].text) is .Some(v) { return v }
+    } else if p != NO {
+        return e.vv[p].clone()
+    }
+    get_var(e, e.nodes[n].text, e.nodes[n].line)?
+}
+
 pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
     let p = find(e, name)
     if p == GLOB {
@@ -361,7 +429,7 @@ pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
 // push_self for node n, read in place
 pub fn push_self_at(e: Env, n: u64) -> bool {
     let c = e.nodes[n].kids[0]
-    if e.nodes[c].kind != "call" || e.nodes[c].kids.len() != 3 { return false }
+    if kc_at(e, c) != KC_CALL || e.nodes[c].kids.len() != 3 { return false }
     let f = e.nodes[c].kids[0]
     let a = e.nodes[c].kids[1]
     e.nodes[f].kind == "var" && e.nodes[f].text == "push" && !e.fns.contains("push") && e.nodes[a].kind == "var" && e.nodes[a].text == e.nodes[n].text
@@ -512,22 +580,23 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, 
 
 pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     // the common statements are read in place (no copy of the node)
-    if e.nodes[n].kind == "block" { return run_block(mut e, n)? }
-    if e.nodes[n].kind == "expr" {
+    let kc = kc_at(e, n)
+    if kc == KC_BLOCK { return run_block(mut e, n)? }
+    if kc == KC_EXPR {
         eval(mut e, e.nodes[n].kids[0])?
         return Flow.Next
     }
-    if e.nodes[n].kind == "ret" {
+    if kc == KC_RET {
         if e.nodes[n].kids.len() == 0 { return Flow.Ret(Val.Nil) }
         return Flow.Ret(eval(mut e, e.nodes[n].kids[0])?)
     }
-    if e.nodes[n].kind == "if" {
+    if kc == KC_IF {
         let c = e.nodes[n].kids[0]
         if truthy(eval(mut e, c)?) { return exec(mut e, e.nodes[n].kids[1])? }
         if e.nodes[n].kids.len() > 2 { return exec(mut e, e.nodes[n].kids[2])? }
         return Flow.Next
     }
-    if e.nodes[n].kind == "while" {
+    if kc == KC_WHILE {
         let c = e.nodes[n].kids[0]
         let body = e.nodes[n].kids[1]
         let guard: u64 = 0
@@ -539,17 +608,24 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.s
             if guard > 100_000_000 { fail err(e.nodes[n].line, "loop ran 100 million times; stopped") }
         }
     }
-    if e.nodes[n].kind == "assign" && !push_self_at(e, n) {
+    if kc == KC_ASSIGN && !push_self_at(e, n) {
         let v = eval(mut e, e.nodes[n].kids[0])?
-        set_var(mut e, e.nodes[n].text, v, e.nodes[n].line)?
+        let p = find_at(e, n)
+        if p == NO { fail err(e.nodes[n].line, "'${e.nodes[n].text}' was never kept (use :=)") }
+        slot_put(mut e, p, e.nodes[n].text, v)
         return Flow.Next
     }
-    if e.nodes[n].kind == "let" {
+    if kc == KC_LET {
         let v = eval(mut e, e.nodes[n].kids[0])?
         if e.nodes[n].ty != "" { check_type(e.nodes[n].ty, v.clone(), "'${e.nodes[n].text}'", e.nodes[n].line)? }
         define(mut e, n, v)
         return Flow.Next
     }
+    exec_full(mut e, n)?
+}
+
+// every other statement (kept apart so the hot exec above stays small)
+pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "block" => run_block(mut e, n)?,
@@ -791,10 +867,11 @@ pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
 
 pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     // the common nodes are read in place: no copy of the node, nothing made on the heap
-    if e.nodes[n].kind == "num" { return Val.Num(e.nodes[n].num) }
-    if e.nodes[n].kind == "var" { return get_var(e, e.nodes[n].text, e.nodes[n].line)? }
-    if e.nodes[n].kind == "bin" {
-        let oc = op_code(e.nodes[n].text)
+    let kc = kc_at(e, n)
+    if kc == KC_NUM { return Val.Num(e.nodes[n].num) }
+    if kc == KC_VAR { return get_var_at(e, n)? }
+    if kc == KC_BIN {
+        let oc = e.oc[n]
         if oc != 0 {
             let l = e.nodes[n].kids[0]
             let r = e.nodes[n].kids[1]
@@ -809,16 +886,24 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sy
                     if oc == 9 { return Val.Flag(x >= y) }
                     if oc == 10 { return Val.Flag(x == y) }
                     if oc == 11 { return Val.Flag(x != y) }
+                    if oc == 1 { return Val.Num(x + y) }
+                    if oc == 2 { return Val.Num(x - y) }
+                    if oc == 3 { return Val.Num(x * y) }
                     return Val.Num(arith(op_name(oc), x, y, line)?)
                 }
             }
             return binop_vals(op_name(oc), a, b, line)?
         }
     }
-    if e.nodes[n].kind == "call" {
+    if kc == KC_CALL {
         let q = call_quick(mut e, n)?
         if q is .Some(v) { return v }
     }
+    eval_full(mut e, n)?
+}
+
+// every other node (kept apart so the hot eval above stays small)
+pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "num" => Val.Num(nd.num),
@@ -930,7 +1015,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.
     let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
     let first = fo ?? { return .None }
     // a name kept in a scope hides the memory; cases and roles take the full way
-    if find(e, e.nodes[c].text) != NO { return .None }
+    if find_at(e, c) != NO { return .None }
     // more than one case: the full way chooses among them (a memory is listed once per time its
     // line was run, so the same node can be there twice)
     let cs: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[c].text)
