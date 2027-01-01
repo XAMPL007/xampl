@@ -188,6 +188,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
     }
     // collect functions (memories brought in from std/kut.xa only when something calls them)
     drop_unused(mut g, root)
+    lower_cases(mut g, root)?
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -3104,6 +3105,202 @@ pub fn gen_in(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     }
     if is_list(ts) || ts == TU { return call_mem(mut g, "kut_in", [tx, ts], [sx, ss], line)? }
     fail err(line, "in needs a range a..b, a list, a kosh, a tensor or a text on its right, not ${tname(ts)}")
+}
+
+// ---------------------------------------------------------------- memory cases
+// A memory with several cases, fixed values or guards becomes plain memories: each case its own
+// memory (name·caseN, a fixed value's place gets a hidden name), each case's guards a memory that
+// says yes or no (name·guardN), and under the name itself a memory that tries the cases in the
+// order xampl run tries them (the most specific first; among equals the later one): every fixed
+// value of a case is checked, then its guards, and the first case that fits is called.
+pub fn lower_cases(mut g: Gen, root: u64) fails { XErr } {
+    let top = g.nodes[root].kids.clone()
+    let names: Vec<str> = []
+    let groups: Map<str, Vec<u64>> = Map.new()
+    for k in top {
+        if g.nodes[k].kind == "fn" {
+            let nm = g.nodes[k].text.clone()
+            let l: Vec<u64> = groups.lookup(nm) ?? []
+            if l.len() == 0 { names.push(nm.clone()) }
+            l.push(k)
+            groups.insert(nm.clone(), l)
+        }
+    }
+    let gone: Map<u64, bool> = Map.new()
+    let extra: Vec<u64> = []
+    for nm in names {
+        let cs: Vec<u64> = groups.lookup(nm) ?? []
+        let special = cs.len() > 1
+        for c in cs {
+            for i in 0..g.nodes[c].kids.len() - 1 {
+                let p = g.nodes[c].kids[i]
+                if g.nodes[p].kind == "guard" || g.nodes[p].kids.len() > 0 { special = true }
+            }
+        }
+        if !special { continue }
+        let line = g.nodes[cs[0]].line
+        let np = case_params(g, cs[0])
+        for c in cs {
+            if case_params(g, c) != np { fail err(g.nodes[c].line, "the cases of '$nm' take different numbers of values: not native yet, use xampl run") }
+        }
+        // xampl run's order: from the last case to the first, most specific first (stable)
+        let order: Vec<u64> = []
+        let sc: Vec<u64> = []
+        let i = cs.len()
+        while i > 0 {
+            i -= 1
+            order.push(i)
+            sc.push(case_rank(g, cs[i]))
+            let at = order.len() - 1
+            while at > 0 && sc[at - 1] < sc[at] {
+                let t = sc[at - 1]
+                sc[at - 1] = sc[at]
+                sc[at] = t
+                let u = order[at - 1]
+                order[at - 1] = order[at]
+                order[at] = u
+                at -= 1
+            }
+        }
+        // the dispatcher's values: hidden names
+        let dps: Vec<u64> = []
+        let args: Vec<u64> = []
+        for j in 0..np {
+            dps.push(mk_node(mut g, "param", " a$j", [], line))
+        }
+        let body: Vec<u64> = []
+        body.push(mk_node(mut g, "let", " g", [mk_num(mut g, 1.0, line)], line))
+        for ci in order {
+            let c = cs[ci]
+            // the case as a plain memory, and its guards as a yes/no memory
+            let cps: Vec<u64> = []
+            let guards: Vec<u64> = []
+            let fits: Vec<u64> = []
+            let pi: u64 = 0
+            for kk in 0..g.nodes[c].kids.len() - 1 {
+                let p = g.nodes[c].kids[kk]
+                if g.nodes[p].kind == "guard" {
+                    guards.push(g.nodes[p].kids[0])
+                } else {
+                    if g.nodes[p].kids.len() > 0 {
+                        cps.push(mk_node(mut g, "param", " p$pi", [], line))
+                        let pv = g.nodes[p].kids[0]
+                        fits.push(fit_node(mut g, pv, " a$pi", line))
+                    } else {
+                        let pt = g.nodes[p].text.clone()
+                        let q = mk_node(mut g, "param", pt, [], line)
+                        g.nodes[q].ty = g.nodes[p].ty.clone()
+                        cps.push(q)
+                    }
+                    pi += 1
+                }
+            }
+            let cbody = g.nodes[c].kids[g.nodes[c].kids.len() - 1]
+            let ck = cps.clone()
+            ck.push(cbody)
+            let cn = mk_node(mut g, "fn", "$nm·case$ci", ck, g.nodes[c].line)
+            g.nodes[cn].ty = g.nodes[c].ty.clone()
+            extra.push(cn)
+            // g <- 1, then each fixed value that does not fit makes it 0 (all are checked)
+            body.push(mk_node(mut g, "assign", " g", [mk_num(mut g, 1.0, line)], line))
+            for f in fits {
+                let nf = mk_node(mut g, "un", "!", [f], line)
+                let z = mk_node(mut g, "assign", " g", [mk_num(mut g, 0.0, line)], line)
+                body.push(mk_node(mut g, "if", "", [nf, mk_node(mut g, "block", "", [z], line)], line))
+            }
+            let call_case = mk_call(mut g, "$nm·case$ci", np, line)
+            let give = mk_node(mut g, "ret", "", [call_case], line)
+            let inner = mk_node(mut g, "block", "", [give], line)
+            if guards.len() > 0 {
+                // the guards: every one is worked out, all must say yes
+                let gps: Vec<u64> = []
+                for q in cps {
+                    let qt = g.nodes[q].text.clone()
+                    gps.push(mk_node(mut g, "param", qt, [], line))
+                }
+                let gb: Vec<u64> = []
+                gb.push(mk_node(mut g, "let", " ok", [mk_num(mut g, 1.0, line)], line))
+                for gd in guards {
+                    let ng = mk_node(mut g, "un", "!", [gd], line)
+                    let z = mk_node(mut g, "assign", " ok", [mk_num(mut g, 0.0, line)], line)
+                    gb.push(mk_node(mut g, "if", "", [ng, mk_node(mut g, "block", "", [z], line)], line))
+                }
+                let okv = mk_node(mut g, "var", " ok", [], line)
+                let one = mk_num(mut g, 1.0, line)
+                gb.push(mk_node(mut g, "ret", "", [mk_node(mut g, "bin", "==", [okv, one], line)], line))
+                let gk = gps.clone()
+                gk.push(mk_node(mut g, "block", "", gb, line))
+                extra.push(mk_node(mut g, "fn", "$nm·guard$ci", gk, line))
+                let gcall = mk_call(mut g, "$nm·guard$ci", np, line)
+                inner = mk_node(mut g, "block", "", [mk_node(mut g, "if", "", [gcall, inner], line)], line)
+            }
+            let gv = mk_node(mut g, "var", " g", [], line)
+            let one = mk_num(mut g, 1.0, line)
+            body.push(mk_node(mut g, "if", "", [mk_node(mut g, "bin", "==", [gv, one], line), inner], line))
+            gone.insert(c, true)
+        }
+        let msg = mk_node(mut g, "str", "no case of '$nm' fits these values", [], line)
+        let dosh = mk_node(mut g, "call", "", [mk_node(mut g, "var", "dosh", [], line), msg], line)
+        body.push(mk_node(mut g, "expr", "", [dosh], line))
+        let dk = dps.clone()
+        dk.push(mk_node(mut g, "block", "", body, line))
+        extra.push(mk_node(mut g, "fn", nm, dk, line))
+    }
+    if extra.len() == 0 { return }
+    let kept: Vec<u64> = []
+    for k in top { if !gone.contains(k) { kept.push(k) } }
+    for k in extra { kept.push(k) }
+    g.nodes[root].kids = kept
+}
+
+// the number of values a case takes
+pub fn case_params(g: Gen, c: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..g.nodes[c].kids.len() - 1 { if g.nodes[g.nodes[c].kids[i]].kind == "param" { n += 1 } }
+    n
+}
+
+// how specific a case is (xampl run's case_score): a guard 2 per && part, a range 3, a fixed value 4
+pub fn case_rank(g: Gen, c: u64) -> u64 {
+    let s: u64 = 0
+    for i in 0..g.nodes[c].kids.len() - 1 {
+        let k = g.nodes[c].kids[i]
+        if g.nodes[k].kind == "guard" { s += 2 * and_parts(g, g.nodes[k].kids[0]) }
+        if g.nodes[k].kind == "param" && g.nodes[k].kids.len() > 0 {
+            s += if g.nodes[g.nodes[k].kids[0]].kind == "range" { 3 } else { 4 }
+        }
+    }
+    s
+}
+
+pub fn and_parts(g: Gen, n: u64) -> u64 {
+    if g.nodes[n].kind == "bin" && g.nodes[n].text == "&&" { return and_parts(g, g.nodes[n].kids[0]) + and_parts(g, g.nodes[n].kids[1]) }
+    1
+}
+
+// does the value named v fit the fixed value or range at node p
+pub fn fit_node(mut g: Gen, p: u64, v: str, line: u64) -> u64 {
+    if g.nodes[p].kind == "range" {
+        let lo = g.nodes[p].kids[0]
+        let hi = g.nodes[p].kids[1]
+        let a = mk_node(mut g, "bin", ">=", [mk_node(mut g, "var", v, [], line), lo], line)
+        let b = mk_node(mut g, "bin", "<", [mk_node(mut g, "var", v, [], line), hi], line)
+        return mk_node(mut g, "bin", "&&", [a, b], line)
+    }
+    mk_node(mut g, "bin", "==", [mk_node(mut g, "var", v, [], line), p], line)
+}
+
+pub fn mk_num(mut g: Gen, x: f64, line: u64) -> u64 {
+    let n = mk_node(mut g, "num", "", [], line)
+    g.nodes[n].num = x
+    n
+}
+
+// name( a0, a1, ...): a call with the dispatcher's values
+pub fn mk_call(mut g: Gen, name: str, np: u64, line: u64) -> u64 {
+    let ks: Vec<u64> = [mk_node(mut g, "var", name, [], line)]
+    for j in 0..np { ks.push(mk_node(mut g, "var", " a$j", [], line)) }
+    mk_node(mut g, "call", "", ks, line)
 }
 
 pub fn mk_node(mut g: Gen, kind: str, text: str, kids: Vec<u64>, line: u64) -> u64 {
