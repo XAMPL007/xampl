@@ -151,6 +151,8 @@ pub struct Gen {
     bach_e: Vec<str>,
     bach_sl: Vec<i64>,
     epi: u64,
+    // the epilogue is only leave; ret (no remembering): a ^ returns right where it is
+    epi_plain: bool,
     changed: bool,
     l_n2s: u64,
     l_inc: u64,
@@ -226,7 +228,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), fn_decl: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
         sc_disp: [], sc_ty: [], nslots: 0, max_out: 32, last: false, tests, in_main: true,
-        cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
+        cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, epi_plain: false, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
@@ -538,6 +540,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let rt = g.fn_ret.lookup(nm) ?? TU
     let memo = (g.fn_pure.lookup(nm) ?? false) && np >= 1 && np <= 4
         && self_calls(g, f.kids[np], nm) >= 2 && !is_rc(rt) && rt != TV && !has_text(pts)
+    g.epi_plain = !memo
     // mend 4: up to 4 number parameters the memory never changes live in xmm8..: the first comes
     // in xmm0 from every call, so a base case such as fib's n < 2 reads no memory at all. xmm8..
     // belong to the running memory and any memory it calls may use them (only Xampl code calls
@@ -2640,7 +2643,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 g.changed = true
             }
             coerce(mut g, t, rr, "the value given", nd.line)
-            jmp(mut g.a, g.epi)
+            // (the same as the jump to a plain epilogue, one taken branch less per call)
+            if g.epi_plain { bs(mut g.a, [0xC9, 0xC3]) } else { jmp(mut g.a, g.epi) }
         },
         "if" => {
             let l_else = new_label(mut g.a)
