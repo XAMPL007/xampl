@@ -93,5 +93,12 @@ fwrite(f, "say(8)\n")
 r <- cmd([x, "mudra", "attack-out/a.exe", f])
 check("a changed source no longer matches the exe's seal", r[0] == 1 && "does not match" in r[1])
 
-say("tests: " + (22 - fails) + " passed, " + fails + " failed")
+fwrite(f, "xs := [1, 2]\nk := {a: xs}\nsay(k, glue([\"x\", \"y\"], \"-\"))\n")
+cmd([x, "build", f, "-o", "attack-out/a.exe"])
+r <- cmd([x, "pe", "attack-out/a.exe"])
+check("a native exe has ASLR, high-entropy addresses, NX and no written-and-run section", r[0] == 0 && "written-and-run sections 0" in r[1])
+r <- cmd([x, "pe", x])
+check("the engine itself has the same armour", r[0] == 0 && "nx yes" in r[1])
+
+say("tests: " + (24 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
