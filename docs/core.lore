@@ -250,6 +250,7 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0104 | `mem` or `sut` not at the top level |
 | X0105 | wrong `sut` block |
 | X0106 | `<-` on something that is not a kept name or a part of one |
+| X0107 | nested too deep (more than 400 levels of brackets, blocks or signs) |
 | X0200 | unknown name |
 | X0201 | changed but never kept |
 | X0202 | unknown memory |
