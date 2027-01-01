@@ -240,6 +240,9 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         for w in kosh_words() { out.insert(w.clone(), true) }
     }
     // a part of a value known only while running, and in (the compiler calls these itself)
+    if nd.kind == "each" {
+        for w in ["kut_chars", "kut_iter", "kosh_keys"] { out.insert(w.clone(), true) }
+    }
     if nd.kind == "index" {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
@@ -3271,8 +3274,15 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
 pub fn gen_each(mut g: Gen, nd: Node) fails { XErr } {
     g.sc_disp.push(Map.new())
     g.sc_ty.push(Map.new())
-    let tl = gen_expr(mut g, nd.kids[0])?
-    if tl == TS { fail err(nd.line, "rep over the characters of a text is not native yet: use xampl run") }
+    let tl0 = gen_expr(mut g, nd.kids[0])?
+    // a kosh walks its keys, a text its letters, a box what it holds (std/kut.xa words)
+    let tl = tl0
+    if tl0 == TK || tl0 == TS || tl0 == TA {
+        let si = new_slot(mut g)
+        movsd_store(mut g.a, 0, si)
+        let w = if tl0 == TK { "kosh_keys" } else if tl0 == TS { "kut_chars" } else { "kut_iter" }
+        tl = call_mem(mut g, w, [tl0], [si], nd.line)?
+    }
     if !is_list(tl) && tl != TU && g.last { fail err(nd.line, "rep x in needs a list, not ${tname(tl)}") }
     let lt = if is_list(tl) { tl } else { TL }
     let top = g.sc_disp.len() - 1
