@@ -1383,11 +1383,18 @@ pub fn emit_any_helpers(mut g: Gen) {
     place(mut g.a, u_nf)
     // bit 9: an operator's stop in xampl run's words: what is then the whole message with one %s
     // for the kind (code X0302); [rbp-32] keeps it
+    // bit 10: the same with code X0300 (a word's own words: "len needs a list, ..., not %s");
+    // [rbp-32] = 2 then
     let u_nop = new_label(mut g.a)
+    let u_nop2 = new_label(mut g.a)
     bs(mut g.a, [0x48, 0xC7, 0x45, 0xE0, 0, 0, 0, 0, 0x48, 0x0F, 0xBA, 0x65, 0x18, 0x09])
     jcc(mut g.a, 3, u_nop)
     bs(mut g.a, [0x48, 0x0F, 0xBA, 0x75, 0x18, 0x09, 0x48, 0xC7, 0x45, 0xE0, 1, 0, 0, 0])
     place(mut g.a, u_nop)
+    bs(mut g.a, [0x48, 0x0F, 0xBA, 0x65, 0x18, 0x0A])
+    jcc(mut g.a, 3, u_nop2)
+    bs(mut g.a, [0x48, 0x0F, 0xBA, 0x75, 0x18, 0x0A, 0x48, 0xC7, 0x45, 0xE0, 2, 0, 0, 0])
+    place(mut g.a, u_nop2)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x01, 0x48, 0x3B, 0x45, 0x18])
     jcc(mut g.a, 5, u_bad)
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x83, 0xF8, 0x03])
@@ -1411,8 +1418,13 @@ pub fn emit_any_helpers(mut g: Gen) {
     jcc(mut g.a, 4, u_notop)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8B, 0x55, 0x28, 0x4C, 0x8B, 0x45, 0xF0])
     call_imp(mut g.a, I_SPRINTF)
-    bs(mut g.a, [0x8B, 0x4D, 0x20, 0x48, 0x8B, 0x55, 0xF8])
+    let u_c300 = new_label(mut g.a)
+    bs(mut g.a, [0x8B, 0x4D, 0x20, 0x48, 0x8B, 0x55, 0xF8, 0x48, 0x83, 0x7D, 0xE0, 0x02])
+    jcc(mut g.a, 4, u_c300)
     rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0302"))
+    call_label(mut g.a, g.l_err)
+    place(mut g.a, u_c300)
+    rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0300"))
     call_label(mut g.a, g.l_err)
     place(mut g.a, u_notop)
     bs(mut g.a, [0x48, 0x83, 0x7D, 0xE8, 0x00])
@@ -1662,12 +1674,18 @@ pub fn emit_any_helpers(mut g: Gen) {
 // the box in xmm0 -> its number, or a stop in xampl run's words for an operator (fmt has one %s
 // for the kind)
 pub fn coerce_op(mut g: Gen, fmt: str, line: u64) {
+    coerce_words(mut g, TN, fmt, 512, line)
+}
+
+// the box in xmm0 -> its value of kind want, or a stop in the given words (one %s for the kind):
+// mode 512 with code X0302 (operators), 1024 with X0300 (a word's value)
+pub fn coerce_words(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
     g.max_out = std.num.max(g.max_out, 48)
     let sb = new_slot(mut g)
     movsd_store(mut g.a, 0, sb)
     sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
     bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
-    d32(mut g.a, TN.to_i64() + 512)
+    d32(mut g.a, want.to_i64() + mode)
     bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x10])
     d32(mut g.a, err_line(g, line))
     let w = rd_str(mut g.a, fmt)
@@ -2883,6 +2901,16 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             }
             let sb = new_slot(mut g)
             movsd_store(mut g.a, 0, sb)
+            if tb == TA {
+                // a box not holding a kosh: xampl run's words ("'.k' needs a kosh, not nil")
+                let l_kk = new_label(mut g.a)
+                rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+                bs(mut g.a, [0x48, 0x83, 0x39, 0x06])
+                jcc(mut g.a, 4, l_kk)
+                movsd_load(mut g.a, 0, sb)
+                coerce_words(mut g, TK, "'.${nd.text}' needs a kosh, not %s", 512, nd.line)
+                place(mut g.a, l_kk)
+            }
             let off = rd_rcstr(mut g.a, nd.text)
             rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, off)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
@@ -3977,6 +4005,16 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                 movsd_load(mut g.a, 0, rs)
                 jmp(mut g.a, l_done)
                 place(mut g.a, l_slow)
+                // a text or a kosh: kut_len counts it; any other kind stops in xampl run's words
+                let l_kut = new_label(mut g.a)
+                rbp_op(mut g.a, [0x48, 0x8B], 1, ks)
+                bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x03])
+                jcc(mut g.a, 4, l_kut)
+                bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+                jcc(mut g.a, 4, l_kut)
+                movsd_load(mut g.a, 0, ks)
+                coerce_words(mut g, TS, "len needs a list, tensor or text, not %s", 1024, line)
+                place(mut g.a, l_kut)
                 call_mem(mut g, "kut_len", [t], [ks], line)?
                 place(mut g.a, l_done)
                 return TN
@@ -4005,7 +4043,9 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh" | "sigmoid" => {
             need_n(nargs, 1, name, line)?
             let t0 = gen_expr(mut g, nd.kids[1])?
-            let t = num_arg(mut g, t0, "$name's value", line)
+            // a box: its number, or xampl run's words ("floor needs a number or tensor, not str")
+            if t0 == TA { coerce_words(mut g, TN, "$name needs a number or tensor, not %s", 1024, line) }
+            let t = if t0 == TA { TN } else { t0 }
             want(g, t, TN, "$name's value", line)?
             match name {
                 "sqrt" => sse_rr(mut g.a, 0xF2, 0x51, 0, 0),
@@ -4336,7 +4376,17 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let sk = new_slot(mut g)
         movsd_store(mut g.a, 0, sk)
         // a text key can only be a kosh's; a number may be a list's place or a kosh's key
-        if tk == TS { return call_mem(mut g, "kosh_get", [TA, TS], [sb, sk], nd.line)? }
+        if tk == TS {
+            // a text key is only a kosh's: on anything else xampl run says the index should be a
+            // number
+            let l_kk = new_label(mut g.a)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+            bs(mut g.a, [0x48, 0x83, 0x39, 0x06])
+            jcc(mut g.a, 4, l_kk)
+            emit_fail(mut g, nd.line, rd_str(mut g.a, "index should be a number but is str"), "X0300")
+            place(mut g.a, l_kk)
+            return call_mem(mut g, "kosh_get", [TA, TS], [sb, sk], nd.line)?
+        }
         if tk != TN { return call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)? }
         // a box holding a list, by a number: the cell is read where it lies and boxed alone
         // (kut_part would first turn the whole list into boxes: reading every cell was n*n)
@@ -4392,6 +4442,14 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let l_end = new_label(mut g.a)
         jmp(mut g.a, l_end)
         place(mut g.a, l_slow)
+        // not a list: a kosh is read by kut_part; any other kind stops in xampl run's words
+        let l_kp = new_label(mut g.a)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+        bs(mut g.a, [0x48, 0x83, 0x39, 0x06])
+        jcc(mut g.a, 4, l_kp)
+        movsd_load(mut g.a, 0, sb)
+        coerce_words(mut g, TA + TL, "indexed value should be a tensor but is %s", 1024, nd.line)
+        place(mut g.a, l_kp)
         call_mem(mut g, "kut_part", [TA, tk], [sb, sk], nd.line)?
         place(mut g.a, l_end)
         return TA

@@ -992,11 +992,12 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
             continue(node2(mut f, N_INDEX, 0, 0, base, i, line))
         }
         if cur(f) == K_DOT {
-            // p.x: the part of a kosh named x
+            // p.x: the part of a kosh named x (the dot's column kept in nx, as for operators)
+            let dc = col_at(f.src, f.ts[f.pos].to_u64()) >> 48
             f.pos += 1
             // any word can name a part, keywords too: p.ok, p.on
             let fname = if cur(f) != K_NAME && is_word_k(cur(f)) { word_id(mut f) } else { name_tok(mut f)? }
-            continue(node1(mut f, N_FIELD, fname, 0, base, line))
+            continue(node1(mut f, N_FIELD, fname, dc, base, line))
         }
         break base
     }

@@ -1,0 +1,18 @@
+# 104: built-in words and parts on a value whose kind is known only while running stop natively
+# with xampl run's words and codes (len, floor and the math words, an index, a text key, .name)
+#! native
+#! out 1 2 1 2.5 nil 2 1
+#! out X0300 len needs a list, tensor or text, not nil
+#! out X0300 floor needs a number or tensor, not str
+#! out X0300 indexed value should be a tensor but is str
+#! out X0300 index should be a number but is str
+#! out X0302 '.k' needs a kosh, not tensor
+#! stop X0300
+mem m(k) { ^ [nil, "a", true, 3, 2.5, [1, 2], {k: 1}][k] }
+say(len(m(1)), len(m(5)), len(m(6)), abs(m(4)), m(6)[0], m(5)[1], m(6).k)
+bach { say(len(m(0))) } or e { say(e.code, e.msg) }
+bach { say(floor(m(1))) } or e { say(e.code, e.msg) }
+bach { say(m(1)[0]) } or e { say(e.code, e.msg) }
+bach { say(m(5)["k"]) } or e { say(e.code, e.msg) }
+bach { say(m(5).k) } or e { say(e.code, e.msg) }
+say(sqrt(m(0)))
