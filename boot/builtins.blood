@@ -158,8 +158,8 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
         "mm" => {
             // invent 11, Ganita: mm(a, b, n) multiplies matrix a (m x k, rows one after another)
             // by b (k x n): 4 columns at once in AVX2, rows spread over all cores. Each answer is
-            // one fused multiply-add chain in the order of k, so it is the same bits on any
-            // number of cores, and the same as the plain loop with fma
+            // s + a*b in the order of k (a multiply, then an add: no fusing), so it is the same
+            // bits on any number of cores and the same as the native build (std/kut.xa mm)
             need(args, 3, name, line)?
             let a = as_ten(args[0].clone(), "mm's first value", line)?
             let b = as_ten(args[1].clone(), "mm's second value", line)?
@@ -427,14 +427,14 @@ pub fn mm_rows(a: Vec<f64>, b: Vec<f64>, r0: u64, r1: u64, k: u64, n: u64) -> Ve
             let acc = std.simd.f64x4.splat(0.0)
             for p in 0..k {
                 let av = std.simd.f64x4.splat(a[i * k + p])
-                acc = std.simd.f64x4.fma(av, std.simd.f64x4.load_slice(b.view_of(), p * n + j), acc)
+                acc = std.simd.f64x4.add(acc, std.simd.f64x4.mul(av, std.simd.f64x4.load_slice(b.view_of(), p * n + j)))
             }
             std.simd.f64x4.store_slice(acc, mut row, j)
             j += 4
         }
         while j < n {
             let s: f64 = 0.0
-            for p in 0..k { s = std.f64.fma(a[i * k + p], b[p * n + j], s) }
+            for p in 0..k { s = s + a[i * k + p] * b[p * n + j] }
             row[j] = s
             j += 1
         }

@@ -1,0 +1,14 @@
+# 70: Ganita mm in a native build (std/kut.xa, written in Xampl) gives the same bits as xampl run's
+# 4-lane kernel: both work s + a*b in the order of k
+#! out -0.7841217206502037 -0.27096715738317656 0.5713274359645001 -66.76942873346555
+#! out [58, 64, 139, 154]
+#! out 20000
+#! native
+a := []
+rep i in 0..37 * 29 { a <- push(a, sin(i * 1.3) * 2.7) }
+b := []
+rep i in 0..29 * 23 { b <- push(b, cos(i * 0.7) / 1.9) }
+c := mm(a, b, 23)
+say(c[0], c[100], c[850], sum(c))
+say(mm([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], 2))
+say(len(mm(zeros(200 * 300), zeros(300 * 100), 100)))

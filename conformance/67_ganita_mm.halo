@@ -1,5 +1,5 @@
 # 67: invent 11, Ganita mm(a, b, n): matrix a (m x k, rows one after another) times b (k x n);
-# AVX2 four columns at once, rows over all cores, each answer one fma chain in k order
+# AVX2 four columns at once, rows over all cores, each answer s + a*b in k order
 #! out [58, 64, 139, 154]
 #! out [1, 2, 2, 4, 3, 6]
 #! out true
