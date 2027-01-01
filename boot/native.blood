@@ -985,6 +985,15 @@ pub fn drop_global(mut g: Gen, t: u8, off: u64) {
 }
 
 // one more owner for the text in xmm0
+// inc_x0 written in place (a name read: the most common gain of an owner), no call: null and
+// never-let-go values stay as they are
+pub fn inc_x0_inline(mut g: Gen, t: u8) {
+    if !is_rc(t) { return }
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1, 0x48, 0x85, 0xC9, 0x74, 0x0F,
+                 0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E, 0x72, 0x04,
+                 0x48, 0xFF, 0x41, 0xF0])
+}
+
 pub fn inc_x0(mut g: Gen, t: u8) {
     if !is_rc(t) { return }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
@@ -3080,7 +3089,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             let (d, t, depth) = lookup_local(g, nd.text)
             if depth != NONE {
                 movsd_load(mut g.a, 0, d)
-                inc_x0(mut g, t)
+                inc_x0_inline(mut g, t)
                 return t
             }
             if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" {
@@ -3091,7 +3100,7 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
             if g.g_off.lookup(nd.text) is .Some(off) {
                 sse_rip(mut g.a, 0xF2, 0x10, 0, SEC_DATA, off)
                 let gt = g.g_ty.lookup(nd.text) ?? TU
-                inc_x0(mut g, gt)
+                inc_x0_inline(mut g, gt)
                 return gt
             }
             if g.last { fail err(nd.line, "unknown name '${nd.text}'") }
