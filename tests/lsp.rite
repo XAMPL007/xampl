@@ -1,0 +1,50 @@
+# tests/lsp.rite: xampl lsp, fed framed messages through a pipe
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+mem frame(m) -> str {
+    b := json(m)
+    ^ "Content-Length: " + len(b) + "\r\n\r\n" + b
+}
+
+u := "file:///a.xa"
+bad := "x := 1\nsay(y)\nmem f(a) {\n^ a\n}\n"
+ins := frame({jsonrpc: "2.0", id: 1, method: "initialize", params: {}})
+ins <- ins + frame({jsonrpc: "2.0", method: "initialized", params: {}})
+ins <- ins + frame({jsonrpc: "2.0", method: "textDocument/didOpen", params: {textDocument: {uri: u, text: bad}}})
+ins <- ins + frame({jsonrpc: "2.0", id: 2, method: "textDocument/formatting", params: {textDocument: {uri: u}}})
+ins <- ins + frame({jsonrpc: "2.0", method: "textDocument/didChange", params: {textDocument: {uri: u}, contentChanges: [{text: "say(\"नमस्ते\")\n"}]}})
+ins <- ins + frame({jsonrpc: "2.0", id: 3, method: "nope/nothing", params: {}})
+ins <- ins + frame({jsonrpc: "2.0", id: 4, method: "shutdown", params: nil})
+ins <- ins + frame({jsonrpc: "2.0", method: "exit", params: nil})
+nest("lsp-out")
+fwrite("lsp-out/in.bin", ins)
+r := cmd(["cmd", "/c", "bin\\xampl.exe lsp < lsp-out\\in.bin"])
+
+# read the replies back by their frames
+got := []
+t := r[1]
+rep len(t) > 0 {
+    k := find(t, "\r\n\r\n")
+    on k < 0 { t <- "" } el {
+        n := val(trim(cut(t, 16, k)))
+        got <- push(got, unjson(cut(t, k + 4, k + 4 + n)))
+        t <- cut(t, k + 4 + n, len(t))
+    }
+}
+check("six replies, each framed to its length", len(got) == 6 && r[0] == 0)
+check("initialize gives the capabilities", got[0].id == 1 && got[0].result.capabilities.documentFormattingProvider == true)
+d := got[1].params.diagnostics
+check("the unknown name is found at its line and column", got[1].method == "textDocument/publishDiagnostics" && len(d) == 1 && d[0].range.start.line == 1 && d[0].range.start.character == 4 && d[0].code == "X0200")
+check("formatting lays the memory out", got[2].id == 2 && len(got[2].result) == 1 && find(got[2].result[0].newText, "    ^ a") >= 0)
+check("a change with letters of any script checks clean", len(got[3].params.diagnostics) == 0)
+check("an unknown request is answered with an error", got[4].id == 3 && got[4].error.code == -32601)
+check("shutdown is answered", got[5].id == 4)
+
+say("tests: " + (7 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

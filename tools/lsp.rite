@@ -1,0 +1,99 @@
+# tools/lsp.rite: xampl lsp, the editor helper written in Xampl (mend 6). An editor starts
+# `xampl lsp` and speaks the language-server protocol over stdin/stdout (Content-Length framed
+# json). It gives: every mistake xampl check finds, as the file is typed (diagnostics, with the
+# line and column check names), and layout by std/fmt (formatting). Nothing leaves this computer.
+rem "std/fmt"
+rem "std/rupa"
+
+docs := {}
+scratch := "lsp-doc.xa"
+tmp := env("TEMP")
+on tmp != nil && tmp != "" { scratch <- tmp + "/lsp-doc.xa" }
+
+#: send one message (say adds a line break, counted in the length: json may end in one)
+mem lsp_send(m) {
+    body := json(m)
+    say("Content-Length: " + (len(body) + 1) + "\r")
+    say("\r")
+    say(body)
+}
+
+#: the next message from the editor, or nil when the input ended
+mem lsp_read() {
+    n := -1
+    rep true {
+        l := sun()
+        on l == nil { ^ nil }
+        on l == "" {
+            on n >= 0 { ^ unjson(sun(n)) }
+        } el {
+            r := rupa("Content-Length: {digits}", l)
+            on r != nil { n <- val(r[0]) }
+        }
+    }
+    ^ nil
+}
+
+#: the mistakes in text t as diagnostics (lines and columns from 0, as the protocol counts)
+mem lsp_diagnostics(t: str) {
+    fwrite(scratch, t)
+    r := xcheck(scratch)
+    out := []
+    rep l in lines(r[2]) {
+        x := rupa("error {word}: line {num}, col {num}: {rest}", l)
+        on x == nil {
+            y := rupa("error {word}: line {num}: {rest}", l)
+            on y != nil { x <- [y[0], y[1], 1, y[2]] }
+        }
+        on x != nil {
+            ln := x[1] - 1
+            co := x[2] - 1
+            on ln < 0 { ln <- 0 }
+            on co < 0 { co <- 0 }
+            out <- push(out, {range: {start: {line: ln, character: co}, end: {line: ln, character: co + 1}}, severity: 1, code: x[0], source: "xampl", message: x[3]})
+        }
+    }
+    ^ out
+}
+
+#: tell the editor what is wrong in document uri now
+mem lsp_publish(uri: str) {
+    lsp_send({jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: {uri: uri, diagnostics: lsp_diagnostics(docs[uri])}})
+}
+
+going := true
+rep going {
+    m := lsp_read()
+    on m == nil { going <- false } el {
+        meth := m.method
+        on meth == "initialize" {
+            lsp_send({jsonrpc: "2.0", id: m.id, result: {capabilities: {textDocumentSync: 1, documentFormattingProvider: true}, serverInfo: {name: "xampl lsp"}}})
+        } or meth == "textDocument/didOpen" {
+            docs[m.params.textDocument.uri] <- m.params.textDocument.text
+            lsp_publish(m.params.textDocument.uri)
+        } or meth == "textDocument/didChange" {
+            ch := m.params.contentChanges
+            docs[m.params.textDocument.uri] <- ch[len(ch) - 1].text
+            lsp_publish(m.params.textDocument.uri)
+        } or meth == "textDocument/didClose" {
+            docs <- drop(docs, m.params.textDocument.uri)
+        } or meth == "textDocument/formatting" {
+            t := docs[m.params.textDocument.uri]
+            edits := []
+            on t != nil {
+                f := fmt_text(t)
+                on f != t && fmt_bare(f) == fmt_bare(t) {
+                    edits <- [{range: {start: {line: 0, character: 0}, end: {line: len(lines(t)) + 1, character: 0}}, newText: f}]
+                }
+            }
+            lsp_send({jsonrpc: "2.0", id: m.id, result: edits})
+        } or meth == "shutdown" {
+            lsp_send({jsonrpc: "2.0", id: m.id, result: nil})
+        } or meth == "exit" {
+            going <- false
+        } or m.id != nil {
+            lsp_send({jsonrpc: "2.0", id: m.id, error: {code: -32601, message: "not known: " + meth}})
+        }
+    }
+}
+on exists(scratch) { fdel(scratch) }
