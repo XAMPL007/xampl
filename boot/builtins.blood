@@ -75,6 +75,14 @@ pub fn two_ten(args: Vec<Val>, name: str, line: u64) -> (Tensor, Tensor) fails {
     (a, b)
 }
 
+// kavach S1: a tensor word asked for more than 100000000 values stops at once (the same words
+// as std/kut.xa's native zeros), instead of filling the machine's memory first
+pub fn size_err(line: u64, w: str) -> XErr {
+    let x = err(line, "$w: at most 100000000 values")
+    x.code = "X0700"
+    x
+}
+
 pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     if is_rite_word(name) { return rite_word(mut e, name, args, line)? }
     match name {
@@ -193,12 +201,15 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
         },
         "zeros" => {
             let n = one_num(args, name, line)?
+            if n > 100000000.0 { fail size_err(line, "zeros") }
             ten(Vec.filled(n.to_u64(), 0.0))
         },
         "randn" => {
             // randn(n, seed): normal(0,1) samples, Box-Muller over a 64-bit LCG
             need(args, 2, name, line)?
-            let n = as_num(args[0].clone(), "randn count", line)?.to_u64()
+            let nf = as_num(args[0].clone(), "randn count", line)?
+            if nf > 100000000.0 { fail size_err(line, "randn") }
+            let n = nf.to_u64()
             let st = lcg(as_num(args[1].clone(), "randn seed", line)?.to_u64() + 1)
             let d: Vec<f64> = []
             while d.len() < n {

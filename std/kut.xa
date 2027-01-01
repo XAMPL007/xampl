@@ -213,6 +213,7 @@ mem kl(p, q) -> num {
 
 #: n zeros
 mem zeros(n: num) {
+    on n > 100000000 { dosh("zeros: at most 100000000 values") }
     out := []
     k := floor(n)
     rep i in 0..k { out <- push(out, 0) }
