@@ -3772,7 +3772,87 @@ pub fn lower_setat(mut g: Gen, target: u64, value: u64, line: u64) -> u64 {
 }
 
 // t[i] <- v, g[1][0] <- v: copy what is shared on the way down, then change one cell
+// are index nodes a and b the same simple part (the same name or number inside, not base)
+pub fn same_simple_index(g: Gen, a: u64, b: u64, base: str) -> bool {
+    let x = g.nodes[a].clone()
+    let y = g.nodes[b].clone()
+    if x.kind != "index" || y.kind != "index" { return false }
+    let xb = g.nodes[x.kids[0]].clone()
+    let yb = g.nodes[y.kids[0]].clone()
+    if xb.kind != "var" || yb.kind != "var" || xb.text != base || yb.text != base { return false }
+    let xi = g.nodes[x.kids[1]].clone()
+    let yi = g.nodes[y.kids[1]].clone()
+    if xi.kind == "num" && yi.kind == "num" { return xi.num == yi.num }
+    xi.kind == "var" && yi.kind == "var" && xi.text == yi.text && xi.text != base
+}
+
+// n[i] <- push(n[i], v) with a plain v that neither reads n nor calls a memory: the inner list is
+// handed to push straight from its cell (no second owner), so it grows in place when nothing
+// else shares it, as xs <- push(xs, v) does
+pub fn gen_part_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
+    let tgt = nd.kids[0]
+    if g.nodes[tgt].kind != "index" { return false }
+    let bn = g.nodes[g.nodes[tgt].kids[0]].clone()
+    if bn.kind != "var" { return false }
+    let c = g.nodes[nd.kids[1]].clone()
+    if c.kind != "call" || c.kids.len() != 3 { return false }
+    let f = g.nodes[c.kids[0]].clone()
+    if f.kind != "var" || f.text != "push" || g.fn_node.contains("push") { return false }
+    if !same_simple_index(g, tgt, c.kids[1], bn.text) { return false }
+    if reads_name_or_calls(g, c.kids[2], bn.text) { return false }
+    let (d, vt, depth) = lookup_local(g, bn.text)
+    let t = if depth != NONE { vt } else { g.g_ty.lookup(bn.text) ?? TU }
+    if depth == NONE && !g.g_off.contains(bn.text) { return false }
+    if !is_list(t) || !is_list(t - TL) { return false }
+    let te = t - TL
+    let tv = gen_expr(mut g, c.kids[2])?
+    if is_rc(tv) || join(te, tv + TL) != te || te - TL != tv {
+        drop_x0(mut g, tv)
+        // not this shape after all: the plain way, with the item worked out once more there
+        return false
+    }
+    let sv = new_slot(mut g)
+    movsd_store(mut g.a, 0, sv)
+    let sa = new_slot(mut g)
+    if depth != NONE {
+        rbp_op(mut g.a, [0x48, 0x8D], 0, d)
+    } else {
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
+    }
+    rbp_op(mut g.a, [0x48, 0x89], 0, sa)
+    let sp = new_slot(mut g)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+    call_label(mut g.a, g.l_uniq)
+    rbp_op(mut g.a, [0x48, 0x89], 0, sp)
+    let ti = gen_expr(mut g, g.nodes[tgt].kids[1])?
+    want(g, ti, TN, "the index", nd.line)?
+    cell_index(mut g, nd.line, sp)
+    bs(mut g.a, [0x48, 0x8D, 0x44, 0xC1, 0x10])
+    rbp_op(mut g.a, [0x48, 0x89], 0, sa)
+    // rcx = the inner list, rdx = the item
+    bs(mut g.a, [0x48, 0x8B, 0x08])
+    movsd_load(mut g.a, 0, sv)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
+    let l_slow = new_label(mut g.a)
+    let l_done = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x83, 0x79, 0xF0, 0x01])
+    jcc(mut g.a, 5, l_slow)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x3B, 0x41, 0x08])
+    jcc(mut g.a, 3, l_slow)
+    bs(mut g.a, [0x48, 0x89, 0x54, 0xC1, 0x10, 0x48, 0xFF, 0x01])
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_slow)
+    bs(mut g.a, [0x41, 0xB8])
+    d32(mut g.a, 0)
+    call_label(mut g.a, g.l_lpush)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+    bs(mut g.a, [0x48, 0x89, 0x01])
+    place(mut g.a, l_done)
+    true
+}
+
 pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
+    if gen_part_push(mut g, nd)? { return }
     let tv = gen_expr(mut g, nd.kids[1])?
     let sv = new_slot(mut g)
     movsd_store(mut g.a, 0, sv)

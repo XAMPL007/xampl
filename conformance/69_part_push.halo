@@ -1,0 +1,33 @@
+# 69: n[i] <- push(n[i], v) grows the inner list in place when nothing shares it (native: the list
+# goes to push straight from its cell), and copies when another name shares it, as xampl run does
+#! out 200001 1
+#! out [0, 7] [0] [[0, 7], [1]] [[0], [1]]
+#! out [[1, 5, 6], [2]] [2]
+#! out 3 30000
+#! native
+n := [[0], [1]]
+rep i in 0..200000 { n[0] <- push(n[0], i) }
+say(len(n[0]), len(n[1]))
+a := [[0], [1]]
+b := a
+a[0] <- push(a[0], 7)
+inner := [0]
+c := [inner, [1]]
+c[0] <- push(c[0], 7)
+say(a[0], b[0], a, b)
+mem grow(k) {
+    g := [[1], [2]]
+    keep := g[1]
+    j := 0
+    g[j] <- push(g[j], 5)
+    g[j] <- push(g[j], k)
+    ^ [g, keep[0]]
+}
+r := grow(6)
+say(r[0], [r[1]])
+mem many() -> num {
+    m := [[1], [2], [3]]
+    rep i in 0..10000 { rep q in 0..3 { m[q] <- push(m[q], i) } }
+    ^ len(m[0]) + len(m[1]) + len(m[2]) - 3
+}
+say(len(inner) + 2, many())
