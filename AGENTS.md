@@ -18,6 +18,7 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 | `xampl test FILE.xampl [--json]` | run and execute `pro` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
 | `xampl build FILE.xampl [-o OUT.exe]` | compile to a native Windows program (subset, see below) |
 | `xampl build --test FILE.xampl` | native build that runs the `pro` blocks |
+| `xampl fmt [--check] FILE_OR_FOLDER...` | lay out .xa .xampl .rite files the one way (4 spaces per open `{ ( [`, no spaces at line ends, one empty line at most, LF); only space changes, never the code; `--check` writes nothing and exits 1 when a file would change. Written in Xampl: `tools/fmt.rite` over `rem "std/fmt"` (`fmt_text`) |
 | `xampl speed FILE.xampl` | measure reading + checking speed (lines per second, one core and all cores) |
 | `xampl guide` / `xampl version` | this page / the version |
 
