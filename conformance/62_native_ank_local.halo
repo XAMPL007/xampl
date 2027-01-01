@@ -1,0 +1,16 @@
+# 62: ank on a local text reads it where it lies natively; outside, fractional and worked-out
+# indexes give the same as xampl run
+#! native
+#! out 97 -1 -1 -1 99 104
+#! out 2
+mem k(i) {
+    ^ i + 1
+}
+mem f(t: str) {
+    say(ank(t, 0), ank(t, -1), ank(t, len(t)), ank(t, 1.5), ank(t, k(1)), ank(t + "h", 3))
+    n := 0
+    rep i in 0..len(t) { on ank(t, i) >= 98 { n <- n + 1 } }
+    ^ n
+}
+g := "abc"
+say(f(g) + ank(g, 9) + 1)

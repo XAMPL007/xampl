@@ -3017,6 +3017,35 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
     match name {
         "ank" => {
             need_n(nargs, 2, name, line)?
+            // ank(t, i) on a local text name: the text is read where it lies (no new owner and no
+            // letting go for every byte); the index is worked out first, which cannot change t
+            let a1 = g.nodes[nd.kids[1]].clone()
+            if a1.kind == "var" {
+                let (d, vt, depth) = lookup_local(g, a1.text)
+                if depth != NONE && vt == TS {
+                    let ti = gen_expr(mut g, nd.kids[2])?
+                    want(g, ti, TN, "ank's index", line)?
+                    let si = new_slot(mut g)
+                    let l_bad = new_label(mut g.a)
+                    let l_done = new_label(mut g.a)
+                    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+                    jcc(mut g.a, 0xA, l_bad)
+                    jcc(mut g.a, 5, l_bad)
+                    rbp_op(mut g.a, [0x48, 0x89], 0, si)
+                    rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+                    call_label(mut g.a, g.l_tlen)
+                    rbp_op(mut g.a, [0x48, 0x8B], 2, si)
+                    bs(mut g.a, [0x48, 0x39, 0xC2])
+                    jcc(mut g.a, 3, l_bad)
+                    rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+                    bs(mut g.a, [0x0F, 0xB6, 0x04, 0x11, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+                    jmp(mut g.a, l_done)
+                    place(mut g.a, l_bad)
+                    movsd_rd(mut g.a, 0, g.c_neg1)
+                    place(mut g.a, l_done)
+                    return TN
+                }
+            }
             let tt = gen_expr(mut g, nd.kids[1])?
             want(g, tt, TS, "ank's text", line)?
             let st = new_slot(mut g)
