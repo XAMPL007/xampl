@@ -1,0 +1,34 @@
+# 50: values by role and sut blocks natively (roles put in place at the call, sut's condition becomes a guard)
+#! native
+#! out 6 10 4
+#! out 1x2x3 1x2x4
+#! out 6
+#! out LOG a even odd
+mem area(w, h) {
+    ^ w * h
+}
+mem box(w, h, d: num) -> str {
+    ^ "" + w + "x" + h + "x" + d
+}
+x := 4
+say(area(h: 3, w: 2), area(2, h: 5), area(w: x, h: 1))
+say(box(1, d: 3, h: 2), box(d: x, w: 1, h: 2))
+say(area(w: area(1, 2), h: 3))
+loud := true
+sut loud {
+    mem log(t: str) -> str {
+        ^ "LOG " + t
+    }
+}
+mem log(t: str) -> str {
+    ^ "quiet"
+}
+sut true {
+    mem kind(n: num) on n % 2 == 0 -> str {
+        ^ "even"
+    }
+    mem kind(n: num) -> str {
+        ^ "odd"
+    }
+}
+say(log("a"), kind(4), kind(7))
