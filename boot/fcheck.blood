@@ -348,7 +348,7 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
                     let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown function '${sym_name(s, g)}'")
                     x.hint = suggest(s, c, g)
                     c.errs.push(x)
-                } else if ar != 255 && (if ar == 100 { 0 } else { ar }) != nargs {
+                } else if ar != 255 && (if ar == 100 { 0 } else { ar }) != nargs && !(sym_name(s, g) == "recv" && nargs == 2) {
                     let want = if ar == 100 { 0 } else { ar }
                     c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "${sym_name(s, g)} takes $want value(s) but got $nargs"))
                 }

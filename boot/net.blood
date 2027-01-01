@@ -62,7 +62,7 @@ pub fn ip_of(host: str, line: u64) -> std.sys.Ipv4Addr needs { std.sys.Dns } fai
     }
 }
 
-pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net, std.sys.Dns } fails { XErr } {
+pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net, std.sys.Dns, std.tasks.Tasks } fails { XErr } {
     match name {
         "serve" => {
             need(args, 2, name, line)?
@@ -104,6 +104,28 @@ pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net
             Val.Nil
         },
         "recv" => {
+            if args.len() == 2 {
+                // recv(c, ms): wait at most ms milliseconds (kavach: a slow client cannot hold a
+                // connection forever); nil when nothing came in time
+                let h = handle_of(args[0].clone(), "recv's connection", line)?
+                let ms = as_num(args[1].clone(), "recv's time limit", line)?
+                if ms < 1.0 || ms > 86400000.0 { fail err(line, "recv's time limit is 1 to 86400000 ms") }
+                // 0 data, 1 failed, 2 nothing in time
+                let got: (u8, str) = try {
+                    with_timeout(std.time.millis(ms.to_i64())) {
+                        let c = std.os.from_raw(h)
+                        let buf = std.bytes.Bytes.with_capacity(65536)
+                        let rr: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(c, mut buf, 65536)
+                        let _c = std.os.into_raw(move c)
+                        let k: u8 = if rr is .Ok(_) { 0 } else { 1 }
+                        (k, std.bytes.to_str(buf.view_of()) ?? "")
+                    }
+                } catch { std.tasks.Timeout { .. } => (2u8, "") }
+                let (k, t) = got
+                if k == 1 { fail err(line, "network: recv failed") }
+                if k == 2 { return Val.Nil }
+                return Val.Text(t)
+            }
             need(args, 1, name, line)?
             let c = std.os.from_raw(handle_of(args[0].clone(), "recv's connection", line)?)
             let buf = std.bytes.Bytes.with_capacity(65536)
