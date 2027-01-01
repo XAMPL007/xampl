@@ -84,5 +84,14 @@ rep w in ["../x/y", "C:/Windows/win", "/etc/passwd", "std/../../x"] {
     check("rem \"" + w + "\" is refused (X0007) by run, check and build", safe("X0007"))
 }
 
-say("tests: " + (20 - fails) + " passed, " + fails + " failed")
+fwrite(f, "say(7)\n")
+cmd([x, "build", f, "-o", "attack-out/a.exe"])
+r <- cmd([x, "mudra", "attack-out/a.exe", f])
+r2 := cmd(["attack-out/a.exe"])
+check("a native exe carries the seal of its source and still runs", r[0] == 0 && "matches" in r[1] && r2[1] == "7\n")
+fwrite(f, "say(8)\n")
+r <- cmd([x, "mudra", "attack-out/a.exe", f])
+check("a changed source no longer matches the exe's seal", r[0] == 1 && "does not match" in r[1])
+
+say("tests: " + (22 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
