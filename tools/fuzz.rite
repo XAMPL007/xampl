@@ -105,8 +105,18 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
         } or k < 93 {
             # a statement that may stop while running (division by zero, a cell outside a list,
             # a 32-bit word of a fraction): run and native must stop alike
-            r := rand(5)
-            on r >= 3 {
+            r := rand(7)
+            on r >= 5 {
+                # a list built from values whose kind is known only while running: pushed, set
+                # (inside bach, as a set may stop) and shown; run and native must agree
+                l := fresh("l", local)
+                m := "[nil, \"a\", true, 3, 2.5][" + expr(local, 2) + " % 5]"
+                on r == 5 { out <- push(out, pad + l + " := []") } el { out <- push(out, pad + l + " := [" + expr(local, 2) + ", " + expr(local, 2) + "]") }
+                rep j in 0..(rand(10) + 1) { out <- push(out, pad + l + " <- push(" + l + ", " + m + ")") }
+                out <- push(out, pad + "bach { " + l + "[" + expr(local, 2) + " % len(" + l + ")] <- " + m + " } or e { say(e.msg) }")
+                out <- push(out, pad + "say(" + l + ", len(" + l + "))")
+            }
+            on r == 3 || r == 4 {
                 # a value of a kind known only while running (nil, text, bool or a number) on
                 # either side of an operator: run and native must stop with the same words
                 ops := ["+", "-", "*", "/", "%", "<", "=="]
