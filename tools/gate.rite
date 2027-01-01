@@ -7,6 +7,11 @@
 # and compares with tools/gate.base. More than 15% slower (or bigger) than the base fails the gate:
 # slower code is not merged. `bin/xampl tools/gate.rite --save` writes the current numbers as the
 # new base. Times are measured by xampl itself around each program, without shell overhead.
+#
+# `bin/xampl tools/gate.rite --ab [REV]` times side by side instead: the engine of commit REV (by
+# default the commit that last saved tools/gate.base) is built in a worktree, then every measure
+# runs with both engines in turn, the suite being REV's own suite (the same work for both). A
+# machine that is slower today slows both alike, so more than 10% slower than REV fails.
 
 x := "bin/xampl.exe"
 on !exists(x) { x <- "bin/xampl" }
@@ -64,6 +69,97 @@ mem edit_ms(t: str) -> num {
     ^ cmd([x, "check", big])[3]
 }
 
+#: text padded with spaces to n characters
+mem pad(t: str, n: num) -> str {
+    s := t
+    rep len(s) < n { s <- " " + s }
+    ^ s
+}
+
+#: Windows path form of p (for copy)
+mem win(p: str) -> str {
+    s := ""
+    rep i in 0..len(p) {
+        c := cut(p, i, i + 1)
+        on c == "/" { c <- "\\" }
+        s <- s + c
+    }
+    ^ s
+}
+
+#: ms of one measure k with engine e (tag t); the suite runs inside REV's worktree
+mem ab_ms(k: str, e: str, t: str, dir: str) -> num {
+    on k == "read" {
+        r := cmd([e, "speed", big])
+        ls := lines(trim(r[1] + r[2]))
+        ^ val(split(ls[len(ls) - 1], " ")[1])
+    }
+    on k == "same" { ^ cmd([e, "check", big])[3] }
+    on k == "fib" { ^ cmd([w + "/fib_" + t + ".exe"])[3] }
+    on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa"])[3] }
+    cmd(["cmd", "/c", "copy", "/y", win(e), win(dir + "/bin/xampl.exe")])
+    ^ cmdin(dir, [dir + "/bin/xampl.exe", "tools/test.rite"])[3]
+}
+
+on "--ab" in args() {
+    a := args()
+    rev := ""
+    rep i in 0..len(a) { on a[i] == "--ab" && i + 1 < len(a) { rev <- a[i + 1] } }
+    on rev == "" { rev <- trim(cmd(["git", "log", "-1", "--format=%h", "--", "tools/gate.base"])[1]) }
+    dir := w + "/ab-" + rev
+    old := dir + "/bin/xampl.ab_old.exe"
+    newx := dir + "/bin/xampl.ab_new.exe"
+    on !exists(old) {
+        cmd(["git", "worktree", "remove", "--force", dir])
+        r := cmd(["git", "worktree", "add", "--detach", dir, rev])
+        on r[0] != 0 {
+            say("gate: cannot make a worktree of " + rev + ": " + trim(r[2]))
+            bye(1)
+        }
+        nest(dir + "/bin")
+        # build REV's engine from REV's source with today's engine
+        cmd(["cmd", "/c", "copy", "/y", win(x), win(dir + "/bin/xampl.exe")])
+        b := cmdin(dir, [x, "tools/build.rite"])
+        on b[0] != 0 {
+            say("gate: building " + rev + " failed: " + trim(b[1] + b[2]))
+            bye(1)
+        }
+        cmd(["cmd", "/c", "copy", "/y", win(dir + "/bin/xampl.exe"), win(old)])
+    }
+    cmd(["cmd", "/c", "copy", "/y", win(x), win(newx)])
+    # the gate's programs, built by each engine
+    rep e in [[old, "o"], [newx, "n"]] {
+        cmd([e[0], "build", w + "/fib.xa", "-o", w + "/fib_" + e[1] + ".exe"])
+        cmd([e[0], "build", w + "/mem.xa", "-o", w + "/mem_" + e[1] + ".exe"])
+        cmd([w + "/fib_" + e[1] + ".exe"])
+        cmd([w + "/mem_" + e[1] + ".exe"])
+    }
+    cmd([old, "check", big])
+    cmd([newx, "check", big])
+    fail := false
+    rep k in ["read", "same", "fib", "powmod", "suite"] {
+        bo := 1000000
+        bn := 1000000
+        rep j in 0..3 {
+            bo <- min(bo, ab_ms(k, old, "o", dir))
+            bn <- min(bn, ab_ms(k, newx, "n", dir))
+        }
+        mark := "ok"
+        on bn > floor(bo * 1.10) + 3 {
+            mark <- "SLOWER"
+            fail <- true
+        }
+        say(k + pad(str(bn), 10 - len(k)) + " ms   " + rev + pad(str(bo), 7) + " ms   " + mark)
+    }
+    cmd(["cmd", "/c", "copy", "/y", win(old), win(dir + "/bin/xampl.exe")])
+    on fail {
+        say("gate: FAIL (slower than " + rev + " side by side)")
+        bye(1)
+    }
+    say("gate: pass (side by side with " + rev + ")")
+    bye(0)
+}
+
 names := ["read", "same", "edit", "fib", "powmod", "mem", "suite"]
 got := []
 got <- push(got, least(read_ms(), read_ms(), read_ms()))
@@ -95,13 +191,6 @@ mem base_of(k: str) -> num {
         on len(p) == 2 && p[0] == k { ^ val(p[1]) }
     }
     ^ -1
-}
-
-#: text padded with spaces to n characters
-mem pad(t: str, n: num) -> str {
-    s := t
-    rep len(s) < n { s <- " " + s }
-    ^ s
 }
 
 fail := false
