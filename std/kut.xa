@@ -731,6 +731,41 @@ mem kut_iter(v) {
     ^ kut_list(v)
 }
 
+#: tensor math for native builds, item by item: op 1 + 2 - 3 * 4 / 5 %
+mem kut_ar(x: num, y: num, op: num) -> num {
+    on op == 1 { ^ x + y }
+    on op == 2 { ^ x - y }
+    on op == 3 { ^ x * y }
+    on op == 4 { ^ x / y }
+    ^ x % y
+}
+
+#: a number list with a number
+mem kut_tln(xs, y: num, op: num) {
+    out := []
+    rep x in xs { out <- push(out, kut_ar(x, y, op)) }
+    ^ out
+}
+
+#: a number with a number list
+mem kut_tnl(x: num, ys, op: num) {
+    out := []
+    rep y in ys { out <- push(out, kut_ar(x, y, op)) }
+    ^ out
+}
+
+#: two number lists of one size
+mem kut_tll(xs, ys, op: num) {
+    on len(xs) != len(ys) { dosh("tensor sizes differ: " + len(xs) + " vs " + len(ys)) }
+    out := []
+    i := 0
+    rep i < len(xs) {
+        out <- push(out, kut_ar(xs[i], ys[i], op))
+        i <- i + 1
+    }
+    ^ out
+}
+
 #: x in xs (a list): is an item equal to x
 mem kut_in(x, xs) -> bool {
     rep y in xs {
@@ -786,6 +821,9 @@ pro "kinds, parts, in, low" {
     ok kut_kind([1]) == 4 && kut_kind(["a"]) == 4 && kut_kind({a: 1}) == 6 && kut_kind("nil") == 3
     ok glue(kut_chars("héy😀"), ",") == "h,é,y,😀" && len(kut_chars("")) == 0
     ok glue(kut_iter({a: 1, b: 2}), ",") == "a,b" && len(kut_iter([1, 2, 3])) == 3
+    ok glue(kut_tln([1, 2], 3, 1), ",") == "4,5" && glue(kut_tnl(10, [1, 2], 2), ",") == "9,8"
+    ok glue(kut_tll([2, 3], [4, 5], 3), ",") == "8,15" && glue(kut_tln([7, 8], 3, 5), ",") == "1,2"
+    ok glue(kut_tnl(0, [1, 0], 2), ",") == "-1,0"
     ok kut_len([1, 2]) == 2 && kut_len("abc") == 3 && kut_len({a: 1}) == 1
     ok kut_part([5, 6], 1) == 6 && kut_part({"1": 7}, 1) == 7
     ok kut_in(2, [1, 2]) && !kut_in(3, [1, 2]) && kut_in("a", [1, "a"]) && kut_inr(2, 0, 3) && !kut_inr(3, 0, 3)
