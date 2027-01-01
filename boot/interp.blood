@@ -114,6 +114,8 @@ pub struct Env {
     rng: u64,
     grip: Grip,
     keep: bool,
+    // per node: 0 not looked at, 1 a plain memory (only plain parameters, no guard), 2 not plain
+    plain: Vec<u8>,
 }
 
 // a number as text: the shortest digits that read back as the same number, laid out as %g lays
@@ -261,7 +263,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
     g.insert("EPS", Val.Num(std.f64.EPSILON))
     g.insert("both", Val.Kot(KOT_BOTH))
     g.insert("none", Val.Kot(KOT_NONE))
-    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false }
+    Env { nodes, scopes: [g], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
@@ -287,6 +289,15 @@ pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
     }
     if e.fns.lookup(name) is .Some(f) { return Val.Fun(f) }
     fail err(line, "unknown name '$name'")
+}
+
+// push_self for node n, read in place
+pub fn push_self_at(e: Env, n: u64) -> bool {
+    let c = e.nodes[n].kids[0]
+    if e.nodes[c].kind != "call" || e.nodes[c].kids.len() != 3 { return false }
+    let f = e.nodes[c].kids[0]
+    let a = e.nodes[c].kids[1]
+    e.nodes[f].kind == "var" && e.nodes[f].text == "push" && !e.fns.contains("push") && e.nodes[a].kind == "var" && e.nodes[a].text == e.nodes[n].text
 }
 
 pub fn push_self(e: Env, nd: Node) -> bool {
@@ -405,12 +416,12 @@ pub fn set_var(mut e: Env, name: str, move v: Val, line: u64) fails { XErr } {
     while i > base {
         i -= 1
         if e.scopes[i].contains(name) {
-            e.scopes[i].insert(name.clone(), v)
+            e.scopes[i].insert_str_view(name, v)
             return
         }
     }
     if base > 0 && e.scopes[0].contains(name) {
-        e.scopes[0].insert(name.clone(), v)
+        e.scopes[0].insert_str_view(name, v)
         return
     }
     fail err(line, "'$name' was never kept (use :=)")
@@ -427,9 +438,10 @@ pub fn check_type(ty: str, v: Val, what: str, line: u64) fails { XErr } {
 
 // ------------------------------------------------------------ statements
 pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
-    let kids = e.nodes[n].kids.clone()
     e.scopes.push(Map.new())
-    for k in kids {
+    let nk = e.nodes[n].kids.len()
+    for ki in 0..nk {
+        let k = e.nodes[n].kids[ki]
         let f = exec(mut e, k) catch {
             XErr { msg, line, code, hint } => {
                 e.scopes.pop() ?? Map.new()
@@ -446,6 +458,46 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, 
 }
 
 pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    // the common statements are read in place (no copy of the node)
+    if e.nodes[n].kind == "block" { return run_block(mut e, n)? }
+    if e.nodes[n].kind == "expr" {
+        eval(mut e, e.nodes[n].kids[0])?
+        return Flow.Next
+    }
+    if e.nodes[n].kind == "ret" {
+        if e.nodes[n].kids.len() == 0 { return Flow.Ret(Val.Nil) }
+        return Flow.Ret(eval(mut e, e.nodes[n].kids[0])?)
+    }
+    if e.nodes[n].kind == "if" {
+        let c = e.nodes[n].kids[0]
+        if truthy(eval(mut e, c)?) { return exec(mut e, e.nodes[n].kids[1])? }
+        if e.nodes[n].kids.len() > 2 { return exec(mut e, e.nodes[n].kids[2])? }
+        return Flow.Next
+    }
+    if e.nodes[n].kind == "while" {
+        let c = e.nodes[n].kids[0]
+        let body = e.nodes[n].kids[1]
+        let guard: u64 = 0
+        return loop {
+            if !truthy(eval(mut e, c)?) { break Flow.Next }
+            let f = exec(mut e, body)?
+            if f is .Ret(v) { break Flow.Ret(v) }
+            guard += 1
+            if guard > 100_000_000 { fail err(e.nodes[n].line, "loop ran 100 million times; stopped") }
+        }
+    }
+    if e.nodes[n].kind == "assign" && !push_self_at(e, n) {
+        let v = eval(mut e, e.nodes[n].kids[0])?
+        set_var(mut e, e.nodes[n].text, v, e.nodes[n].line)?
+        return Flow.Next
+    }
+    if e.nodes[n].kind == "let" {
+        let v = eval(mut e, e.nodes[n].kids[0])?
+        if e.nodes[n].ty != "" { check_type(e.nodes[n].ty, v.clone(), "'${e.nodes[n].text}'", e.nodes[n].line)? }
+        let top = e.scopes.len() - 1
+        e.scopes[top].insert_str_view(e.nodes[n].text, v)
+        return Flow.Next
+    }
     let nd = e.nodes[n].clone()
     match nd.kind {
         "block" => run_block(mut e, n)?,
@@ -689,6 +741,35 @@ pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
 }
 
 pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    // the common nodes are read in place: no copy of the node, nothing made on the heap
+    if e.nodes[n].kind == "num" { return Val.Num(e.nodes[n].num) }
+    if e.nodes[n].kind == "var" { return get_var(e, e.nodes[n].text, e.nodes[n].line)? }
+    if e.nodes[n].kind == "bin" {
+        let oc = op_code(e.nodes[n].text)
+        if oc != 0 {
+            let l = e.nodes[n].kids[0]
+            let r = e.nodes[n].kids[1]
+            let line = e.nodes[n].line
+            let a = eval(mut e, l)?
+            let b = eval(mut e, r)?
+            if a is .Num(x) {
+                if b is .Num(y) {
+                    if oc == 6 { return Val.Flag(x < y) }
+                    if oc == 7 { return Val.Flag(x <= y) }
+                    if oc == 8 { return Val.Flag(x > y) }
+                    if oc == 9 { return Val.Flag(x >= y) }
+                    if oc == 10 { return Val.Flag(x == y) }
+                    if oc == 11 { return Val.Flag(x != y) }
+                    return Val.Num(arith(op_name(oc), x, y, line)?)
+                }
+            }
+            return binop_vals(op_name(oc), a, b, line)?
+        }
+    }
+    if e.nodes[n].kind == "call" {
+        let q = call_quick(mut e, n)?
+        if q is .Some(v) { return v }
+    }
     let nd = e.nodes[n].clone()
     match nd.kind {
         "num" => Val.Num(nd.num),
@@ -765,6 +846,81 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sy
         },
         "call" => call(mut e, nd)?,
         _ => fail err(nd.line, "cannot evaluate '${nd.kind}'"),
+    }
+}
+
+// the operators eval works out in place: 1 + 2 - 3 * 4 / 5 % 6 < 7 <= 8 > 9 >= 10 == 11 !=
+pub fn op_code(op: str) -> u8 {
+    match op { "+" => 1, "-" => 2, "*" => 3, "/" => 4, "%" => 5, "<" => 6, "<=" => 7, ">" => 8, ">=" => 9, "==" => 10, "!=" => 11, _ => 0 }
+}
+
+pub fn op_name(c: u8) -> str {
+    match c { 1 => "+", 2 => "-", 3 => "*", 4 => "/", 5 => "%", 6 => "<", 7 => "<=", 8 => ">", 9 => ">=", 10 => "==", _ => "!=" }
+}
+
+// a memory whose nodes before the body are all parameters without a pattern (no guards)
+pub fn is_plain(mut e: Env, f: u64) -> bool {
+    while e.plain.len() < e.nodes.len() { e.plain.push(0) }
+    if e.plain[f] == 0 {
+        let ks = e.nodes[f].kids.len()
+        let ok = ks > 0
+        for i in 0..ks - 1 {
+            let k = e.nodes[f].kids[i]
+            if e.nodes[k].kind != "param" || e.nodes[k].kids.len() > 0 { ok = false }
+        }
+        e.plain[f] = if ok { 1 } else { 2 }
+    }
+    e.plain[f] == 1
+}
+
+// a call of a plain memory with one case and values by place: no copies of nodes, no case
+// choosing. .None: not that kind of call (the full way is taken)
+pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    let c = e.nodes[n].kids[0]
+    if e.nodes[c].kind != "var" { return .None }
+    let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
+    let first = fo ?? { return .None }
+    // a name kept in a scope hides the memory; cases and roles take the full way
+    if e.scopes[0].contains(e.nodes[c].text) { return .None }
+    let base = e.frames[e.frames.len() - 1]
+    let i = e.scopes.len()
+    while i > base {
+        i -= 1
+        if e.scopes[i].contains(e.nodes[c].text) { return .None }
+    }
+    // more than one case: the full way chooses among them (a memory is listed once per time its
+    // line was run, so the same node can be there twice)
+    let cs: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[c].text)
+    if cs is .Some(l) { for x in l { if x != first { return .None } } }
+    let na = e.nodes[n].kids.len()
+    if e.nodes[first].kids.len() != na || !is_plain(mut e, first) { return .None }
+    for k in 1..na { if e.nodes[e.nodes[n].kids[k]].kind == "role" { return .None } }
+    let line = e.nodes[n].line
+    let vs: Vec<Val> = []
+    for k in 1..na { vs.push(eval(mut e, e.nodes[n].kids[k])?) }
+    e.depth += 1
+    if e.depth > 2000 { fail err(line, "too much recursion in '${e.nodes[first].text}'") }
+    let fr: Map<str, Val> = Map.new()
+    for k in 0..na - 1 {
+        let pk = e.nodes[first].kids[k]
+        if e.nodes[pk].ty != "" {
+            let r = try check_type(e.nodes[pk].ty, vs[k].clone(), "'${e.nodes[pk].text}' in ${e.nodes[first].text}", line)
+            if r is .Err(x) {
+                e.depth -= 1
+                fail x
+            }
+        }
+        fr.insert_str_view(e.nodes[pk].text, vs[k].clone())
+    }
+    e.scopes.push(fr)
+    e.frames.push(e.scopes.len() - 1)
+    let r = try run_block(mut e, e.nodes[first].kids[na - 1])
+    e.frames.pop() ?? 0
+    e.scopes.pop() ?? Map.new()
+    e.depth -= 1
+    match r {
+        .Ok(fl) => .Some(if fl is .Ret(v) { v } else { Val.Nil }),
+        .Err(x) => fail x,
     }
 }
 
