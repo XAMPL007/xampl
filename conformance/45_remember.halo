@@ -1,0 +1,20 @@
+# 45: memories that remember (pure, calls itself more than once) give the same answers in both
+# tiers; a memory that prints is never remembered
+#! native
+#! out 2.880067194370816e18
+#! out hi
+#! out hi
+#! out hi
+#! out hi
+#! out hi
+#! out 3
+mem fib(n) {
+    on n < 2 { ^ n }
+    ^ fib(n - 1) + fib(n - 2)
+}
+say(fib(90))
+mem noisy(n) {
+    on n < 2 { say("hi") ^ n }
+    ^ noisy(n - 1) + noisy(n - 2)
+}
+say(noisy(4))
