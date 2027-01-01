@@ -69,6 +69,9 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
     if a[0] == "speed" && a.len() >= 2 {
         return speed_cmd(a[1])?
     }
+    if a[0] == "mudra" && a.len() >= 2 {
+        return mudra_cmd(a)?
+    }
     if a[0] == "stack" && a.len() >= 3 {
         return stack_cmd(a[1], a[2])?
     }
@@ -266,11 +269,15 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         report_errors(pr.errs, pr.files, false, "")?
         return 1
     }
+    let seal_of = src_mudra(pr.files)
     let kf = add_kut(mut pr)
     let files = pr.files.clone()
     let r = try compile_native(pr.nodes.clone(), pr.root, tests, kf)
     match r {
         .Ok(bytes) => {
+            // kavach (supply chain): the exe carries a seal of the source it was built from
+            let seal = std.bytes.of_str("\nxampl mudra $seal_of\n")
+            for c in seal { bytes.push(c) }
             let n = bytes.len()
             std.sys.Fs.write(out, bytes)?
             std.sys.Stdio.write_out(std.bytes.of_str("built $out ($n bytes, native x86-64, no C compiler)\n"))?
@@ -285,6 +292,63 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
 
 
 // xampl speed FILE: how fast Xampl reads code (read file, tokens, tree, check), in lines per second
+// the seal (मुद्रा) of a program's sources: FNV-1a over each file's bytes in load order (the main
+// file, then the modules it brings in), as 16 hex digits; where the files lie does not count
+pub fn src_mudra(files: Vec<str>) -> str needs { std.sys.Fs } {
+    let all: Vec<u8> = []
+    for f in files {
+        let rb: Option<Vec<u8>> = try std.sys.Fs.read(f)
+        for c in rb ?? [] { all.push(c) }
+    }
+    hex16(mudra_of(all))
+}
+
+pub fn hex16(h: u64) -> str {
+    let hx = "0123456789abcdef"
+    let out = ""
+    for k in 0..16 {
+        let d = (h >> ((15 - k) * 4)) & 15
+        out.push(hx[d..d + 1])
+    }
+    out
+}
+
+// xampl mudra EXE [FILE]: print the seal a native exe carries; with FILE, also say whether FILE (and
+// the modules it brings in) is the source it was built from (exit 1 when not, 2 when no seal)
+pub fn mudra_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read(a[1])
+    let b: Vec<u8> = rb ?? []
+    let tag = std.bytes.of_str("\nxampl mudra ")
+    let n = b.len()
+    let seal = ""
+    if n >= tag.len() + 17 {
+        let at = n - 17 - tag.len()
+        let ok = b[n - 1] == 10
+        for i in 0..tag.len() { if b[at + i] != tag[i] { ok = false } }
+        if ok {
+            let sb: Vec<u8> = []
+            for i in 0..16 { sb.push(b[n - 17 + i]) }
+            seal = std.bytes.to_str(sb) ?? ""
+        }
+    }
+    if seal == "" {
+        std.sys.Stdio.eprintln("mudra: ${a[1]} carries no seal")
+        return 2
+    }
+    if a.len() < 3 {
+        std.sys.Stdio.write_out(std.bytes.of_str("$seal\n"))?
+        return 0
+    }
+    let pr = load_program(a[2], false)
+    let want = src_mudra(pr.files)
+    if want == seal {
+        std.sys.Stdio.write_out(std.bytes.of_str("$seal matches ${a[2]}\n"))?
+        return 0
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str("$seal does not match ${a[2]} ($want)\n"))?
+    1
+}
+
 // xampl stack EXE MB: set how much stack a Windows program may grow to (the PE header's stack
 // reserve). Reserved stack costs nothing until it is used; the engine gets 64 MB so deep recursion
 // in xampl run stops at its own limit with an error, never a crash (kavach).
