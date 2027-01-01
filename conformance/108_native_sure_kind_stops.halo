@@ -1,0 +1,24 @@
+# 108: a sure kind that run stops on only while running (text * 2, a text into a tensor, a text
+# index, nil < 1) no longer refuses the native build: the line stops while running, in run's words,
+# and lines that never run cost nothing
+#! native
+#! out ok
+#! out X0300 indexed value should be a tensor but is str
+#! out X0302 cannot use * on str
+#! out X0300 a tensor's number should be a number but is str
+#! out [1, 2] abc
+#! out X0302 cannot use - on str
+#! out X0300 left side of < should be a number but is nil
+#! stop X0300
+t := "abc"
+on 1 > 2 { say(t * 2) }
+say("ok")
+bach { say(t[1]) } or e { say(e.code, e.msg) }
+bach { say(t * 2) } or e { say(e.code, e.msg) }
+xs := [1, 2]
+bach { xs[0] <- "q" } or e { say(e.code, e.msg) }
+say(xs, t)
+mem f(s: str) { ^ s - 1 }
+bach { say(f("z")) } or e { say(e.code, e.msg) }
+bach { say(nil < 1) } or e { say(e.code, e.msg) }
+say(t[0])

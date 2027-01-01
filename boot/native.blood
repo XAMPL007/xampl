@@ -87,6 +87,13 @@ priv const D_BCODE: u64 = 352
 priv const D_ULINE: u64 = 360
 priv const D_GLOBALS: u64 = 368
 
+// a sure type's kind in xampl run's words (nil num bool str list tensor kosh)
+pub fn run_kind(t: u8) -> str {
+    if t == TN + TL { return "tensor" }
+    if is_list(t) { return "list" }
+    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nil", 6 => "kosh", _ => "unknown" }
+}
+
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
     match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", _ => "unknown" }
@@ -3363,6 +3370,18 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         drop_slot(mut g, TS, sb2)
         return TB
     }
+    // a sure kind that is no number: xampl run stops here while running, in its words (the build
+    // goes on, as the line may never run); the rest of this line is not reached
+    if g.last && ta != TU && tb != TU && (refine(ta, TN) == TCLASH || refine(tb, TN) == TCLASH) {
+        let ar = op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
+        let od = op == "<" || op == "<=" || op == ">" || op == ">="
+        if ar || od {
+            let lbad = refine(ta, TN) == TCLASH
+            let msg = if ar && lbad { "cannot use $op on ${run_kind(ta)}" } else if ar { "cannot use $op on num and ${run_kind(tb)}" } else if lbad { "left side of $op should be a number but is ${run_kind(ta)}" } else { "right side of $op should be a number but is ${run_kind(tb)}" }
+            emit_fail(mut g, line, rd_str(mut g.a, msg), if ar { "X0302" } else { "X0300" })
+            return if od { TB } else { TN }
+        }
+    }
     want(g, ta, TN, "left side of $op", line)?
     want(g, tb, TN, "right side of $op", line)?
     match op {
@@ -4573,7 +4592,13 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return et
     }
     let tb = gen_expr(mut g, nd.kids[0])?
-    if tb == TS { fail err(nd.line, "a character of a text by index is not native yet: use cut(t, i, i + 1)") }
+    if tb == TS {
+        // xampl run has no text index either: it stops here while running, in its words
+        drop_x0(mut g, TS)
+        emit_fail(mut g, nd.line, rd_str(mut g.a, "indexed value should be a tensor but is str"), "X0300")
+        movsd_rd(mut g.a, 0, g.c_zero)
+        return TN
+    }
     if tb == TK {
         let sb = new_slot(mut g)
         movsd_store(mut g.a, 0, sb)
@@ -5163,6 +5188,14 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
         } else if path.len() == 1 && depth != NONE {
             // the list will hold boxes (learned for the next pass)
             hint_local(mut g, base.text, join(t, tv) + TL)
+            return
+        } else if t == TN {
+            // a list of numbers is a tensor in xampl run too: setting anything else into it stops
+            // there, while running (the build goes on: the line may never run)
+            if g.last {
+                movsd_load(mut g.a, 0, sv)
+                emit_fail(mut g, nd.line, rd_str(mut g.a, "a tensor's number should be a number but is ${run_kind(tv)}"), "X0300")
+            }
             return
         } else {
             if g.last { fail err(nd.line, "this part should be ${tname(t)} but is ${tname(tv)}") }
