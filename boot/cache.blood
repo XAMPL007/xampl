@@ -169,7 +169,7 @@ pub fn read_names(base: str) -> Option<Sym> needs { std.sys.Fs } {
     }
     let ma = get_vec(mut r)
     if r.bad { return .None }
-    .Some(Sym { shards, mem_arity: ma, keep_at: [], cases: Map.new(), first_case: [] })
+    .Some(Sym { shards, mem_arity: ma, keep_at: [], cases: Map.new(), first_case: [], ptyped: [], ptys: Map.new() })
 }
 
 // NAME.units: fixed layout, so an edit can patch it in place:
