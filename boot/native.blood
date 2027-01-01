@@ -3008,6 +3008,12 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     // the right side is kept only to be let go later (text, lists): a number is not stored
     let sb2 = new_slot(mut g)
     if is_rc(tb) { movsd_store(mut g.a, 0, sb2) }
+    if ta == TN && tb == TN && (op == "+" || op == "*") {
+        // both numbers: a + b == b + a, a * b == b * a to the last bit; the left side is added
+        // or multiplied in from its slot, no moves
+        sse_rbp(mut g.a, 0xF2, if op == "+" { 0x58 } else { 0x59 }, 0, sa)
+        return TN
+    }
     bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
     movsd_load(mut g.a, 0, sa)
     if op == "==" || op == "!=" {
