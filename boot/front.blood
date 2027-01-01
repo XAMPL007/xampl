@@ -785,6 +785,31 @@ pub fn stmt_f(mut f: Front) -> u64 fails { XErr } {
     }
     if k == K_PRO {
         f.pos += 1
+        // invent 9: pro NAME(a, b) -> r { ok ... } is a promise about every call of memory NAME
+        // (checked after each call in xampl test and xampl run --strict): kids are the values'
+        // names, then the result's name, then the body; nx = 1 marks it
+        if cur(f) == K_NAME && f.tk[f.pos + 1] == K_LP {
+            let name = name_tok(mut f)?
+            f.pos += 1
+            let mark = f.stack.len()
+            while cur(f) != K_RP {
+                let pl = cline(f)
+                let pn = name_tok(mut f)?
+                f.stack.push(node0(mut f, N_PARAM, pn, 0, pl))
+                if cur(f) == K_COMMA { f.pos += 1 } else if cur(f) != K_RP {
+                    fail err(cpos(f), "expected ',' or ')' after a name in a pro but found '${found(f)}'")
+                }
+            }
+            f.pos += 1
+            if cur(f) != K_ARROW { fail err(cpos(f), "pro ${name_of(f, name)}(...) needs -> and a name for the result, like pro area(w, h) -> r { ok r >= 0 }") }
+            f.pos += 1
+            let rl = cline(f)
+            let rn = name_tok(mut f)?
+            f.stack.push(node0(mut f, N_PARAM, rn, 0, rl))
+            let body = block_f(mut f)?
+            f.stack.push(body)
+            return node_list(mut f, N_PRO, name, 1, mark, line)
+        }
         if cur(f) != K_STR { fail err(line, "pro needs a name in quotes, like pro \"adds up\" { ... }") }
         let t = f.pos
         f.pos += 1

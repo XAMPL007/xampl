@@ -1,0 +1,40 @@
+# tests/promise.rite: invent 9, promises (pro NAME(a, b) -> r { ok ... }): kept after every call
+# in xampl test and xampl run --strict, with the call's values in the error; a plain run and a
+# native build run plainly; check knows the promise's names and its memory
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := env("XAMPL_EXE")
+on x == "" { x <- "bin/xampl.exe" }
+d := "promise-out"
+on !exists(d) { nest(d) }
+p := d + "/p.xa"
+fwrite(p, "mem area(w: num, h: num) -> num {\n    on w > 9 { ^ 0 - 1 }\n    ^ w * h\n}\npro area(w, h) -> r {\n    ok r == w * h\n}\nmem fib(n) {\n    on n < 2 { ^ n }\n    ^ fib(n - 1) + fib(n - 2)\n}\npro fib(n) -> r {\n    ok r >= 0\n    ok n < 2 || r == fib(n - 1) + fib(n - 2)\n}\nsay(area(2, 3), fib(12))\npro \"area works\" {\n    ok area(3, 4) == 12\n}\nsay(area(10, 1))\n")
+
+r := cmd([x, "run", "--interp", p])
+check("a plain run keeps no promise", r[0] == 0 && r[1] == "6 144\n-1\n")
+r <- cmd([x, "run", "--strict", p])
+check("run --strict stops at the broken call", r[0] == 1 && starts(r[1], "6 144\n") && find(r[2], "a promise of 'area' is broken: area(10, 1) gave -1, assertion failed at line 6") >= 0 && find(r[2], "X0910") >= 0)
+r <- cmd([x, "test", p])
+check("test keeps promises too", r[0] == 1 && find(r[1], "pass  area works") >= 0 && find(r[2], "area(10, 1) gave -1") >= 0)
+r <- cmd([x, "build", p, "-o", d + "/p.exe"])
+r <- cmd([d + "/p.exe"])
+check("a native build runs plainly", r[0] == 0 && r[1] == "6 144\n-1\n")
+
+fwrite(p, "mem f(a) {\n    ^ a\n}\npro ff(a) -> r {\n    ok r == a\n}\npro f(a, b) -> r {\n    ok rr == 1\n}\npro f(a) -> r {\n    ok r == a\n}\nsay(f(2))\n")
+r <- xcheck(p)
+check("check: a promise about no memory", find(r[2], "X0202: line 4, col 5: unknown function 'ff' (a pro promises about a memory) (did you mean 'f'?)") >= 0 || find(r[2], "X0202: line 4, col 5: unknown function 'ff'") >= 0)
+check("check: a promise with the wrong count", find(r[2], "X0203: line 7, col 5: 'f' takes 1 values but its pro names 2") >= 0)
+check("check: names inside a promise", find(r[2], "unknown name 'rr'") >= 0 && find(r[2], "line 10") < 0)
+
+fwrite(p, "mem twice(a) {\n    ^ a * 2\n}\npro twice(a) -> r {\n    ok r == a + a\n}\nsay(twice(2), twice(3))\n")
+r <- cmd([x, "run", "--strict", p])
+check("a kept promise changes nothing", r[0] == 0 && r[1] == "4 6\n")
+
+say("tests: " + (8 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }

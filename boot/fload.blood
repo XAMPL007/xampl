@@ -109,7 +109,8 @@ pub fn load_program(path: str, recover: bool) -> Prog needs { std.sys.Fs, std.sy
             if f.file != fi { continue }
             let b: [u8] = f.src
             for k in f.top {
-                if f.nk[k] == N_MEM || f.nk[k] == N_KEEP { top.push(conv(f, b, k, mut pr.nodes)) }
+                // (a module's promises too: they go with its memories)
+                if f.nk[k] == N_MEM || f.nk[k] == N_KEEP || (f.nk[k] == N_PRO && f.nx[k].to_u64() == 1) { top.push(conv(f, b, k, mut pr.nodes)) }
             }
         }
     }
@@ -149,6 +150,7 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     else if k == N_ON { nd.kind = "if" }
     else if k == N_WHILE { nd.kind = "while" }
     else if k == N_EACH { nd.kind = if f.nx[n].to_u64() == 1 { "each" } else { "for" }; nd.text = name_of(f, f.nc[n].to_u64()) }
+    else if k == N_PRO && f.nx[n].to_u64() == 1 { nd.kind = "promise"; nd.text = name_of(f, f.nc[n].to_u64()) }
     else if k == N_PRO { nd.kind = "test"; nd.text = str_value(f, b, f.nc[n].to_u64()) }
     else if k == N_OK { nd.kind = "assert" }
     else if k == N_EXPR { nd.kind = "expr" }

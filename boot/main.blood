@@ -19,7 +19,7 @@ pub const VERSION: str = "0.0.3"
 
 pub fn usage() -> str {
     let s = "xampl ${VERSION}: code that remembers\n\n"
-    s.push("  xampl run   FILE.xampl [--json]     run a program\n")
+    s.push("  xampl run   [--strict] FILE.xampl [--json]   run a program (--strict: keep every promise)\n")
     s.push("  xampl test  FILE.xampl [--json]     run it and its test blocks\n")
     s.push("  xampl check FILE.xampl [--json]     find every mistake without running (re-checks only what changed;\n")
     s.push("                                      --no-cache: always read everything, --time: show how long)\n")
@@ -102,6 +102,7 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     let timing = false
     let grip = false
     let interp = false
+    let strict = false
     let path = ""
     let rargs: Vec<str> = []
     let start: u64 = if mode == a[0] { 1 } else { 0 }
@@ -111,6 +112,7 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
         else if a[i] == "--time" { timing = true }
         else if a[i] == "--grip" && path == "" { grip = true }
         else if a[i] == "--interp" && path == "" { interp = true }
+        else if a[i] == "--strict" && path == "" { strict = true }
         else if path == "" { path = a[i].clone() }
         else { rargs.push(a[i].clone()) }
     }
@@ -127,11 +129,11 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     // tez (तेज़, quick): a plain run of a program the native writer takes is built once (kept by a
     // fingerprint of its source and of this engine) and run as a native program; anything else,
     // and any run that stops with an error, goes to the interpreter, so what is printed is the same
-    if mode == "run" && !json && !grip && !interp && rargs.len() == 0 && !path.ends_with(".rite") {
+    if mode == "run" && !json && !grip && !interp && !strict && rargs.len() == 0 && !path.ends_with(".rite") {
         let t = tez_run(path, pr.clone())?
         if t != 255 { return t }
     }
-    run_program(pr, mode == "test", json, rargs, grip)?
+    run_program(pr, mode == "test", json, rargs, grip, strict)?
 }
 
 // 255 = not run natively (the caller runs the interpreter)
@@ -288,11 +290,13 @@ pub fn check_cmd(path: str, json: bool, use_cache: bool, timing: bool) -> u8 nee
     1
 }
 
-pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool) -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
+pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool, strict: bool) -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { std.sys.IoError } {
     let files = pr.files.clone()
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
     e.rite = files.len() > 0 && files[0].ends_with(".rite")
     e.args = rargs.clone()
+    // invent 9: --strict checks every promise (pro NAME(..) -> r) after each call, as test does
+    if strict { e.pro_on = true }
     let a0 = std.perf.heap_allocs()
     let c0 = std.perf.buffer_copies()
     let failure0 = run_env(mut e, pr.root)

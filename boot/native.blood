@@ -2178,6 +2178,9 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             }
         },
         "each" => gen_each(mut g, nd)?,
+        // a promise (pro NAME(..) -> r) is kept by xampl test and run --strict; a native build
+        // runs plainly, as xampl run does
+        "promise" => {},
         "test" => {
             if !g.in_main || g.sc_disp.len() != 1 {
                 fail err(nd.line, "test blocks must be at the top level")

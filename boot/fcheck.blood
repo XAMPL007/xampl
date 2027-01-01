@@ -322,6 +322,28 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     } else if k == N_ON || k == N_WHILE {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         for i in 1..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
+    } else if k == N_PRO && f.nx[n].to_u64() == 1 {
+        // a promise: about a memory of the program, one name per value; its values' and
+        // result's names are kept inside its body
+        let nb = f.nb[n].to_u64()
+        let pg = r[f.nc[n].to_u64()]
+        let pl = f.nl[n].to_u64() | (f.file << 32)
+        if s.mem_arity[pg] == 0 {
+            let x = err(pl, "unknown function '${sym_name(s, pg)}' (a pro promises about a memory)")
+            x.code = "X0202"
+            x.hint = suggest(s, c, pg)
+            c.errs.push(x)
+        } else if s.mem_arity[pg] - 1 != nb - 2 {
+            let x = err(pl, "'${sym_name(s, pg)}' takes ${s.mem_arity[pg] - 1} values but its pro names ${nb - 2}")
+            x.code = "X0203"
+            c.errs.push(x)
+        }
+        let mark = c.locals.len()
+        for i in 0..nb - 1 { c.locals.push(r[f.nc[kid(f, n, i)].to_u64()]) }
+        c.depth += 1
+        ck_stmt(f, r, s, mut c, kid(f, n, nb - 1))
+        c.depth -= 1
+        c.locals.truncate(mark)
     } else if k == N_PRO {
         ck_stmt(f, r, s, mut c, kid(f, n, 0))
     } else if k == N_GIVE || k == N_OK || k == N_EXPR {

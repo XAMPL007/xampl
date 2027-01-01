@@ -183,6 +183,11 @@ pub struct Env {
     keep: bool,
     // per node: 0 not looked at, 1 a plain memory (only plain parameters, no guard), 2 not plain
     plain: Vec<u8>,
+    // invent 9: promises (pro NAME(a) -> r { }) by memory name, checked after each call when
+    // pro_on (xampl test, xampl run --strict); never from inside a promise (in_pro)
+    promises: Map<str, Vec<u64>>,
+    pro_on: bool,
+    in_pro: bool,
 }
 
 // a number as text: the shortest digits that read back as the same number, laid out as %g lays
@@ -342,7 +347,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -791,6 +796,12 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
             add_case(mut e, n)
             Flow.Next
         },
+        "promise" => {
+            let ps: Vec<u64> = e.promises.lookup(nd.text) ?? []
+            if !ps.contains(n) { ps.push(n) }
+            e.promises.insert(nd.text.clone(), ps)
+            Flow.Next
+        },
         "ret" => {
             if nd.kids.len() == 0 { return Flow.Ret(Val.Nil) }
             Flow.Ret(eval(mut e, nd.kids[0])?)
@@ -1236,6 +1247,8 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
     if e.nodes[c].kind != "var" { return .None }
     let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
     let first = fo ?? { return .None }
+    // a memory with promises to check takes the full way (call checks them)
+    if e.pro_on && !e.in_pro && e.promises.contains(e.nodes[c].text) { return .None }
     // a name kept in a scope hides the memory; cases and roles take the full way
     if find_at(e, c) != NO { return .None }
     // more than one case: the full way chooses among them (a memory is listed once per time its
@@ -1707,8 +1720,48 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
         .Ok(fl) => {
             let v = if fl is .Ret(v) { v } else { Val.Nil }
             if e.nodes[fnode].ty != "" { check_result(e.nodes[fnode].ty, v.clone(), "the result of '$fname'", line)? }
+            if e.pro_on && !e.in_pro && e.promises.contains(fname) { keep_promises(mut e, fname, args, v.clone(), line)? }
             v
         },
         .Err(x) => fail x,
+    }
+}
+
+// invent 9: every promise about memory fname, with its values and result named as the promise
+// names them; a broken one stops with the promise's words at the call's line
+pub fn keep_promises(mut e: Env, fname: str, args: Vec<Val>, v: Val, line: u64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    let ps: Vec<u64> = e.promises.lookup(fname) ?? []
+    for p in ps {
+        let pn = e.nodes[p].clone()
+        let nk = pn.kids.len()
+        if nk - 2 != args.len() {
+            fail err(pn.line, "pro $fname names ${nk - 2} value(s) but '$fname' was given ${args.len()}")
+        }
+        let frn: Vec<u64> = []
+        let frv: Vec<Val> = []
+        for i in 0..nk - 1 {
+            frn.push(pn.kids[i])
+            frv.push(if i < args.len() { args[i].clone() } else { v.clone() })
+        }
+        e.in_pro = true
+        open_frame(mut e, frn, frv)
+        let r = try run_block(mut e, pn.kids[nk - 1])
+        e.frames.pop() ?? 0
+        scope_pop(mut e)
+        e.in_pro = false
+        match r {
+            .Ok(_) => {},
+            .Err(x) => {
+                // the call as it happened, so the broken case can be read straight off
+                let shown = ""
+                for i in 0..args.len() {
+                    if i > 0 { shown.push(", ") }
+                    shown.push(show(args[i].clone()))
+                }
+                let y = err(line, "a promise of '$fname' is broken: $fname($shown) gave ${show(v.clone())}, ${x.msg} at line ${line_of(x.line)}")
+                y.code = "X0910"
+                fail y
+            },
+        }
     }
 }
