@@ -108,6 +108,11 @@ pub struct Env {
     oc: Vec<u8>,
     nid: Vec<u64>,
     names: Map<str, u64>,
+    // functions that remember (the same rule as native builds): per memory node 0 not looked at,
+    // 1 remembers, 2 does not, 3 being looked at; results keyed by [memory node, argument bits]
+    memo_st: Vec<u8>,
+    memo: Map<Vec<u64>, Val>,
+    mkey: Vec<u64>,
     frames: Vec<u64>,
     fns: Map<str, u64>,
     out: str,
@@ -287,7 +292,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [] }
 }
 
 pub fn emit(mut e: Env, s: str) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
@@ -1007,6 +1012,100 @@ pub fn is_plain(mut e: Env, f: u64) -> bool {
     e.plain[f] == 1
 }
 
+// the memory that node f names remembers its results: pure (no printing, no asserts or tests,
+// no globals, never changes a parameter, calls only itself, other pure memories or pure math
+// words), 1 to 4 parameters, and it calls itself more than once
+pub fn remembers(mut e: Env, f: u64) -> bool {
+    while e.memo_st.len() < e.nodes.len() { e.memo_st.push(0) }
+    if e.memo_st[f] == 1 || e.memo_st[f] == 3 { return true }
+    if e.memo_st[f] == 2 { return false }
+    e.memo_st[f] = 3
+    let ok = is_plain(mut e, f)
+    let ks = e.nodes[f].kids.len()
+    if ks < 2 || ks > 5 { ok = false }
+    if ok {
+        let c: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[f].text)
+        if c is .Some(l) { for x in l { if x != f { ok = false } } }
+    }
+    let body = e.nodes[f].kids[ks - 1]
+    if ok {
+        let params: Vec<u64> = []
+        for i in 0..ks - 1 { params.push(nid_at(e, e.nodes[f].kids[i])) }
+        let locals: Vec<u64> = []
+        memo_locals(e, body, mut locals)
+        ok = memo_pure(mut e, body, f, params, locals) && memo_self(e, body, e.nodes[f].text) >= 2
+    }
+    e.memo_st[f] = if ok { 1 } else { 2 }
+    ok
+}
+
+pub fn memo_locals(e: Env, n: u64, mut out: Vec<u64>) {
+    let k = e.nodes[n].kind
+    if k == "let" || k == "for" { out.push(nid_at(e, n)) }
+    for i in 0..e.nodes[n].kids.len() { memo_locals(e, e.nodes[n].kids[i], mut out) }
+}
+
+pub fn memo_self(e: Env, n: u64, me: str) -> u64 {
+    let c: u64 = 0
+    if e.nodes[n].kind == "call" {
+        let k = e.nodes[n].kids[0]
+        if e.nodes[k].kind == "var" && e.nodes[k].text == me { c += 1 }
+    }
+    for i in 0..e.nodes[n].kids.len() { c += memo_self(e, e.nodes[n].kids[i], me) }
+    c
+}
+
+pub fn memo_pure(mut e: Env, n: u64, me: u64, params: Vec<u64>, locals: Vec<u64>) -> bool {
+    let k = e.nodes[n].kind
+    let id = nid_at(e, n)
+    let ok = if k == "num" || k == "bool" || k == "str" || k == "let" || k == "ret" || k == "if" || k == "while"
+        || k == "for" || k == "block" || k == "expr" || k == "bin" || k == "un" {
+        true
+    } else if k == "var" {
+        params.contains(id) || locals.contains(id)
+    } else if k == "assign" {
+        locals.contains(id) && !params.contains(id)
+    } else if k == "call" {
+        let c = e.nodes[n].kids[0]
+        if e.nodes[c].kind != "var" { false } else if e.nodes[c].text == e.nodes[me].text { true } else {
+            let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
+            if fo is .Some(g) { remembers_or_pure(mut e, g) } else { memo_pure_word(e.nodes[c].text) }
+        }
+    } else { false }
+    if !ok { return false }
+    let start: u64 = if k == "call" { 1 } else { 0 }
+    for i in start..e.nodes[n].kids.len() {
+        if !memo_pure(mut e, e.nodes[n].kids[i], me, params, locals) { return false }
+    }
+    true
+}
+
+// another memory is pure (its own remembering aside): checked the same way
+pub fn remembers_or_pure(mut e: Env, g: u64) -> bool {
+    while e.memo_st.len() < e.nodes.len() { e.memo_st.push(0) }
+    if e.memo_st[g] == 0 { remembers(mut e, g) }
+    if e.memo_st[g] != 2 { return true }
+    // not remembering can also mean "calls itself once": look at purity alone
+    if !is_plain(mut e, g) { return false }
+    let ks = e.nodes[g].kids.len()
+    let params: Vec<u64> = []
+    for i in 0..ks - 1 { params.push(nid_at(e, e.nodes[g].kids[i])) }
+    let locals: Vec<u64> = []
+    memo_locals(e, e.nodes[g].kids[ks - 1], mut locals)
+    e.memo_st[g] = 3
+    let ok = memo_pure(mut e, e.nodes[g].kids[ks - 1], g, params, locals)
+    e.memo_st[g] = 2
+    ok
+}
+
+pub fn memo_pure_word(name: str) -> bool {
+    match name {
+        "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh"
+        | "sigmoid" | "pow" | "min" | "max" => true,
+        _ => false,
+    }
+}
+
 // a call of a plain memory with one case and values by place: no copies of nodes, no case
 // choosing. .None: not that kind of call (the full way is taken)
 pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
@@ -1047,6 +1146,28 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.
             }
         }
     }
+    // a remembering memory with number values: an answer already worked out is given back
+    let keep = false
+    let saved: Vec<u64> = []
+    if remembers(mut e, first) {
+        keep = true
+        e.mkey.clear()
+        e.mkey.push(first)
+        for k in 0..na - 1 {
+            if e.vv[start + k] is .Num(x) { e.mkey.push(x.to_bits()) } else { keep = false }
+        }
+        if keep {
+            let hit: Option<u64> = e.memo.index_of_slice_opt(e.mkey.view_of())
+            if hit is .Some(hi) {
+                let v = e.memo.values_view()[hi].clone()
+                e.depth -= 1
+                e.vn.truncate(start)
+                e.vv.truncate(start)
+                return .Some(v)
+            }
+            saved = e.mkey.clone()
+        }
+    }
     e.marks.push(start)
     e.frames.push(nscopes(e) - 1)
     let r = try run_block(mut e, e.nodes[first].kids[na - 1])
@@ -1054,7 +1175,11 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Stdio, std.
     scope_pop(mut e)
     e.depth -= 1
     match r {
-        .Ok(fl) => .Some(if fl is .Ret(v) { v } else { Val.Nil }),
+        .Ok(fl) => {
+            let v = if fl is .Ret(v) { v } else { Val.Nil }
+            if keep { e.memo.insert(saved, v.clone()) }
+            .Some(v)
+        },
         .Err(x) => fail x,
     }
 }
