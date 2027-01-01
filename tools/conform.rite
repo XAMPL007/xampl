@@ -86,12 +86,17 @@ tests := round("test")
 # round 3: native builds
 jobs := []
 rep i in 0..len(fs) {
-    on native[i] { jobs <- push(jobs, [x, "build", fs[i], "-o", tmp + "/xc_" + i + ".exe"]) }
+    on native[i] {
+        on exists(tmp + "/xc_" + i + ".exe") { fdel(tmp + "/xc_" + i + ".exe") }
+        jobs <- push(jobs, [x, "build", fs[i], "-o", tmp + "/xc_" + i + ".exe"])
+    }
 }
 builds := cmds(jobs)
 jobs <- []
 rep i in 0..len(fs) {
-    on native[i] { jobs <- push(jobs, [tmp + "/xc_" + i + ".exe"]) }
+    # a build that made nothing still gets its place, as a run that fails (not the whole round)
+    exe := tmp + "/xc_" + i + ".exe"
+    on native[i] && exists(exe) { jobs <- push(jobs, [exe]) } or native[i] { jobs <- push(jobs, [x, "build-made-nothing"]) }
 }
 nruns := cmds(jobs)
 
