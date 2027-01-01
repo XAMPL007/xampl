@@ -208,6 +208,11 @@ pub struct Ck {
     mg: Vec<u64>,
     // the kind of the expression ck_expr checked last (its parent reads it: no second walk)
     lastk: u8,
+    // by name number: how many times it is in locals, and its place + 1 in mg / pg (0: not there),
+    // so a lookup is one read, not a walk (a memory with many names was quadratic)
+    lc: Vec<u32>,
+    mi: Vec<u32>,
+    pi: Vec<u32>,
     mk: Vec<u8>,
     // invent 8: and the length of the number list it holds, when every := and <- agrees (NO: not known)
     ml: Vec<u64>,
@@ -221,7 +226,7 @@ pub struct Ck {
 }
 
 pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
-    let c = Ck { pg: [], pk: [], pl: [], locals: [], mg: [], mk: [], ml: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [], lastk: 0 }
+    let c = Ck { pg: [], pk: [], pl: [], locals: [], mg: [], mk: [], ml: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [], lastk: 0, lc: [], mi: [], pi: [] }
     for i in 0..f.top.len() {
         c.cur_key = keys[i]
         ck_stmt(f, r, s, mut c, f.top[i])
@@ -229,12 +234,41 @@ pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
     c.errs
 }
 
-pub fn is_declared(s: Sym, c: Ck, g: u64) -> bool {
-    let i = c.locals.len()
-    while i > 0 {
-        i -= 1
-        if c.locals[i] == g { return true }
+pub fn loc_push(mut c: Ck, g: u64) {
+    c.locals.push(g)
+    while c.lc.len() <= g { c.lc.push(0) }
+    c.lc[g] += 1
+}
+
+pub fn loc_cut(mut c: Ck, mark: u64) {
+    while c.locals.len() > mark {
+        let g = c.locals.pop() ?? 0
+        c.lc[g] -= 1
     }
+}
+
+pub fn is_local(c: Ck, g: u64) -> bool { g < c.lc.len() && c.lc[g] > 0 }
+
+// place of g in mg (NO: not there)
+pub fn mg_at(c: Ck, g: u64) -> u64 { if g < c.mi.len() && c.mi[g] > 0 { c.mi[g].to_u64() - 1 } else { NO } }
+pub fn pg_at(c: Ck, g: u64) -> u64 { if g < c.pi.len() && c.pi[g] > 0 { c.pi[g].to_u64() - 1 } else { NO } }
+
+pub fn mg_clear(mut c: Ck) {
+    for x in c.mg { c.mi[x] = 0 }
+    c.mg.clear()
+    c.mk.clear()
+    c.ml.clear()
+}
+
+pub fn pg_clear(mut c: Ck) {
+    for x in c.pg { c.pi[x] = 0 }
+    c.pg.clear()
+    c.pk.clear()
+    c.pl.clear()
+}
+
+pub fn is_declared(s: Sym, c: Ck, g: u64) -> bool {
+    if is_local(c, g) { return true }
     if g >= ID_PI && g < ID_PI + N_CONSTS { return true }
     if s.mem_arity[g] != 0 { return true }
     if c.in_mem { s.keep_at[g] != NO } else { s.keep_at[g] < c.cur_key }
@@ -247,13 +281,13 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         c.depth += 1
         for i in 0..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
         c.depth -= 1
-        c.locals.truncate(mark)
+        loc_cut(mut c, mark)
     } else if k == N_KEEP {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         let g = r[f.nc[n].to_u64()]
         ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
         ck_literal(f, r, s, mut c, f.nx[n].to_u64(), kid(f, n, 0), g, (f.nl[n].to_u64() | (f.file << 32)))
-        if c.in_mem || c.depth > 0 { c.locals.push(g) }
+        if c.in_mem || c.depth > 0 { loc_push(mut c, g) }
     } else if k == N_SET {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         let g = r[f.nc[n].to_u64()]
@@ -269,10 +303,10 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             // the handler sees the error under its name, like a value kept in a block
             let mark = c.locals.len()
             c.depth += 1
-            if f.nx[n].to_u64() == 1 { c.locals.push(r[f.nc[n].to_u64()]) }
+            if f.nx[n].to_u64() == 1 { loc_push(mut c, r[f.nc[n].to_u64()]) }
             ck_stmt(f, r, s, mut c, kid(f, n, 1))
             c.depth -= 1
-            c.locals.truncate(mark)
+            loc_cut(mut c, mark)
         }
     } else if k == N_SETAT {
         // the place's name must be kept already; its indexes and the value are checked as usual
@@ -292,7 +326,7 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     } else if k == N_MEM {
         // a memory at the top sees no outer names: nothing to save then (no copy per memory)
         let saved: Vec<u64> = if c.locals.len() == 0 { [] } else { c.locals.clone() }
-        c.locals.clear()
+        loc_cut(mut c, 0)
         c.in_mem = true
         learn_kinds(f, r, s, mut c, n)
         for i in 0..f.nb[n].to_u64() - 1 {
@@ -301,7 +335,7 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
                 if f.nb[p].to_u64() > 0 {
                     ck_expr(f, r, s, mut c, kid(f, p, 0))
                 } else {
-                    c.locals.push(r[f.nc[p].to_u64()])
+                    loc_push(mut c, r[f.nc[p].to_u64()])
                     ck_type(f, r, s, mut c, f.nx[p].to_u64(), (f.nl[p].to_u64() | (f.file << 32)))
                 }
             }
@@ -319,17 +353,16 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         ck_stmt(f, r, s, mut c, mem_body(f, n))
         c.ret_want = KU
         c.in_mem = false
-        c.mg.clear()
-        c.mk.clear()
-        c.ml.clear()
-        c.locals = saved
+        mg_clear(mut c)
+        loc_cut(mut c, 0)
+        for x in saved { loc_push(mut c, x) }
     } else if k == N_EACH {
         let nb = f.nb[n].to_u64()
         for i in 0..nb - 1 { ck_expr(f, r, s, mut c, kid(f, n, i)) }
         let mark = c.locals.len()
-        c.locals.push(r[f.nc[n].to_u64()])
+        loc_push(mut c, r[f.nc[n].to_u64()])
         ck_stmt(f, r, s, mut c, kid(f, n, nb - 1))
-        c.locals.truncate(mark)
+        loc_cut(mut c, mark)
     } else if k == N_ON || k == N_WHILE {
         ck_expr(f, r, s, mut c, kid(f, n, 0))
         for i in 1..f.nb[n].to_u64() { ck_stmt(f, r, s, mut c, kid(f, n, i)) }
@@ -350,11 +383,11 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             c.errs.push(x)
         }
         let mark = c.locals.len()
-        for i in 0..nb - 1 { c.locals.push(r[f.nc[kid(f, n, i)].to_u64()]) }
+        for i in 0..nb - 1 { loc_push(mut c, r[f.nc[kid(f, n, i)].to_u64()]) }
         c.depth += 1
         ck_stmt(f, r, s, mut c, kid(f, n, nb - 1))
         c.depth -= 1
-        c.locals.truncate(mark)
+        loc_cut(mut c, mark)
     } else if k == N_PRO {
         ck_stmt(f, r, s, mut c, kid(f, n, 0))
     } else if k == N_GIVE || k == N_OK || k == N_EXPR {
@@ -572,7 +605,7 @@ pub fn suggest(s: Sym, c: Ck, g: u64) -> str {
         if id >= G0 && N_NAMES_BI + (id - G0) / SHARDS >= s.shards[(id - G0) % SHARDS].noff.len() { continue }
         let known = id < N_BUILTIN_FNS + N_CONSTS || s.mem_arity[id] != 0 || s.keep_at[id] != NO
         let local = false
-        for l in c.locals { if l == id { local = true } }
+        if is_local(c, id) { local = true }
         if !known && !local { continue }
         // a name whose length differs by more than the limit can't be close: skip it unread
         let clen = if id < N_NAMES_BI { builtin_names()[id].len() } else { s.shards[(id - G0) % SHARDS].nlen[N_NAMES_BI + (id - G0) / SHARDS] }
@@ -671,9 +704,8 @@ pub fn kind_name(k: u8) -> str {
 
 // the learned kind of name g (KU when not learned or mixed)
 pub fn learned(c: Ck, g: u64) -> u8 {
-    for i in 0..c.mg.len() {
-        if c.mg[i] == g { return if c.mk[i] == KMIX { KU } else { c.mk[i] } }
-    }
+    let i = mg_at(c, g)
+    if i != NO { return if c.mk[i] == KMIX { KU } else { c.mk[i] } }
     KU
 }
 
@@ -681,17 +713,12 @@ pub fn learned(c: Ck, g: u64) -> u8 {
 // learning, every name counts as a local)
 pub fn var_kind(c: Ck, g: u64, learn: bool) -> u8 {
     if learn {
-        for i in 0..c.pg.len() {
-            if c.pg[i] == g { return if c.pk[i] == KMIX { KU } else { c.pk[i] } }
-        }
+        let i = pg_at(c, g)
+        if i != NO { return if c.pk[i] == KMIX { KU } else { c.pk[i] } }
         return KU
     }
     if !c.in_mem { return KU }
-    let i = c.locals.len()
-    while i > 0 {
-        i -= 1
-        if c.locals[i] == g { return learned(c, g) }
-    }
+    if is_local(c, g) { return learned(c, g) }
     KU
 }
 
@@ -743,14 +770,15 @@ pub fn learn_set(mut c: Ck, g: u64, t: u8) {
 
 // the same, with the length of the number list it gets (NO: not known)
 pub fn learn_set_len(mut c: Ck, g: u64, t: u8, l: u64) {
-    for i in 0..c.mg.len() {
-        if c.mg[i] == g {
-            if c.mk[i] != t { c.mk[i] = KMIX }
-            if c.ml[i] != l { c.ml[i] = NO }
-            return
-        }
+    let i = mg_at(c, g)
+    if i != NO {
+        if c.mk[i] != t { c.mk[i] = KMIX }
+        if c.ml[i] != l { c.ml[i] = NO }
+        return
     }
     c.mg.push(g)
+    while c.mi.len() <= g { c.mi.push(0) }
+    c.mi[g] = c.mg.len().to_u32()
     c.mk.push(if t == KU { KMIX } else { t })
     c.ml.push(l)
 }
@@ -792,11 +820,13 @@ pub fn shape_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u64 {
     if k == N_VAR {
         let g = r[f.nc[n].to_u64()]
         if learn {
-            for i in 0..c.pg.len() { if c.pg[i] == g { return if c.pk[i] == KT { c.pl[i] } else { NO } } }
+            let i = pg_at(c, g)
+            if i != NO { return if c.pk[i] == KT { c.pl[i] } else { NO } }
             return NO
         }
         if var_kind(c, g, false) != KT { return NO }
-        for i in 0..c.mg.len() { if c.mg[i] == g { return c.ml[i] } }
+        let i = mg_at(c, g)
+        if i != NO { return c.ml[i] }
         return NO
     }
     if k == N_UN { return if f.nc[n].to_u64() == K_MINUS.to_u64() { shape_of(f, r, c, kid(f, n, 0), learn) } else { NO } }
@@ -819,20 +849,17 @@ pub fn shape_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u64 {
 // before a memory's body is checked: the kind each name gets from all its := and <- (two rounds,
 // so a name kept from another name is known too)
 pub fn learn_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, m: u64) {
-    c.mg.clear()
-    c.mk.clear()
-    c.ml.clear()
+    mg_clear(mut c)
     let body = mem_body(f, m)
     let np = f.nb[m].to_u64() - 1
     // round one reads nothing learned yet (pg empty); no new record is made per memory
-    c.pg.clear()
-    c.pk.clear()
-    c.pl.clear()
+    pg_clear(mut c)
     for round in 0..2 {
         if round == 1 {
             // this round's record becomes the previous one: swapped, so nothing is copied or
             // made anew per memory (pg was cleared above)
             std.mem.swap(mut c.pg, mut c.mg)
+            std.mem.swap(mut c.pi, mut c.mi)
             std.mem.swap(mut c.pk, mut c.mk)
             std.mem.swap(mut c.pl, mut c.ml)
         }
