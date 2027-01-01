@@ -172,6 +172,9 @@ pub fn collect_sym(mut s: Sym, f: Front, r: Vec<u64>, keys: Vec<u64>, mut errs: 
 
 pub struct Ck {
     locals: Vec<u64>,
+    // inside a memory: the kind every := and <- of a name gives (kinds below), when they agree
+    mg: Vec<u64>,
+    mk: Vec<u8>,
     in_mem: bool,
     depth: u64,
     cur_key: u64,
@@ -179,7 +182,7 @@ pub struct Ck {
 }
 
 pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
-    let c = Ck { locals: [], in_mem: false, depth: 0, cur_key: 0, errs: [] }
+    let c = Ck { locals: [], mg: [], mk: [], in_mem: false, depth: 0, cur_key: 0, errs: [] }
     for i in 0..f.top.len() {
         c.cur_key = keys[i]
         ck_stmt(f, r, s, mut c, f.top[i])
@@ -251,6 +254,7 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         let saved = c.locals.clone()
         c.locals.clear()
         c.in_mem = true
+        learn_kinds(f, r, s, mut c, n)
         for i in 0..f.nb[n].to_u64() - 1 {
             let p = kid(f, n, i)
             if f.nk[p] == N_PARAM {
@@ -267,6 +271,8 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         ck_type(f, r, s, mut c, f.nx[n].to_u64(), (f.nl[n].to_u64() | (f.file << 32)))
         ck_stmt(f, r, s, mut c, mem_body(f, n))
         c.in_mem = false
+        c.mg.clear()
+        c.mk.clear()
         c.locals = saved
     } else if k == N_EACH {
         let nb = f.nb[n].to_u64()
@@ -351,7 +357,10 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             ck_expr(f, r, s, mut c, callee)
         }
         for i in 1..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
-    } else if k == N_UN || k == N_BIN || k == N_INDEX || k == N_ARR || k == N_RANGE || k == N_ROLE || k == N_FIELD || k == N_KOSH {
+    } else if k == N_UN || k == N_BIN {
+        for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+        ck_kinds(f, r, s, mut c, n)
+    } else if k == N_INDEX || k == N_ARR || k == N_RANGE || k == N_ROLE || k == N_FIELD || k == N_KOSH {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
     }
 }
@@ -482,4 +491,175 @@ test "edit distance" {
     assert edit_distance("mem", "mem") == 0
     assert edit_distance("sy", "say") == 1
     assert edit_distance("abc", "xyz") == 3
+}
+
+// ---------------------------------------------------------------- kinds
+// What check knows of a value's kind, only when it is certain: a mistake is reported only when
+// xampl run would certainly stop there, with the same words. KU = not known (no report).
+pub const KU: u8 = 0
+pub const KN: u8 = 1
+pub const KS: u8 = 2
+pub const KB: u8 = 3
+pub const KZ: u8 = 4
+pub const KK: u8 = 5
+pub const KT: u8 = 6
+pub const KL: u8 = 7
+pub const KMIX: u8 = 255
+
+pub fn kind_name(k: u8) -> str {
+    match k { 1 => "num", 2 => "str", 3 => "bool", 4 => "nil", 5 => "kosh", 6 => "tensor", 7 => "list", _ => "?" }
+}
+
+// the learned kind of name g (KU when not learned or mixed)
+pub fn learned(c: Ck, g: u64) -> u8 {
+    for i in 0..c.mg.len() {
+        if c.mg[i] == g { return if c.mk[i] == KMIX { KU } else { c.mk[i] } }
+    }
+    KU
+}
+
+// the kind of a name at a use: a local of this memory whose every := and <- agree (learn: while
+// learning, every name counts as a local)
+pub fn var_kind(c: Ck, g: u64, learn: bool) -> u8 {
+    if learn { return learned(c, g) }
+    if !c.in_mem { return KU }
+    let i = c.locals.len()
+    while i > 0 {
+        i -= 1
+        if c.locals[i] == g { return learned(c, g) }
+    }
+    KU
+}
+
+// the kind of expression n, or KU
+pub fn kind_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u8 {
+    let k = f.nk[n]
+    if k == N_NUM { return KN }
+    if k == N_STR { return KS }
+    if k == N_TRUE || k == N_FALSE { return KB }
+    if k == N_NIL { return KZ }
+    if k == N_KOSH { return KK }
+    if k == N_VAR { return var_kind(c, r[f.nc[n].to_u64()], learn) }
+    if k == N_ARR {
+        // all numbers: a tensor; any value that is surely not a number: a list
+        let nb = f.nb[n].to_u64()
+        if nb == 0 { return KU }
+        let nums = true
+        for i in 0..nb {
+            let t = kind_of(f, r, c, kid(f, n, i), learn)
+            if t != KN { nums = false }
+            if t == KS || t == KB || t == KZ || t == KK || t == KL || t == KT { return KL }
+        }
+        return if nums { KT } else { KU }
+    }
+    if k == N_UN {
+        let t = kind_of(f, r, c, kid(f, n, 0), learn)
+        if f.nc[n].to_u64() == K_MINUS.to_u64() && (t == KN || t == KT) { return t }
+        return KU
+    }
+    if k == N_BIN {
+        let op = f.nc[n].to_u64()
+        if op == K_LT.to_u64() || op == K_GT.to_u64() || op == K_LE.to_u64() || op == K_GE.to_u64() || op == K_EQ.to_u64() || op == K_NE.to_u64() { return KB }
+        if op == K_PLUS.to_u64() || op == K_MINUS.to_u64() || op == K_STAR.to_u64() || op == K_SLASH.to_u64() || op == K_PCT.to_u64() {
+            let a = kind_of(f, r, c, kid(f, n, 0), learn)
+            let b = kind_of(f, r, c, kid(f, n, 1), learn)
+            if op == K_PLUS.to_u64() && (a == KS || b == KS) { return KS }
+            if a == KN && b == KN { return KN }
+            if (a == KN || a == KT) && (b == KN || b == KT) { return KT }
+        }
+    }
+    KU
+}
+
+// set name g's kind while learning: the first kind it gets, or mixed when another comes
+pub fn learn_set(mut c: Ck, g: u64, t: u8) {
+    for i in 0..c.mg.len() {
+        if c.mg[i] == g {
+            if c.mk[i] != t { c.mk[i] = KMIX }
+            return
+        }
+    }
+    c.mg.push(g)
+    c.mk.push(if t == KU { KMIX } else { t })
+}
+
+// before a memory's body is checked: the kind each name gets from all its := and <- (two rounds,
+// so a name kept from another name is known too)
+pub fn learn_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, m: u64) {
+    c.mg.clear()
+    c.mk.clear()
+    let body = mem_body(f, m)
+    let np = f.nb[m].to_u64() - 1
+    for round in 0..2 {
+        let pg: Vec<u64> = c.mg.clone()
+        let pk: Vec<u8> = c.mk.clone()
+        c.mg.clear()
+        c.mk.clear()
+        for i in 0..np {
+            let p = kid(f, m, i)
+            if f.nk[p] == N_PARAM {
+                let ty = f.nx[p].to_u64()
+                let t = if f.nb[p].to_u64() > 0 || ty == 0 { KMIX } else {
+                    let w = r[ty - 1]
+                    if w == ID_NUM { KN } else if w == ID_STR { KS } else if w == ID_BOOL { KB } else { KMIX }
+                }
+                learn_set(mut c, r[f.nc[p].to_u64()], t)
+            }
+        }
+        let prev = Ck { locals: [], mg: pg, mk: pk, in_mem: false, depth: 0, cur_key: 0, errs: [] }
+        learn_node(f, r, prev, mut c, body)
+    }
+}
+
+// walk a body: every := and <- gives its name a kind (read with the last round's kinds in prev)
+pub fn learn_node(f: Front, r: Vec<u64>, prev: Ck, mut c: Ck, n: u64) {
+    let k = f.nk[n]
+    if k == N_KEEP || k == N_SET {
+        learn_set(mut c, r[f.nc[n].to_u64()], kind_of(f, r, prev, kid(f, n, 0), true))
+    } else if k == N_EACH || k == N_BACH {
+        learn_set(mut c, r[f.nc[n].to_u64()], KMIX)
+    } else if k == N_SETAT {
+        // a changed part can turn a tensor into a list
+        let p = kid(f, n, 0)
+        while f.nk[p] == N_INDEX || f.nk[p] == N_FIELD { p = kid(f, p, 0) }
+        if f.nk[p] == N_VAR { learn_set(mut c, r[f.nc[p].to_u64()], KMIX) }
+    }
+    if k == N_BLOCK || k == N_ON || k == N_WHILE || k == N_EACH || k == N_BACH || k == N_PRO {
+        for i in 0..f.nb[n].to_u64() { learn_node(f, r, prev, mut c, kid(f, n, i)) }
+    }
+}
+
+// an operator on values of certain kinds that xampl run would stop on
+pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
+    let line = f.nl[n].to_u64() | (f.file << 32)
+    if f.nk[n] == N_UN {
+        if f.nc[n].to_u64() != K_MINUS.to_u64() { return }
+        let t = kind_of(f, r, c, kid(f, n, 0), false)
+        if t == KS || t == KB || t == KZ || t == KK || t == KL { c.errs.push(err(line, "cannot negate ${kind_name(t)}")) }
+        return
+    }
+    let op = f.nc[n].to_u64()
+    let a = kind_of(f, r, c, kid(f, n, 0), false)
+    let b = kind_of(f, r, c, kid(f, n, 1), false)
+    if a == KU || b == KU { return }
+    let sym = if op == K_PLUS.to_u64() { "+" } else if op == K_MINUS.to_u64() { "-" } else if op == K_STAR.to_u64() { "*" }
+        else if op == K_SLASH.to_u64() { "/" } else if op == K_PCT.to_u64() { "%" } else if op == K_LT.to_u64() { "<" }
+        else if op == K_GT.to_u64() { ">" } else if op == K_LE.to_u64() { "<=" } else if op == K_GE.to_u64() { ">=" } else { "" }
+    if sym == "" { return }
+    if sym == "<" || sym == ">" || sym == "<=" || sym == ">=" {
+        if a == KS && b == KS { return }
+        if a != KN {
+            c.errs.push(err(line, "left side of $sym should be a number but is ${kind_name(a)}"))
+        } else if b != KN {
+            c.errs.push(err(line, "right side of $sym should be a number but is ${kind_name(b)}"))
+        }
+        return
+    }
+    if sym == "+" && (a == KS || b == KS) { return }
+    if a == KN || a == KT {
+        if b == KN || b == KT { return }
+        c.errs.push(err(line, "cannot use $sym on ${kind_name(a)} and ${kind_name(b)}"))
+        return
+    }
+    c.errs.push(err(line, "cannot use $sym on ${kind_name(a)}"))
 }
