@@ -1,0 +1,58 @@
+# 49: memory cases natively: fixed values, ranges, guards, several values, texts; tried in xampl
+# run's order (the most specific first, among equals the later one)
+#! native
+#! out 120 + - 0
+#! out low high other low
+#! out 5 30 same 2 5
+#! out greeting word yo
+#! out one
+mem fact(0) {
+    ^ 1
+}
+mem fact(n) {
+    ^ n * fact(n - 1)
+}
+mem sign(x: num) on x > 0 -> str {
+    ^ "+"
+}
+mem sign(x: num) on x < 0 -> str {
+    ^ "-"
+}
+mem sign(x: num) -> str {
+    ^ "0"
+}
+mem grade(1..5) {
+    ^ "low"
+}
+mem grade(5..10) {
+    ^ "high"
+}
+mem grade(s) {
+    ^ "other"
+}
+mem pair(0, y) {
+    ^ y
+}
+mem pair(x, 0) {
+    ^ x * 10
+}
+mem pair(x, y) on x == y && y > 1 {
+    ^ "same"
+}
+mem pair(x, y) {
+    ^ x + y
+}
+mem word("hi") {
+    ^ "greeting"
+}
+mem word(w) {
+    ^ "word " + w
+}
+say(fact(5), sign(3), sign(-2), sign(0))
+say(grade(1), grade(7), grade(10), grade(4.5))
+say(pair(0, 5), pair(3, 0), pair(2, 2), pair(1, 1), pair(2, 3))
+say(word("hi"), word("yo"))
+mem only(1) {
+    ^ "one"
+}
+say(only(1))
