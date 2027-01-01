@@ -140,9 +140,14 @@ pub fn rd_rcstr(mut a: Asm, s: str) -> u64 {
     while a.rdata.len() % 8 != 0 { a.rdata.push(0) }
     for i in 0..7 { a.rdata.push(0) }
     a.rdata.push(0x40)
-    for i in 0..8 { a.rdata.push(0) }
-    let off = a.rdata.len()
+    // the length word: (bytes before the first 0 + 1) * 4, as tlen keeps it, so a fixed text is
+    // never counted at run time
     let bytes = std.bytes.of_str(s)
+    let n: u64 = 0
+    while n < bytes.len() && bytes[n] != 0 { n += 1 }
+    let w = (n + 1) * 4
+    for i in 0..8 { a.rdata.push(((w >> (8 * i)) & 255).to_u8()) }
+    let off = a.rdata.len()
     for i in 0..bytes.len() { a.rdata.push(bytes[i]) }
     a.rdata.push(0)
     off

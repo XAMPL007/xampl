@@ -1738,6 +1738,12 @@ pub fn emit_list_helpers(mut g: Gen) {
     place(mut g.a, g.l_tlen)
     let t_st = new_label(mut g.a)
     let t_calc = new_label(mut g.a)
+    // a kept length (fixed texts of the program carry theirs from the start) is read first
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF8, 0x48, 0x85, 0xC0])
+    let t_none = new_label(mut g.a)
+    jcc(mut g.a, 4, t_none)
+    bs(mut g.a, [0x48, 0xC1, 0xE8, 0x02, 0x48, 0xFF, 0xC8, 0xC3])
+    place(mut g.a, t_none)
     bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x0F, 0xBA, 0xE0, 0x3E])
     jcc(mut g.a, 2, t_st)
     bs(mut g.a, [0x48, 0x8B, 0x41, 0xF8, 0x48, 0x85, 0xC0])
@@ -4802,16 +4808,30 @@ pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
     // every piece is worked out before s changes, so a stop part way leaves s as it was
     let k = pieces.len()
     let ses: Vec<i64> = []
+    let fixed: Vec<bool> = []
     for j in 0..k {
-        let tr = gen_expr(mut g, pieces[k - 1 - j])?
+        let pn = pieces[k - 1 - j]
+        // a fixed text of the program: nothing to work out, keep or let go (loaded at its use)
+        if g.nodes[pn].kind == "str" {
+            ses.push(0)
+            fixed.push(true)
+            continue
+        }
+        let tr = gen_expr(mut g, pn)?
         to_text(mut g, tr)
         let se = new_slot(mut g)
         movsd_store(mut g.a, 0, se)
         ses.push(se)
+        fixed.push(false)
     }
     for j in 0..k {
         let se = ses[j]
-        rbp_op(mut g.a, [0x48, 0x8B], 2, se)
+        if fixed[j] {
+            let off = rd_rcstr(mut g.a, g.nodes[pieces[k - 1 - j]].text)
+            rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, off)
+        } else {
+            rbp_op(mut g.a, [0x48, 0x8B], 2, se)
+        }
         if gl {
             rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
         } else {
@@ -4823,7 +4843,7 @@ pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
         } else {
             rbp_op(mut g.a, [0x48, 0x89], 0, d)
         }
-        drop_slot(mut g, TS, se)
+        if !fixed[j] { drop_slot(mut g, TS, se) }
     }
     true
 }

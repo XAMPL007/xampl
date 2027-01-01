@@ -1,0 +1,18 @@
+# 100: fixed texts carry their length from the start and are appended without being kept or let
+# go; lengths, appends of fixed and made texts and an empty fixed text agree with xampl run
+#! native
+#! out 6 6 0
+#! out 3000
+#! out ab-x-
+#! out 5
+say(len("héllo"), len("abcdef"), len(""))
+t := ""
+rep i in 0..1000 { t <- t + "a" + "" + "bc" }
+say(len(t))
+u := "ab"
+rep i in 0..2 { u <- u + "-" + str(nil) }
+mem w() { ^ "x" }
+v := "ab"
+v <- v + "-" + w() + "-"
+say(v)
+say(len(v))
