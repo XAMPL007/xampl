@@ -1,0 +1,19 @@
+# 71: check knows mm shapes: with sure lengths and a written column count it reports the mistakes
+# run would stop at, in run's words, and knows the length of the answer for later shape checks
+#! err X0302 9
+#! err X0302 15
+#! err X0302 16
+#! err X0302 16
+#! err X0999 16
+#! stop X0302
+say(mm([1, 2, 3], [1, 2, 3, 4], 2))
+mem f() {
+    a := [1, 2, 3, 4, 5, 6]
+    b := [1, 2, 3, 4, 5, 6]
+    c := mm(a, b, 3)
+    d := mm(a, b, 2)
+    e := mm(a, b, 4)
+    say(c + [1, 2, 3], d + [1, 2, 3], mm(a, b, 0.5))
+    ^ 0
+}
+say(f())

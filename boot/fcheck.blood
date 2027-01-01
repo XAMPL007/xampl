@@ -16,6 +16,8 @@ namespace xampl
 // say (any number of values), then 1-value, 2-value and 3-value built-ins, constants, type names
 // the place of dot in builtin_names (conformance 66 fails when it is wrong)
 pub const ID_DOT: u64 = 65
+// the place of mm (conformance 71 fails when it is wrong)
+pub const ID_MM: u64 = 105
 
 pub fn builtin_names() -> Vec<str> {
     ["say",
@@ -439,6 +441,10 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             let lb = shape_of(f, r, c, kid(f, n, 2), false)
             if la != NO && lb != NO && la != lb { c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "dot: tensor sizes differ ($la vs $lb)")) }
         }
+        if nargs == 3 && is_mm_call(f, r, n) {
+            let (_, why) = mm_shape(f, r, c, n, false)
+            if why != "" { c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), why)) }
+        }
     } else if k == N_UN || k == N_BIN {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
         ck_kinds(f, r, s, mut c, n)
@@ -636,6 +642,7 @@ pub fn var_kind(c: Ck, g: u64, learn: bool) -> u8 {
 
 // the kind of expression n, or KU
 pub fn kind_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u8 {
+    if f.nk[n] == N_CALL && is_mm_call(f, r, n) { return KT }
     let k = f.nk[n]
     if k == N_NUM { return KN }
     if k == N_STR { return KS }
@@ -694,8 +701,38 @@ pub fn learn_set_len(mut c: Ck, g: u64, t: u8, l: u64) {
 }
 
 // invent 8: the length of the number list expression n surely gives, or NO
+// is node n a call of the built-in mm with three values
+pub fn is_mm_call(f: Front, r: Vec<u64>, n: u64) -> bool {
+    if f.nk[n] != N_CALL || f.nb[n].to_u64() != 4 { return false }
+    let callee = kid(f, n, 0)
+    f.nk[callee] == N_VAR && r[f.nc[callee].to_u64()] == ID_MM
+}
+
+// mm(a, b, n) with sure lengths and a written column count: [the length of its answer (NO when not
+// known), and run's own words for a mistake ("" for none)]
+pub fn mm_shape(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> (u64, str) {
+    let cn = kid(f, n, 3)
+    if f.nk[cn] != N_NUM { return (NO, "") }
+    let cols = f.nums[f.nc[cn].to_u64()]
+    if cols < 1.0 || cols != cols.floor() { return (NO, "mm: the column count must be a whole number of at least 1") }
+    let nc = cols.to_u64()
+    let lb = shape_of(f, r, c, kid(f, n, 2), learn)
+    if lb == NO { return (NO, "") }
+    if lb % nc != 0 { return (NO, "mm: sizes differ: the second value has $lb numbers, not rows of $nc") }
+    let k = lb / nc
+    let la = shape_of(f, r, c, kid(f, n, 1), learn)
+    if la == NO { return (NO, "") }
+    if k == 0 || la % k != 0 { return (NO, "mm: sizes differ: the first value has $la numbers, not rows of $k") }
+    (la / k * nc, "")
+}
+
 pub fn shape_of(f: Front, r: Vec<u64>, c: Ck, n: u64, learn: bool) -> u64 {
     let k = f.nk[n]
+    if k == N_CALL {
+        if !is_mm_call(f, r, n) { return NO }
+        let (l, _) = mm_shape(f, r, c, n, learn)
+        return l
+    }
     if k == N_ARR { return if kind_of(f, r, c, n, learn) == KT { f.nb[n].to_u64() } else { NO } }
     if k == N_VAR {
         let g = r[f.nc[n].to_u64()]

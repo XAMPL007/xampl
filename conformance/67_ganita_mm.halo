@@ -4,6 +4,7 @@
 #! out [1, 2, 2, 4, 3, 6]
 #! out true
 #! out 1000000
+#! err X0302 24
 #! stop X0302
 mem slow(a, b, m, k, n) {
     o := zeros(m * n)
