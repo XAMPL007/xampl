@@ -3064,6 +3064,13 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             return call_mem(mut g, "kosh_keys", [t], [s0], line)?
         }
         need_n(nargs, 2, name, line)?
+        if t != TK && t != TA && t != TU {
+            // a sure value that is no kosh stops here, in xampl run's words (it was read as a
+            // kosh and crashed)
+            let what = if t == TL + TN { "tensor" } else if is_list(t) { "list" } else { tname(t) }
+            emit_fail(mut g, line, rd_str(mut g.a, "$name needs a kosh, not $what"))
+            return TU
+        }
         let tk = gen_expr(mut g, nd.kids[2])?
         to_text(mut g, tk)
         let s1 = new_slot(mut g)
