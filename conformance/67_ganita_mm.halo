@@ -1,0 +1,23 @@
+# 67: invent 11, Ganita mm(a, b, n): matrix a (m x k, rows one after another) times b (k x n);
+# AVX2 four columns at once, rows over all cores, each answer one fma chain in k order
+#! out [58, 64, 139, 154]
+#! out [1, 2, 2, 4, 3, 6]
+#! out true
+#! out 1000000
+#! stop X0302
+mem slow(a, b, m, k, n) {
+    o := zeros(m * n)
+    rep i in 0..m { rep j in 0..n {
+        s := 0
+        rep p in 0..k { s <- s + a[i * k + p] * b[p * n + j] }
+        o[i * n + j] <- s
+    } }
+    ^ o
+}
+say(mm([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], 2))
+say(mm([1, 2, 3], [1, 2], 2))
+a := randn(37 * 29, 1)
+b := randn(29 * 23, 2)
+say(maxerr(mm(a, b, 23), slow(a, b, 37, 29, 23)) < 1e-12)
+say(len(mm(randn(1000 * 1000, 3), randn(1000 * 1000, 4), 1000)))
+say(mm([1, 2, 3], [1, 2, 3, 4], 2))

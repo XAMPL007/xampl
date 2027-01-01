@@ -155,6 +155,24 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
                 },
             }
         },
+        "mm" => {
+            // invent 11, Ganita: mm(a, b, n) multiplies matrix a (m x k, rows one after another)
+            // by b (k x n): 4 columns at once in AVX2, rows spread over all cores. Each answer is
+            // one fused multiply-add chain in the order of k, so it is the same bits on any
+            // number of cores, and the same as the plain loop with fma
+            need(args, 3, name, line)?
+            let a = as_ten(args[0].clone(), "mm's first value", line)?
+            let b = as_ten(args[1].clone(), "mm's second value", line)?
+            let nf = as_num(args[2].clone(), "mm's column count", line)?
+            if nf < 1.0 || nf != nf.floor() { fail err(line, "mm: the column count must be a whole number of at least 1") }
+            let n = nf.to_u64()
+            if b.data.len() % n != 0 { fail err(line, "mm: sizes differ: the second value has ${b.data.len()} numbers, not rows of $n") }
+            let k = b.data.len() / n
+            if k == 0 || a.data.len() % k != 0 { fail err(line, "mm: sizes differ: the first value has ${a.data.len()} numbers, not rows of $k") }
+            let m = a.data.len() / k
+            if m * n > 100000000 { fail size_err(line, "mm") }
+            ten(ganita_mm(a.data, b.data, m, k, n))
+        },
         "dot" => {
             let (a, b) = two_ten(args, name, line)?
             let s: f64 = 0.0
@@ -380,4 +398,47 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
         },
         _ => fail err(line, "unknown function '$name'"),
     }
+}
+
+// invent 11: the matrix product kernel (see "mm"); blocks of rows go to the pool's threads
+pub fn ganita_mm(a: Vec<f64>, b: Vec<f64>, m: u64, k: u64, n: u64) -> Vec<f64> needs { std.tasks.Tasks } {
+    // about 2 million multiply-adds per block, so small products stay on one thread
+    let per = std.num.max(1, 2000000 / std.num.max(1, k * n))
+    let cuts: Vec<u64> = []
+    let r: u64 = 0
+    while r < m {
+        cuts.push(r)
+        r += per
+    }
+    let parts = std.tasks.par_map(cuts.view_of(), |r0: u64| -> Vec<f64> { mm_rows(a, b, r0, std.num.min(m, r0 + per), k, n) })
+    let out: Vec<f64> = []
+    for p in parts { for x in p { out.push(x) } }
+    out
+}
+
+pub fn mm_rows(a: Vec<f64>, b: Vec<f64>, r0: u64, r1: u64, k: u64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let n4 = n - n % 4
+    let row: Vec<f64> = []
+    for j in 0..n { row.push(0.0) }
+    for i in r0..r1 {
+        let j: u64 = 0
+        while j < n4 {
+            let acc = std.simd.f64x4.splat(0.0)
+            for p in 0..k {
+                let av = std.simd.f64x4.splat(a[i * k + p])
+                acc = std.simd.f64x4.fma(av, std.simd.f64x4.load_slice(b.view_of(), p * n + j), acc)
+            }
+            std.simd.f64x4.store_slice(acc, mut row, j)
+            j += 4
+        }
+        while j < n {
+            let s: f64 = 0.0
+            for p in 0..k { s = std.f64.fma(a[i * k + p], b[p * n + j], s) }
+            row[j] = s
+            j += 1
+        }
+        for x in row { out.push(x) }
+    }
+    out
 }
