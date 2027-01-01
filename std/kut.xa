@@ -707,6 +707,30 @@ mem kut_len(v) -> num {
     ^ len(kut_list(v))
 }
 
+#: the letters of t, in order (rep c in t)
+mem kut_chars(t: str) {
+    out := []
+    n := len(t)
+    i := 0
+    rep i < n {
+        c := ank(t, i)
+        w := 1
+        on c >= 240 { w <- 4 } or c >= 224 { w <- 3 } or c >= 192 { w <- 2 }
+        out <- push(out, cut(t, i, i + w))
+        i <- i + w
+    }
+    ^ out
+}
+
+#: what rep x in v walks for a v whose kind is known only while running: a kosh's keys, a
+#: text's letters, a list's items
+mem kut_iter(v) {
+    k := kut_kind(v)
+    on k == 6 { ^ kosh_keys(v) }
+    on k == 3 { ^ kut_chars("" + v) }
+    ^ kut_list(v)
+}
+
 #: x in xs (a list): is an item equal to x
 mem kut_in(x, xs) -> bool {
     rep y in xs {
@@ -760,6 +784,8 @@ mem low(t: str) -> str {
 pro "kinds, parts, in, low" {
     ok kut_kind(nil) == 0 && kut_kind(1) == 1 && kut_kind(true) == 2 && kut_kind("a") == 3
     ok kut_kind([1]) == 4 && kut_kind(["a"]) == 4 && kut_kind({a: 1}) == 6 && kut_kind("nil") == 3
+    ok glue(kut_chars("héy😀"), ",") == "h,é,y,😀" && len(kut_chars("")) == 0
+    ok glue(kut_iter({a: 1, b: 2}), ",") == "a,b" && len(kut_iter([1, 2, 3])) == 3
     ok kut_len([1, 2]) == 2 && kut_len("abc") == 3 && kut_len({a: 1}) == 1
     ok kut_part([5, 6], 1) == 6 && kut_part({"1": 7}, 1) == 7
     ok kut_in(2, [1, 2]) && !kut_in(3, [1, 2]) && kut_in("a", [1, "a"]) && kut_inr(2, 0, 3) && !kut_inr(3, 0, 3)
