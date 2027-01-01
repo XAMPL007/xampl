@@ -1,0 +1,17 @@
+# 92: a wrong kind for a typed parameter stops in xampl run's words in a native build too
+# ('x' in half should be num but is nil), caught or not
+#! native
+#! out 4
+#! out 'x' in half should be num but is nil
+#! out 's' in half should be str but is num
+#! stop X0300
+mem total(t: tensor) -> num {
+    ^ sum(t)
+}
+mem half(x: num, s: str) -> num {
+    ^ x / 2
+}
+bach { say(half(val("8"), "a")) } or e { say(e.msg) }
+bach { say(half(val("[1]"), "a")) } or e { say(e.msg) }
+bach { say(half(2, val("3"))) } or e { say(e.msg) }
+say(total(val("3")))

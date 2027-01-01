@@ -159,6 +159,15 @@ pub struct Gen {
     f_fail: u64,
     f_err: u64,
     f_errc: u64,
+    f_errcc: u64,
+    f_errnc: u64,
+    // a value for a typed parameter: an unboxing stop says "should be num" (xampl run's words for
+    // parameters), not "should be a number"
+    plain_kind: bool,
+    // memories with cases, made into one memory whose last line stops with "no case of ..."
+    // (X0406, shown at the call's line as xampl run shows it), and those stops' message nodes
+    case_fns: Map<str, bool>,
+    case_msgs: Map<u64, bool>,
     f_pass: u64,
     f_sum: u64,
     m_divz: u64,
@@ -203,7 +212,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -273,6 +282,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     }
     if nd.kind == "bach" { out.insert("kut_code", true) }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
+    if nd.kind == "var" && (nd.text == "and32" || nd.text == "or32" || nd.text == "xor32" || nd.text == "shl32" || nd.text == "shr32" || nd.text == "rotr32" || nd.text == "not32") { out.insert("kut_w32_err", true) }
     if nd.kind == "index" {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
@@ -350,6 +360,8 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.f_fail = rd_str(mut g.a, "  FAIL  %s: line %I64d: %s\n")
     g.f_err = rd_str(mut g.a, "error: line %I64d: %s\n")
     g.f_errc = rd_str(mut g.a, "error %s: line %I64d: %s\n")
+    g.f_errcc = rd_str(mut g.a, "error %s: line %I64d, col %I64d: %s\n")
+    g.f_errnc = rd_str(mut g.a, "error: line %I64d, col %I64d: %s\n")
     g.f_pass = rd_str(mut g.a, "  pass  %s\n")
     g.f_sum = rd_str(mut g.a, "tests: %I64d passed, %I64d failed\n")
     g.m_divz = rd_str(mut g.a, "division by zero")
@@ -1177,13 +1189,16 @@ pub fn emit_helpers(mut g: Gen) {
     // test runner; otherwise print the error and exit 1
     place(mut g.a, g.l_err)
     let fe = prologue(mut g.a)
-    set_frame(mut g.a, fe, 64)
+    set_frame(mut g.a, fe, 80)
     // a line marked as inside std/kut.xa: the program's own calling line instead
     let l_own = new_label(mut g.a)
     bs(mut g.a, [0x0F, 0xBA, 0xE1, 0x1F])
     jcc(mut g.a, 3, l_own)
     rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_ULINE)
     place(mut g.a, l_own)
+    // the column apart ([rbp-40]), the line alone in rcx
+    bs(mut g.a, [0x48, 0x89, 0xC8, 0x48, 0xC1, 0xE8, 0x14, 0x25, 0xFF, 0x07, 0, 0, 0x48, 0x89, 0x45, 0xD8,
+                 0x81, 0xE1, 0xFF, 0xFF, 0x0F, 0x00])
     rbp_op(mut g.a, [0x4C, 0x89], 0, -32)
     rbp_op(mut g.a, [0x48, 0x89], 1, -8)
     rbp_op(mut g.a, [0x48, 0x89], 2, -16)
@@ -1229,19 +1244,42 @@ pub fn emit_helpers(mut g: Gen) {
     // with its code, as xampl run shows it ("error X0300: line 5: ..."), when the site gave one
     let l_noc = new_label(mut g.a)
     let l_fmt = new_label(mut g.a)
+    let l_c1 = new_label(mut g.a)
+    let l_c2 = new_label(mut g.a)
     rbp_op(mut g.a, [0x4C, 0x8B], 0, -32)
     bs(mut g.a, [0x4D, 0x85, 0xC0])
     jcc(mut g.a, 4, l_noc)
-    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_errc)
     rbp_op(mut g.a, [0x4C, 0x8B], 1, -8)
+    rbp_op(mut g.a, [0x48, 0x83], 7, -40)
+    b1(mut g.a, 0)
+    jcc(mut g.a, 5, l_c1)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_errc)
     rbp_op(mut g.a, [0x48, 0x8B], 0, -16)
     bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x20])
     call_imp(mut g.a, I_SPRINTF)
     jmp(mut g.a, l_fmt)
+    place(mut g.a, l_c1)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_errcc)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, -16)
+    bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x28])
+    rbp_op(mut g.a, [0x48, 0x8B], 0, -40)
+    bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x20])
+    call_imp(mut g.a, I_SPRINTF)
+    jmp(mut g.a, l_fmt)
     place(mut g.a, l_noc)
-    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_err)
     rbp_op(mut g.a, [0x4C, 0x8B], 0, -8)
+    rbp_op(mut g.a, [0x48, 0x83], 7, -40)
+    b1(mut g.a, 0)
+    jcc(mut g.a, 5, l_c2)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_err)
     rbp_op(mut g.a, [0x4C, 0x8B], 1, -16)
+    call_imp(mut g.a, I_SPRINTF)
+    jmp(mut g.a, l_fmt)
+    place(mut g.a, l_c2)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_errnc)
+    rbp_op(mut g.a, [0x4C, 0x8B], 1, -40)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, -16)
+    bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x20])
     call_imp(mut g.a, I_SPRINTF)
     place(mut g.a, l_fmt)
     bs(mut g.a, [0x4C, 0x63, 0xC0])
@@ -1324,6 +1362,12 @@ pub fn emit_any_helpers(mut g: Gen) {
     let u_w3 = new_label(mut g.a)
     let u_wg = new_label(mut g.a)
     let u_out = new_label(mut g.a)
+    // bit 8 of the wanted tag: say "should be num" (a parameter's words); [rbp-24] keeps it
+    let u_nf = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0xC7, 0x45, 0xE8, 0, 0, 0, 0, 0x48, 0x0F, 0xBA, 0x65, 0x18, 0x08])
+    jcc(mut g.a, 3, u_nf)
+    bs(mut g.a, [0x48, 0x0F, 0xBA, 0x75, 0x18, 0x08, 0x48, 0xC7, 0x45, 0xE8, 1, 0, 0, 0])
+    place(mut g.a, u_nf)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x01, 0x48, 0x3B, 0x45, 0x18])
     jcc(mut g.a, 5, u_bad)
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x83, 0xF8, 0x03])
@@ -1341,7 +1385,9 @@ pub fn emit_any_helpers(mut g: Gen) {
     call_label(mut g.a, g.l_new)
     bs(mut g.a, [0x48, 0x89, 0x45, 0xF8, 0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x09])
     call_label(mut g.a, g.l_kname)
-    bs(mut g.a, [0x48, 0x89, 0x45, 0xF0, 0x48, 0x8B, 0x45, 0x18, 0x48, 0x83, 0xF8, 0x01])
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF0, 0x48, 0x83, 0x7D, 0xE8, 0x00])
+    jcc(mut g.a, 5, u_wg)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0x18, 0x48, 0x83, 0xF8, 0x01])
     jcc(mut g.a, 5, u_w3)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8])
     rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, f_num)
@@ -1600,7 +1646,7 @@ pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
         movsd_store(mut g.a, 0, sb)
         sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
         bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
-        d32(mut g.a, to.to_i64())
+        d32(mut g.a, to.to_i64() + if g.plain_kind { 256 } else { 0 })
         bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x10])
         d32(mut g.a, err_line(g, line))
         let w = rd_str(mut g.a, what)
@@ -2217,7 +2263,27 @@ pub fn to_word32(mut g: Gen, name: str, line: u64) {
     jcc(mut g.a, 0xC, l_bad)
     jmp(mut g.a, l_ok)
     place(mut g.a, l_bad)
-    emit_fail(mut g, line, rd_str(mut g.a, "$name's value should be a whole number"), "X0300")
+    let ws = ["and32", "or32", "xor32", "shl32", "shr32", "rotr32", "not32"]
+    let k: u64 = 0
+    for i in 0..ws.len() { if ws[i] == name { k = i } }
+    match g.fn_label.lookup("kut_w32_err") {
+        .Some(lb) => {
+            // "xor32's value should be a whole number, not 1.5", as xampl run says it
+            g.called.insert("kut_w32_err", true)
+            g.max_out = std.num.max(g.max_out, 16)
+            let kv = rd_f64(mut g.a, k.to_f64())
+            bs(mut g.a, [0xF2, 0x0F, 0x11, 0x44, 0x24, 0x08])
+            movsd_rd(mut g.a, 0, kv)
+            bs(mut g.a, [0xF2, 0x0F, 0x11, 0x04, 0x24])
+            if !(g.kut_file != 0 && file_of(line) == g.kut_file) {
+                b1(mut g.a, 0xB9)
+                d32(mut g.a, line_word(line))
+                rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
+            }
+            call_label(mut g.a, lb)
+        },
+        .None => emit_fail(mut g, line, rd_str(mut g.a, "$name's value should be a whole number"), "X0300"),
+    }
     place(mut g.a, l_ok)
     bs(mut g.a, [0x89, 0xC0])
 }
@@ -2226,7 +2292,14 @@ pub fn to_word32(mut g: Gen, name: str, line: u64) {
 // error routine puts the program's own calling line in its place
 pub fn err_line(g: Gen, line: u64) -> i64 {
     if g.kut_file != 0 && file_of(line) == g.kut_file { return (line_of(line) | 2147483648).to_i64() }
-    line_of(line).to_i64()
+    line_word(line)
+}
+
+// a line as the error routine takes it: the line in bits 0..19, its column (when known, at most
+// 2047) in bits 20..30 ("line 26, col 5", as xampl run shows it)
+pub fn line_word(line: u64) -> i64 {
+    let c = std.num.min(col_of(line), 2047)
+    (std.num.min(line_of(line), 1048575) | (c << 20)).to_i64()
 }
 
 // the written pieces of a message ("index " + i + " is outside 0.." + n -> "index  is outside 0.."),
@@ -3264,7 +3337,13 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t = gen_expr(mut g, nd.kids[1])?
             to_text(mut g, t)
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2, 0xB9])
-            d32(mut g.a, err_line(g, line))
+            let made = g.case_msgs.contains(nd.kids[1])
+            d32(mut g.a, if made { (line_of(line) | 2147483648).to_i64() } else { err_line(g, line) })
+            if made {
+                rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0406"))
+                call_label(mut g.a, g.l_err)
+                return TV
+            }
             // a program's own dosh is X0700; one inside a std/kut.xa word has the code xampl run's
             // word gives for that message: from its written start when it has one (code_for looks
             // for words that start the message), else 0 (worked out from the message when asked)
@@ -3432,7 +3511,11 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         for i in 0..nargs {
             if conv[i] {
                 movsd_load(mut g.a, 0, slots[i])
-                coerce(mut g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)
+                // in xampl run's words: 't' in total should be tensor but is num
+                let pn = g.nodes[g.nodes[g.fn_node.lookup(name) ?? 0].kids[i]].text.clone()
+                g.plain_kind = true
+                coerce(mut g, ts[i], newp[i], "'$pn' in ${shown_name(name)}", line)
+                g.plain_kind = false
                 movsd_store(mut g.a, 0, slots[i])
             }
         }
@@ -3455,9 +3538,9 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         g.called.insert(name.clone(), true)
         // the program's own call into a std/kut.xa word: its line kept for a stop inside
         let cf = file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line)
-        if g.kut_file != 0 && cf == g.kut_file && file_of(line) != g.kut_file {
+        if (g.kut_file != 0 && cf == g.kut_file && file_of(line) != g.kut_file) || g.case_fns.contains(shown_name(name)) {
             b1(mut g.a, 0xB9)
-            d32(mut g.a, line_of(line).to_i64())
+            d32(mut g.a, line_word(line))
             rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
         }
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
@@ -3837,7 +3920,7 @@ pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
             bs(mut g.a, [0xF2, 0x0F, 0x11, 0x04, 0x24, 0xF2, 0x48, 0x0F, 0x2A, 0x09, 0xF2, 0x0F, 0x11, 0x4C, 0x24, 0x08])
             if !(g.kut_file != 0 && file_of(line) == g.kut_file) {
                 b1(mut g.a, 0xB9)
-                d32(mut g.a, line_of(line).to_i64())
+                d32(mut g.a, line_word(line))
                 rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
             }
             call_label(mut g.a, lb)
@@ -4205,6 +4288,8 @@ pub fn lower_cases(mut g: Gen, root: u64) fails { XErr } {
             gone.insert(c, true)
         }
         let msg = mk_node(mut g, "str", "no case of '$nm' fits these values", [], line)
+        g.case_msgs.insert(msg, true)
+        g.case_fns.insert(nm.clone(), true)
         let dosh = mk_node(mut g, "call", "", [mk_node(mut g, "var", "dosh", [], line), msg], line)
         body.push(mk_node(mut g, "expr", "", [dosh], line))
         let dk = dps.clone()

@@ -1164,6 +1164,7 @@ mem kut_code(m: str) -> str {
     on find(m, "not native yet") >= 0 { ^ "X0500" }
     on find(m, "is a system word") >= 0 { ^ "X0303" }
     on find(m, "no case of") >= 0 { ^ "X0406" }
+    on find(m, "at most 100000000 values") >= 0 { ^ "X0700" }
     on find(m, "ok got") >= 0 { ^ "X0402" }
     on find(m, "not available in native") >= 0 || find(m, "not in native") >= 0 || find(m, "must be defined at the top") >= 0 || find(m, "must be at the top") >= 0 { ^ "X0500" }
     on find(m, "should be") >= 0 || find(m, "elsewhere but") >= 0 || find(m, "gets nothing") >= 0 { ^ "X0300" }
@@ -1248,5 +1249,13 @@ mem kut_unit(s) -> num {
 #: index check calls it)
 mem kut_idx_err(i: num, n: num) -> num {
     dosh("index " + i + " is outside 0.." + n)
+    ^ 0
+}
+
+#: a 32-bit word given a value that is no whole number up to 2^53: the stop xampl run makes (k
+#: picks the word; a native build's check calls it)
+mem kut_w32_err(k: num, x: num) -> num {
+    ns := ["and32", "or32", "xor32", "shl32", "shr32", "rotr32", "not32"]
+    dosh(ns[k] + "'s value should be a whole number, not " + x)
     ^ 0
 }
