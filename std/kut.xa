@@ -813,6 +813,24 @@ pro "kut_neg negates each item" {
     ok len(kut_neg([])) == 0
 }
 
+#: a op b when one side is a tensor known only while running (op 1..5 is + - * / %): as in
+#: xampl run, numbers and tensors mix; anything else stops, the left side looked at first
+mem kut_bar(a, b, op: num) {
+    ka := kind(a)
+    kb := kind(b)
+    on ka != "num" && ka != "tensor" { dosh("cannot use " + cut("+-*/%", op - 1, op) + " on " + ka) }
+    on kb != "num" && kb != "tensor" { dosh("cannot use " + cut("+-*/%", op - 1, op) + " on " + ka + " and " + kb) }
+    on ka == "tensor" && kb == "tensor" { ^ kut_tll(kut_list(a), kut_list(b), op) }
+    on ka == "tensor" { ^ kut_tln(kut_list(a), b * 1, op) }
+    ^ kut_tnl(a * 1, kut_list(b), op)
+}
+
+pro "kut_bar mixes numbers and tensors" {
+    ok kut_bar([1, 2], 1, 1) == [2, 3]
+    ok kut_bar(10, [1, 2], 2) == [9, 8]
+    ok kut_bar([1, 2], [3, 4], 3) == [3, 8]
+}
+
 #: a number with a number list
 mem kut_tnl(x: num, ys, op: num) {
     out := []

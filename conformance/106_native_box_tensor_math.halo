@@ -1,0 +1,16 @@
+# 106: + - * / % with a value known only while running mix numbers and tensors as xampl run does
+# (either side, one size), and stop in run's words on anything else (left side looked at first)
+#! native
+#! out [2, 3] [0, -1] [1, 4] [1, 0] [2, 4] [4, 5] [0, -1] 0.5
+#! out X0302 tensor sizes differ: 2 vs 3
+#! out X0302 cannot use + on tensor and nil
+#! out X0302 cannot use * on list
+#! out X0400 division by zero
+#! stop X0302
+mem m(k) { ^ [nil, "a", true, 3, 2.5, [1, 2], [1, "b"]][k] }
+say(m(5) + 1, 1 - m(5), m(5) * m(5), m(5) % 2, m(5) + [1, 2], m(3) + [1, 2], -m(5) + 1, m(3) - m(4))
+bach { say(m(5) + [1, 2, 3]) } or e { say(e.code, e.msg) }
+bach { say(m(5) + nil) } or e { say(e.code, e.msg) }
+bach { say(m(6) * 2) } or e { say(e.code, e.msg) }
+bach { say(m(5) / 0) } or e { say(e.code, e.msg) }
+say(nil * m(5))

@@ -299,7 +299,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         out.insert("kosh_get", true)
     }
     if nd.kind == "bin" || nd.kind == "un" {
-        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar", "kut_neg"] { out.insert(w.clone(), true) }
+        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar", "kut_neg", "kut_bar"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "bin" && nd.text == "in" {
         for w in ["kut_in", "kut_inr", "kut_intext", "kosh_has"] { out.insert(w.clone(), true) }
@@ -1673,6 +1673,26 @@ pub fn emit_any_helpers(mut g: Gen) {
 // what names the value in an error ("left side of +")
 // the box in xmm0 -> its number, or a stop in xampl run's words for an operator (fmt has one %s
 // for the kind)
+// jump to l when either box (slots sa, sb) holds a list or tensor (tag 16 or more)
+pub fn box_ten_test(mut g: Gen, sa: i64, sb: i64, l: u64) {
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+    bs(mut g.a, [0x48, 0x83, 0x38, 0x10])
+    jcc(mut g.a, 3, l)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+    bs(mut g.a, [0x48, 0x83, 0x38, 0x10])
+    jcc(mut g.a, 3, l)
+}
+
+// boxes a and b (slots sa, sb; both taken over) with op 1..5 by std/kut kut_bar: a box into sr
+pub fn box_ten_op(mut g: Gen, sa: i64, sb: i64, opn: i64, sr: i64, line: u64) fails { XErr } {
+    let so = new_slot(mut g)
+    movsd_rd(mut g.a, 0, rd_f64(mut g.a, opn.to_f64()))
+    movsd_store(mut g.a, 0, so)
+    let tr = call_mem(mut g, "kut_bar", [TA, TA, TN], [sa, sb, so], line)?
+    coerce(mut g, tr, TA, "", line)
+    movsd_store(mut g.a, 0, sr)
+}
+
 pub fn coerce_op(mut g: Gen, fmt: str, line: u64) {
     coerce_words(mut g, TN, fmt, 512, line)
 }
@@ -1762,6 +1782,13 @@ pub fn box_as_list(mut g: Gen, what: str, line: u64) {
     rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
     bs(mut g.a, [0x48, 0x8B, 0x00, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08])
     call_label(mut g.a, g.l_lbox)
+    // a box holding a tensor (tag 17) gives a list of boxes that keeps the tensor mark (bit 1)
+    let l_nt = new_label(mut g.a)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sb)
+    bs(mut g.a, [0x48, 0x83, 0x39, 17])
+    jcc(mut g.a, 5, l_nt)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x80, 0x48, 0xF8, 0x02])
+    place(mut g.a, l_nt)
     jmp(mut g.a, l_done)
     place(mut g.a, l_same)
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
@@ -3078,8 +3105,9 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_load(mut g.a, 0, sr)
             return TB
         }
-        let pa = ta == TA || ta == TN || ta == TB
-        let pb = tb == TA || tb == TN || tb == TB
+        // (a list beside a box: boxed too, so run's tensor math or stop decides while running)
+        let pa = ta == TA || ta == TN || ta == TB || (is_list(ta) && (tb == TA))
+        let pb = tb == TA || tb == TN || tb == TB || (is_list(tb) && (ta == TA))
         if op == "+" && (ta == TA || tb == TA) && pa && pb {
             // + with a box: which way is known only while running. As in xampl run, text on
             // either side joins the two as shown; else both must be numbers (run's words)
@@ -3098,6 +3126,8 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
             bs(mut g.a, [0x48, 0x83, 0x38, 0x03])
             jcc(mut g.a, 4, l_text)
+            let l_ten = new_label(mut g.a)
+            box_ten_test(mut g, sa, sb, l_ten)
             movsd_load(mut g.a, 0, sa)
             coerce_op(mut g, "cannot use + on %s", line)
             let sx = new_slot(mut g)
@@ -3126,7 +3156,46 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, sr)
             drop_slot(mut g, TS, st_a)
             drop_slot(mut g, TS, st_b)
-            // both ways have let the two boxes go already (unbox and to_text take them over)
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_ten)
+            box_ten_op(mut g, sa, sb, 1, sr, line)?
+            // every way has let the two boxes go already (unbox, to_text and kut_bar take them over)
+            place(mut g.a, l_done)
+            movsd_load(mut g.a, 0, sr)
+            return TA
+        }
+        if (op == "-" || op == "*" || op == "/" || op == "%") && (ta == TA || tb == TA) && pa && pb {
+            // arithmetic with a box: numbers, or a tensor on either side (kut_bar, as xampl run
+            // mixes them); the answer is a box. As in run the left side is looked at first
+            let opn: i64 = if op == "-" { 2 } else if op == "*" { 3 } else if op == "/" { 4 } else { 5 }
+            let opf = if op == "%" { "%%" } else { op }
+            coerce(mut g, tb, TA, "", line)
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            movsd_load(mut g.a, 0, sa)
+            coerce(mut g, ta, TA, "", line)
+            movsd_store(mut g.a, 0, sa)
+            let l_ten = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            let sr = new_slot(mut g)
+            box_ten_test(mut g, sa, sb, l_ten)
+            movsd_load(mut g.a, 0, sa)
+            coerce_op(mut g, "cannot use $opf on %s", line)
+            let sx = new_slot(mut g)
+            movsd_store(mut g.a, 0, sx)
+            movsd_load(mut g.a, 0, sb)
+            coerce_op(mut g, "cannot use $opf on num and %s", line)
+            let sy = new_slot(mut g)
+            movsd_store(mut g.a, 0, sy)
+            let so = new_slot(mut g)
+            movsd_rd(mut g.a, 0, rd_f64(mut g.a, opn.to_f64()))
+            movsd_store(mut g.a, 0, so)
+            let tr = call_mem(mut g, "kut_ar", [TN, TN, TN], [sx, sy, so], line)?
+            coerce(mut g, tr, TA, "", line)
+            movsd_store(mut g.a, 0, sr)
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_ten)
+            box_ten_op(mut g, sa, sb, opn, sr, line)?
             place(mut g.a, l_done)
             movsd_load(mut g.a, 0, sr)
             return TA
@@ -4038,10 +4107,16 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                 bs(mut g.a, [0xB8, 16, 0, 0, 0, 0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x01, 0x48, 0x83, 0xD0, 0x00])
             } else if t == TA {
                 // a box: its tag; a list's (16) gets the tensor mark of the list inside
+                // (a list of boxes, tag 21, too: it is a tensor when it carries the mark)
                 let l_tag = new_label(mut g.a)
+                let l_lst = new_label(mut g.a)
                 bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0xF8, 0x10])
+                jcc(mut g.a, 4, l_lst)
+                bs(mut g.a, [0x48, 0x83, 0xF8])
+                b1(mut g.a, (TA + TL).to_u64())
                 jcc(mut g.a, 5, l_tag)
-                bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x01, 0x48, 0x83, 0xD0, 0x00])
+                place(mut g.a, l_lst)
+                bs(mut g.a, [0xB8, 16, 0, 0, 0, 0x48, 0x8B, 0x49, 0x08, 0x48, 0x0F, 0xBA, 0x61, 0xF8, 0x01, 0x48, 0x83, 0xD0, 0x00])
                 place(mut g.a, l_tag)
             } else {
                 // not sure yet on an early pass (the type settles later)
