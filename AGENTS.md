@@ -22,12 +22,14 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 | `xampl guide` / `xampl version` | this page / the version |
 
 Errors look like `error X0200: line 7: unknown name 'count' (did you mean 'cont'?)` (exit code 1).
+A syntax error also names the column (letters from the line's start, from 1): `error X0100: line 2,
+col 7: unexpected ','`; in `--json` it is `"col"` (0 when not known).
 Proof failures look like `  FAIL  <proof name>: line N: message`.
 
 ### JSON (`--json`)
 
 ```json
-check: {"ok":false,"errors":[{"code":"X0202","file":"a.xampl","line":3,"message":"unknown function 'sy'","hint":"did you mean 'say'?"}]}
+check: {"ok":false,"errors":[{"code":"X0202","file":"a.xampl","line":3,"col":0,"message":"unknown function 'sy'","hint":"did you mean 'say'?"}]}
 run:   {"ok":true,"output":["line printed", "..."],"error":null}
 test:  {"ok":false,"output":[...],"passed":1,"failed":1,"tests":[{"name":"t","ok":false,"error":{...}}],"error":null}
 ```
