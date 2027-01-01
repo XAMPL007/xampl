@@ -745,6 +745,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
         return Flow.Next
     }
     if kc == KC_WHILE {
+        if !e.krama_on && gk_loop(mut e, n) { return Flow.Next }
         let c = e.nodes[n].kids[0]
         let body = e.nodes[n].kids[1]
         let guard: u64 = 0
@@ -975,6 +976,7 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
             res
         },
         "for" => {
+            if !e.krama_on && gk_loop(mut e, n) { return Flow.Next }
             let a = as_num(eval(mut e, nd.kids[0])?, "for start", nd.line)?
             let b = as_num(eval(mut e, nd.kids[1])?, "for end", nd.line)?
             scope_push(mut e)

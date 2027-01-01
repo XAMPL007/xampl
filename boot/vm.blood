@@ -40,6 +40,8 @@ pub struct Gk {
     gnames: Vec<str>,
     callees: Vec<u64>,
     nregs: u64,
+    // a loop's names from outside it (slots 0, 1, ...): read in at the start, written back at the end
+    fnames: Vec<str>,
 }
 
 pub struct Gc {
@@ -54,6 +56,10 @@ pub struct Gc {
     maxr: u64,
     ok: bool,
     why: str,
+    // loop pass 1: a name not kept inside is noted (fnames) instead of read as a top value
+    collect: bool,
+    inloop: bool,
+    fnames: Vec<str>,
 }
 
 pub fn gc_alloc(mut c: Gc) -> u64 {
@@ -82,7 +88,7 @@ pub fn gc_find(c: Gc, name: str) -> u64 {
 
 // the ganak steps of memory f, or ok false when it has a part only the tree walker knows
 pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
-    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "" }
+    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: false, fnames: [] }
     let ks = e.nodes[f].kids.len()
     for i in 0..ks - 1 {
         let p = e.nodes[f].kids[i]
@@ -95,7 +101,7 @@ pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
     gc_stmt(mut e, mut c, e.nodes[f].kids[ks - 1])
     // falling off the end gives nil in the tree walker: ganak gives up there
     gc_emit(mut c, G_JMP, 0, 0, 0xFFFFFFFF)
-    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1 }
+    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1, fnames: [] }
     e.gwhy = c.why.clone()
     (k, c.ok)
 }
@@ -123,6 +129,10 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         if c.next > c.maxr { c.maxr = c.next }
     } else if k == "assign" {
         let slot = gc_find(c, e.nodes[n].text)
+        if slot == NO && c.collect {
+            gc_note(mut c, e.nodes[n].text)
+            slot = 0
+        }
         if slot == NO { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
         let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
         if r != slot { gc_emit(mut c, G_MOV, slot, r, 0) }
@@ -131,7 +141,7 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         gc_expr(mut e, mut c, e.nodes[n].kids[0])
         c.next = c.ltop
     } else if k == "ret" {
-        if e.nodes[n].kids.len() == 0 { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
+        if c.inloop || e.nodes[n].kids.len() == 0 { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
         let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
         gc_emit(mut c, G_RET, r, 0, 0)
         c.next = c.ltop
@@ -197,6 +207,11 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         c.why = "${c.why} S:${k}"
         c.ok = false
     }
+}
+
+pub fn gc_note(mut c: Gc, name: str) {
+    for x in c.fnames { if x == name { return } }
+    c.fnames.push(name.clone())
 }
 
 pub fn gc_const(mut c: Gc, x: f64) -> u64 {
@@ -268,6 +283,11 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
     if k == "var" {
         let s = gc_find(c, e.nodes[n].text)
         if s != NO { return s }
+        if c.collect {
+            gc_note(mut c, e.nodes[n].text)
+            return gc_alloc(mut c)
+        }
+        if c.inloop { c.ok = false; return 0 }
         // a top value: read when the step runs (a memory's own name is not a number: gives up)
         let gi = c.gnames.len()
         c.gnames.push(e.nodes[n].text.clone())
@@ -331,8 +351,7 @@ pub fn gk_fit(mut e: Env, f: u64) -> bool {
     true
 }
 
-// the code of memory f for this run: compiled once; NO when the tree walker must take it
-pub fn gk_of(mut e: Env, f: u64) -> u64 {
+pub fn gk_stamp(mut e: Env) {
     let stamp = (e.fgen << 32) | e.nodes.len()
     if e.gstamp != stamp {
         e.gcodes.clear()
@@ -340,6 +359,11 @@ pub fn gk_of(mut e: Env, f: u64) -> u64 {
         e.gstamp = stamp
     }
     while e.gidx.len() < e.nodes.len() { e.gidx.push(NO - 1) }
+}
+
+// the code of memory f for this run: compiled once; NO when the tree walker must take it
+pub fn gk_of(mut e: Env, f: u64) -> u64 {
+    gk_stamp(mut e)
     let gi = e.gidx[f]
     if gi != NO - 1 { return gi }
     // marked first, so a memory that calls itself finds its own place
@@ -356,7 +380,13 @@ pub fn gk_of(mut e: Env, f: u64) -> u64 {
 // run memory f with its numbers in e.gstack[base ..]: (the answer, true) or (0, false): give up
 pub fn gk_run(mut e: Env, f: u64, base: u64, depth: u64) -> (f64, bool) {
     let ci = gk_of(mut e, f)
-    if ci == NO || depth > 2000 { return (0.0, false) }
+    if ci == NO { return (0.0, false) }
+    gk_exec(mut e, ci, base, depth)
+}
+
+// run code ci with its slots at e.gstack[base ..]
+pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
+    if depth > 2000 { return (0.0, false) }
     let nr = e.gcodes[ci].nregs
     while e.gstack.len() < base + nr + 8 { e.gstack.push(0.0) }
     let pc: u64 = 0
@@ -421,4 +451,77 @@ pub fn gk_run(mut e: Env, f: u64, base: u64, depth: u64) -> (f64, bool) {
         }
         return (0.0, false)
     }
+}
+
+// the ganak steps of loop statement n (a while or a for): pass 1 finds the names it uses from
+// outside, pass 2 gives them slots 0, 1, ... (an inner := of the same name hides them as usual)
+pub fn gk_loop_compile(mut e: Env, n: u64) -> (Gk, bool) {
+    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: true, inloop: true, fnames: [] }
+    gc_stmt(mut e, mut c, n)
+    let fn2 = c.fnames.clone()
+    let k0 = Gk { code: [], consts: [], gnames: [], callees: [], nregs: 0, fnames: [] }
+    if !c.ok { return (k0, false) }
+    let d = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: true, fnames: [] }
+    for i in 0..fn2.len() {
+        d.names.push(fn2[i].clone())
+        d.slots.push(i)
+    }
+    d.ltop = fn2.len()
+    d.next = d.ltop
+    d.maxr = d.next
+    gc_stmt(mut e, mut d, n)
+    gc_emit(mut d, G_RET, 0, 0, 0)
+    let k = Gk { code: d.code, consts: d.consts, gnames: d.gnames, callees: d.callees, nregs: d.maxr + 1, fnames: fn2 }
+    (k, d.ok)
+}
+
+pub fn gk_loop_of(mut e: Env, n: u64) -> u64 {
+    gk_stamp(mut e)
+    let gi = e.gidx[n]
+    if gi != NO - 1 { return gi }
+    e.gidx[n] = NO
+    let (k, ok) = gk_loop_compile(mut e, n)
+    if !ok || k.nregs > 4096 { return NO }
+    e.gcodes.push(k)
+    let at = e.gcodes.len() - 1
+    e.gidx[n] = at
+    at
+}
+
+// run loop statement n on ganak: true when it ran to the end (its outside names written back);
+// false: nothing was changed, the tree walker runs the loop
+pub fn gk_loop(mut e: Env, n: u64) -> bool {
+    let ci = gk_loop_of(mut e, n)
+    if ci == NO { return false }
+    let nf = e.gcodes[ci].fnames.len()
+    let nr = e.gcodes[ci].nregs
+    while e.gstack.len() < nr + 8 { e.gstack.push(0.0) }
+    // a memory it calls must not be hidden by a kept name
+    for g in e.gcodes[ci].callees.clone() { if find(e, e.nodes[g].text) != NO { return false } }
+    let ps: Vec<u64> = []
+    for i in 0..nf {
+        let nm = e.gcodes[ci].fnames[i].clone()
+        let p = find(e, nm)
+        if p == NO { return false }
+        let x: f64 = 0.0
+        let isn = false
+        if p == GLOB {
+            let gv: Option<Val> = e.glob.lookup(nm)
+            if gv is .Some(v) { if v is .Num(y) { x = y; isn = true } }
+        } else if e.vv[p] is .Num(y) { x = y; isn = true }
+        if !isn { return false }
+        e.gstack[i] = x
+        ps.push(p)
+    }
+    let (_, ok) = gk_exec(mut e, ci, 0, e.depth)
+    if !ok {
+        // gave up part way: this loop stays with the tree walker from now on
+        e.gidx[n] = NO
+        return false
+    }
+    for i in 0..nf {
+        let nm = e.gcodes[ci].fnames[i].clone()
+        slot_put(mut e, ps[i], nm, Val.Num(e.gstack[i]))
+    }
+    true
 }

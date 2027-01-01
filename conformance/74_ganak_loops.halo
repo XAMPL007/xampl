@@ -1,0 +1,53 @@
+# 74: ganak runs number loops anywhere (top level, inside any memory): the names a loop uses from
+# outside are read in at the start and written back only at the end, so a loop that gives up part
+# way (a stop, a text, a word ganak does not know) changes nothing and the tree walker runs it
+#! out 45 10 3
+#! out 6 abc
+#! out 12 20
+#! out 2 00a1a
+#! stop X0400
+s := 0
+rep i in 0..10 { s <- s + i }
+n := 0
+rep n < 10 {
+    n <- n + 1
+}
+mem sq(x) { ^ x * x }
+t := 0
+rep i in 0..3 { t <- t + sq(i) - i }
+say(s, n, t + 1)
+mem words(w) {
+    c := 0
+    rep i in 0..3 {
+        c <- c + i
+        w <- w + ""
+    }
+    rep i in 0..3 { c <- c + 1 }
+    ^ c
+}
+say(words("abc"), "abc")
+u := 2
+rep i in 0..5 {
+    u := 4
+    u <- u + i
+}
+v := 0
+rep i in 0..4 {
+    v <- v + 3
+    on i > 2 { say(v, u * 10) }
+}
+g := "a"
+mem gl(x) { ^ x + g }
+q := 0
+cnt := 0
+rep i in 0..2 {
+    cnt <- cnt + 1
+    q <- q + gl(i)
+}
+say(cnt, q)
+z := 0
+d := 5
+rep i in 0..10 {
+    z <- z + 1
+    on i == 3 { d <- d / (z - z) }
+}
