@@ -1,0 +1,36 @@
+# 77: native rep loops keep their counter, end and (when the body never changes it) their name in
+# registers; / and % with a plain number or top-level number work in registers, and a written
+# number other than 0 on the right needs no zero test: the answers must stay xampl run's
+#! native
+#! out 285 2 2.5 3
+#! out 45 10 2
+#! out 90 38
+#! stop X0400
+s := 0
+rep i in 0..10 { s <- s + i * i % 100 }
+m := -7 % 3
+h := 5 / 2
+say(s, m + 1 - 1 - 1 + 1, h, 10 % 7)
+mem tw(x) { ^ x * 2 }
+mem sum9() {
+    t := 0
+    rep i in 0..10 {
+        rep j in 0..1 { t <- t + tw(i) / 2 }
+    }
+    ^ t
+}
+c := 0
+rep i in 0..10 {
+    i <- i + 9
+    c <- c + 1
+}
+k := 0
+rep a in 0..2 { rep b in 0..2 { rep d in 0..2 { rep e in 0..2 { rep f in 0..2 { k <- k + 1 } } } } }
+say(sum9(), c, k % 5)
+g := 0
+rep i in 0..10 { g <- g + i * 2 % 20 }
+z := 0
+rep i in 0..4 { z <- z + 9 % (i + 1) + 36 / 4 }
+say(g, z)
+q := 0
+say(g / (q * 3))

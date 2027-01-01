@@ -2178,13 +2178,20 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             want(g, ta, TN, "for start", nd.line)?
             // a hidden counter; the loop name gets a fresh copy each round, so changing the
             // name inside the loop never changes how many rounds run (core 6, same as xampl run)
+            // the counter, the end and (when the body never changes it) the loop name are kept in
+            // registers xmm8.. too while the loop runs (their slots stay right: every store goes to
+            // both, and after a call into Xampl code the registers are read back)
+            let mir0 = g.a.mir_d.len()
             let sc = new_slot(mut g)
+            if g.a.mir_d.len() < 8 { g.a.mir_d.push(sc) }
             movsd_store(mut g.a, 0, sc)
             let tb = gen_expr(mut g, nd.kids[1])?
             want(g, tb, TN, "for end", nd.line)?
             let se = new_slot(mut g)
+            if g.a.mir_d.len() < 8 { g.a.mir_d.push(se) }
             movsd_store(mut g.a, 0, se)
             let si = new_slot(mut g)
+            if g.a.mir_d.len() < 8 && !name_changed(g, nd.kids[2], nd.text) { g.a.mir_d.push(si) }
             let top = g.sc_disp.len() - 1
             g.sc_disp[top].insert(nd.text.clone(), si)
             g.sc_ty[top].insert(nd.text.clone(), TN)
@@ -2201,6 +2208,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             movsd_store(mut g.a, 0, sc)
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
+            g.a.mir_d.truncate(mir0)
             pop_scope(mut g)
         },
         "setat" => {
@@ -2432,15 +2440,25 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     }
     // mend 4: a plain number on the left (a literal or a number local, which no call can change)
     // and a sure number on the right: the right side first, then the left read where it lies
-    let fast = op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!="
-    if fast && !simple_num(g, nd.kids[1]) && local_num(g, nd.kids[0]) && num_kind(g, nd.kids[1]) {
+    // (a top-level number too, when the right side is plain arithmetic that calls nothing)
+    let divs = op == "/" || op == "%"
+    let fast = op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=" || divs
+    let rn = g.nodes[nd.kids[1]].clone()
+    let sure_nz = rn.kind == "num" && rn.num != 0.0
+    if fast && !simple_num(g, nd.kids[1]) && simple_num(g, nd.kids[0]) && num_kind(g, nd.kids[1]) {
         let tb = gen_expr(mut g, nd.kids[1])?
         if tb != TN { fail err(line, "internal: a number value changed kind") }
         bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
         load_simple(mut g, nd.kids[0], 0)
+        if divs { div_op(mut g, op, line, sure_nz); return TN }
         return num_op(mut g, op)
     }
     let ta = gen_expr(mut g, nd.kids[0])?
+    if ta == TN && divs && simple_num(g, nd.kids[1]) {
+        load_simple(mut g, nd.kids[1], 1)
+        div_op(mut g, op, line, sure_nz)
+        return TN
+    }
     // mend 4: a number with a plain number on the right (a literal or a number name) is worked
     // out in registers: no slots, the right side read where it lies
     if ta == TN && (op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") && simple_num(g, nd.kids[1]) {
@@ -2617,22 +2635,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         "+" => sse_rr(mut g.a, 0xF2, 0x58, 0, 1),
         "-" => sse_rr(mut g.a, 0xF2, 0x5C, 0, 1),
         "*" => sse_rr(mut g.a, 0xF2, 0x59, 0, 1),
-        "/" | "%" => {
-            let l_ok = new_label(mut g.a)
-            bs(mut g.a, [0x66, 0x0F, 0x57, 0xD2, 0x66, 0x0F, 0x2E, 0xCA])
-            jcc(mut g.a, 0xA, l_ok)
-            jcc(mut g.a, 5, l_ok)
-            emit_fail(mut g, line, g.m_divz)
-            place(mut g.a, l_ok)
-            if op == "/" {
-                sse_rr(mut g.a, 0xF2, 0x5E, 0, 1)
-            } else {
-                // a - b * floor(a / b)
-                bs(mut g.a, [0x66, 0x0F, 0x28, 0xD0, 0xF2, 0x0F, 0x5E, 0xD1,
-                             0x66, 0x0F, 0x3A, 0x0B, 0xD2, 0x09,
-                             0xF2, 0x0F, 0x59, 0xD1, 0xF2, 0x0F, 0x5C, 0xC2])
-            }
-        },
+        "/" | "%" => div_op(mut g, op, line, sure_nz),
         _ => fail err(line, "unknown operator $op"),
     }
     TN
@@ -2733,10 +2736,31 @@ pub fn cond_jump_false(mut g: Gen, n: u64, l: u64) -> bool fails { XErr } {
 
 // is node n surely a number before any code is made for it: a simple number, or + - * / of two
 // such (sure kinds only; anything else says no and takes the general way)
+// xmm0 / xmm1 or xmm0 % xmm1 into xmm0 (xmm2 used); a stop when xmm1 is 0, unless the right side
+// is a written number other than 0 (nz)
+pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool) {
+    if !nz {
+        let l_ok = new_label(mut g.a)
+        bs(mut g.a, [0x66, 0x0F, 0x57, 0xD2, 0x66, 0x0F, 0x2E, 0xCA])
+        jcc(mut g.a, 0xA, l_ok)
+        jcc(mut g.a, 5, l_ok)
+        emit_fail(mut g, line, g.m_divz)
+        place(mut g.a, l_ok)
+    }
+    if op == "/" {
+        sse_rr(mut g.a, 0xF2, 0x5E, 0, 1)
+    } else {
+        // a - b * floor(a / b)
+        bs(mut g.a, [0x66, 0x0F, 0x28, 0xD0, 0xF2, 0x0F, 0x5E, 0xD1,
+                     0x66, 0x0F, 0x3A, 0x0B, 0xD2, 0x09,
+                     0xF2, 0x0F, 0x59, 0xD1, 0xF2, 0x0F, 0x5C, 0xC2])
+    }
+}
+
 pub fn num_kind(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
     if simple_num(g, n) { return true }
-    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*") { return num_kind(g, nd.kids[0]) && num_kind(g, nd.kids[1]) }
+    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*" || nd.text == "/" || nd.text == "%") { return num_kind(g, nd.kids[0]) && num_kind(g, nd.kids[1]) }
     false
 }
 
