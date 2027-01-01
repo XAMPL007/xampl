@@ -131,6 +131,10 @@ pub struct Gen {
     cur_fn: str,
     // the column of each called name on its line (0 = not found), by the name's node: a stop at
     // a call says "line 4, col 5" as xampl run does
+    // slots of loop names that are surely whole (a for counter from a written whole number the
+    // body never changes): a list read by one needs no whole-number test, only the length test
+    whole_slots: Vec<i64>,
+    idx_whole: bool,
     cols: Vec<u64>,
     call_col: u64,
     kut_file: u64,
@@ -216,7 +220,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -2589,6 +2593,11 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             // after the body): one slot and one register for both
             let same_ct = !name_changed(g, nd.kids[2], nd.text)
             let si = if same_ct { sc } else { new_slot(mut g) }
+            let st = g.nodes[nd.kids[0]].clone()
+            let w0 = g.whole_slots.len()
+            if same_ct && st.kind == "num" && std.f64.floor(st.num) == st.num && st.num >= -4503599627370496.0 && st.num <= 4503599627370496.0 {
+                g.whole_slots.push(si)
+            }
             mirror_globals(mut g, nd.kids[2])
             let top = g.sc_disp.len() - 1
             g.sc_disp[top].insert(nd.text.clone(), si)
@@ -2607,6 +2616,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
             g.a.mir_d.truncate(mir0)
+            g.whole_slots.truncate(w0)
             pop_scope(mut g)
         },
         "setat" => {
@@ -3974,9 +3984,15 @@ pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     let l_ok = new_label(mut g.a)
     // the list first (in rcx on every way out: the stop says its length)
     if reload { rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot) }
-    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
-    jcc(mut g.a, 0xA, l_bad)
-    jcc(mut g.a, 5, l_bad)
+    if g.idx_whole {
+        // a surely whole index: only into a word (a negative one is huge unsigned: outside)
+        g.idx_whole = false
+        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
+    } else {
+        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+        jcc(mut g.a, 0xA, l_bad)
+        jcc(mut g.a, 5, l_bad)
+    }
     bs(mut g.a, [0x48, 0x3B, 0x01])
     jcc(mut g.a, 2, l_ok)
     place(mut g.a, l_bad)
@@ -3998,6 +4014,17 @@ pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     place(mut g.a, l_ok)
 }
 
+// is node n a loop name that is surely whole (see whole_slots)
+pub fn whole_index(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "var" { return false }
+    let (d, _t, depth) = lookup_local(g, nd.text)
+    if depth == NONE { return false }
+    // the innermost name of that spelling must be the loop's own slot
+    for w in g.whole_slots { if w == d { return true } }
+    false
+}
+
 // xs[i]
 pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     // a list kept in a name, by an index that calls nothing (so nothing can change the name on
@@ -4008,6 +4035,7 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let ti = gen_expr(mut g, nd.kids[1])?
         want(g, ti, TN, "the index", nd.line)?
         let (d, _vt, depth) = lookup_local(g, bn.text)
+        g.idx_whole = whole_index(g, nd.kids[1])
         if depth != NONE {
             cell_index(mut g, nd.line, d)
         } else {

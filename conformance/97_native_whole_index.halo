@@ -1,0 +1,24 @@
+# 97: a loop name counted from a written whole number reads list cells with only the length test
+# natively; a fractional start or a body that changes the name keeps the whole-number test, and
+# every stop has xampl run's words
+#! native
+#! out 60
+#! out 10
+#! out 30
+#! out 20
+#! out 1
+#! stop X0401
+xs := [10, 20, 30]
+s := 0
+rep i in 0..3 { s <- s + xs[i] }
+say(s)
+rep i in 0..3 {
+    on i != 1 { say(xs[i]) }
+}
+rep i in 0..1 {
+    i <- i + 1
+    say(xs[i])
+}
+t := 0
+bach { rep i in 0.5..2 { t <- t + xs[i] } } or e { say(1) }
+rep i in -1..2 { say(xs[i]) }
