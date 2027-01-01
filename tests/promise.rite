@@ -25,6 +25,8 @@ check("test keeps promises too", r[0] == 1 && find(r[1], "pass  area works") >= 
 r <- cmd([x, "build", p, "-o", d + "/p.exe"])
 r <- cmd([d + "/p.exe"])
 check("a native build runs plainly", r[0] == 0 && r[1] == "6 144\n-1\n")
+r <- cmd([x, "build", "--test", p, "-o", d + "/t.exe"])
+check("a native --test build refuses promises (no silent pass)", r[0] == 1 && find(r[1] + r[2], "X0500") >= 0 && !exists(d + "/t.exe"))
 
 fwrite(p, "mem f(a) {\n    ^ a\n}\npro ff(a) -> r {\n    ok r == a\n}\npro f(a, b) -> r {\n    ok rr == 1\n}\npro f(a) -> r {\n    ok r == a\n}\nsay(f(2))\n")
 r <- xcheck(p)
@@ -36,5 +38,5 @@ fwrite(p, "mem twice(a) {\n    ^ a * 2\n}\npro twice(a) -> r {\n    ok r == a + 
 r <- cmd([x, "run", "--strict", p])
 check("a kept promise changes nothing", r[0] == 0 && r[1] == "4 6\n")
 
-say("tests: " + (8 - fails) + " passed, " + fails + " failed")
+say("tests: " + (9 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
