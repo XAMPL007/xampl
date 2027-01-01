@@ -3271,6 +3271,10 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         place(mut g.a, l_end)
         return TB
     }
+    // a number beside a box name in an order (n < lim, lim is a box): the box's number is read
+    // where it lies, with no owner taken and let go (the common case); anything else opens it
+    // as before, in the same words
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") && order_box_num(mut g, nd)? { return TB }
     // mend 4: a plain number on the left (a literal or a number local, which no call can change)
     // and a sure number on the right: the right side first, then the left read where it lies
     // (a top-level number too, when the right side is plain arithmetic that calls nothing)
@@ -3689,6 +3693,75 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
 
 // is node n a number that can be read straight into a register: a literal, a number local or a
 // number top-level value (reading it changes no owner count and calls nothing)
+// the type of name node n and its value's bits in xmm0, with no owner taken (TU: not a name)
+pub fn load_var_raw(mut g: Gen, n: u64) -> u8 {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "var" { return TU }
+    let (d, t, depth) = lookup_local(g, nd.text)
+    if depth != NONE {
+        movsd_load(mut g.a, 0, d)
+        return t
+    }
+    if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" { return TU }
+    if g.g_off.lookup(nd.text) is .Some(off) {
+        sse_rip(mut g.a, 0xF2, 0x10, 0, SEC_DATA, off)
+        return g.g_ty.lookup(nd.text) ?? TU
+    }
+    TU
+}
+
+pub fn var_type(g: Gen, n: u64) -> u8 {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "var" { return TU }
+    let (_d, t, depth) = lookup_local(g, nd.text)
+    if depth != NONE { return t }
+    if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" { return TU }
+    g.g_ty.lookup(nd.text) ?? TU
+}
+
+// order node nd with one side a box name and the other a plain number (literal or number name,
+// nothing called in between): see gen_bin; false when not of that shape (nothing emitted)
+pub fn order_box_num(mut g: Gen, nd: Node) -> bool fails { XErr } {
+    let op = nd.text.clone()
+    let l = nd.kids[0]
+    let r = nd.kids[1]
+    let box_left = var_type(g, l) == TA && simple_num(g, r)
+    let box_right = var_type(g, r) == TA && simple_num(g, l)
+    if !box_left && !box_right { return false }
+    let bn = if box_left { l } else { r }
+    let l_done = new_label(mut g.a)
+    let l_slow = new_label(mut g.a)
+    let _ = load_var_raw(mut g, bn)
+    // a box holding a number: [box] == 1, its number at [box+8]
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, l_slow)
+    bs(mut g.a, [0x48, 0x83, 0x38, 0x01])
+    jcc(mut g.a, 5, l_slow)
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x40, 0x08])
+    jmp(mut g.a, l_done)
+    place(mut g.a, l_slow)
+    inc_x0_inline(mut g, TA)
+    coerce(mut g, TA, TN, if box_left { "left side of $op" } else { "right side of $op" }, nd.line)
+    place(mut g.a, l_done)
+    let sb = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb)
+    let other = if box_left { r } else { l }
+    let to = gen_expr(mut g, other)?
+    if to != TN { fail err(nd.line, "internal: a number value changed kind") }
+    // left in xmm0, right in xmm1
+    if box_left {
+        bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
+        movsd_load(mut g.a, 0, sb)
+    } else {
+        movsd_load(mut g.a, 1, sb)
+    }
+    let cc: u64 = if op == "<" || op == ">" { 0x97 } else { 0x93 }
+    let mr: u64 = if op == "<" || op == "<=" { 0xC8 } else { 0xC1 }
+    bs(mut g.a, [0x66, 0x0F, 0x2E, mr, 0x0F, cc, 0xC0])
+    al_to_num(mut g)
+    true
+}
+
 pub fn simple_num(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
     if nd.kind == "num" { return true }
