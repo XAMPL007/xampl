@@ -215,7 +215,10 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         g.changed = false
         gen_program(mut g, root)?
         pass += 1
-        if !g.changed || pass >= 12 { break }
+        if !g.changed { break }
+        // kavach: types that never settle (a list nested one deeper on every pass) would be
+        // guessed, and a wrong guess reads memory as the wrong kind of value: refuse instead
+        if pass >= 12 { fail err(1, "the kinds of values never settle (a list that holds itself, nested deeper each time?): not native yet, use xampl run") }
     }
     // anything still unknown: parameters become num, results become nothing
     for nm in g.fn_names.clone() {
