@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "args" | "bye" | "guard" => true,
         _ => false,
     }
 }
@@ -26,6 +26,7 @@ pub fn texts_of(v: Val, what: str, line: u64) -> Vec<str> fails { XErr } {
     match v {
         .List(xs) => { for x in xs { out.push(as_text(x, what, line)?) } },
         .Text(t) => out.push(t.clone()),
+        .Ten(t) => { if t.data.len() > 0 { fail err(line, "$what should be a list of text, not tensor") } },
         other => fail err(line, "$what should be a list of text, not ${type_name(other)}"),
     }
     out
@@ -97,8 +98,126 @@ pub fn junction_of(name: str) -> str {
     }
 }
 
+// ---------------------------------------------------------------- kavach guard
+// guard(dirs, progs, net): from here on the script's file words reach only inside dirs, cmd runs
+// only progs (by name, like "git", or a full path) and the network words work only when net is
+// true. A second guard can only narrow what the first allowed, never widen it.
+pub fn set_guard(mut e: Env, args: Vec<Val>, line: u64) -> Val needs { std.sys.Fs } fails { XErr } {
+    need(args, 3, "guard", line)?
+    let ds = texts_of(args[0].clone(), "guard's folders", line)?
+    let ps = texts_of(args[1].clone(), "guard's programs", line)?
+    let net = truthy(args[2].clone())
+    let nds: Vec<str> = []
+    for d in ds { nds.push(full_path(d)) }
+    let nps: Vec<str> = []
+    for p in ps { nps.push(prog_name(p)) }
+    if e.guarded {
+        for d in nds {
+            if !inside_any(d, e.gdirs) { fail guard_err(line, "guard can only narrow: folder '$d' is outside what is allowed") }
+        }
+        for p in nps {
+            let ok = false
+            for q in e.gprogs { if q == p { ok = true } }
+            if !ok { fail guard_err(line, "guard can only narrow: program '$p' is not allowed") }
+        }
+        if net && !e.gnet { fail guard_err(line, "guard can only narrow: the network is already shut") }
+    }
+    e.guarded = true
+    e.gdirs = nds
+    e.gprogs = nps
+    e.gnet = net
+    Val.Nil
+}
+
+pub fn guard_err(line: u64, msg: str) -> XErr {
+    let x = err(line, msg)
+    x.code = "X0304"
+    x
+}
+
+// a path made whole (the current folder in front of a relative one), / for \, lower case, with
+// . and .. parts worked out
+pub fn full_path(p: str) -> str needs { std.sys.Fs } {
+    let t = std.text.lower(std.text.replace(p, "\\", "/"))
+    let b = std.bytes.of_str(t)
+    let abs = (b.len() > 0 && b[0] == 47) || (b.len() > 1 && b[1] == 58)
+    if !abs {
+        let here: Option<str> = try std.sys.Fs.resolve(".")
+        let h = std.text.lower(std.text.replace(here ?? "", "\\", "/"))
+        t = "$h/$t"
+    }
+    let out: Vec<str> = []
+    for part in std.text.split(t, "/") {
+        if part == "" || part == "." { if out.len() == 0 { out.push(part.clone()) }; continue }
+        if part == ".." { if out.len() > 1 { let _ = out.pop() ?? "" }; continue }
+        out.push(part.clone())
+    }
+    let r = ""
+    for i in 0..out.len() {
+        if i > 0 { r.push("/") }
+        r.push(out[i])
+    }
+    r
+}
+
+pub fn inside_any(p: str, dirs: Vec<str>) -> bool {
+    for d in dirs {
+        if p == d || p.starts_with("$d/") { return true }
+    }
+    false
+}
+
+// a program's name as guard compares it: lower case, / for \, no .exe; a bare name stays bare
+pub fn prog_name(p: str) -> str {
+    let t = std.text.lower(std.text.replace(p, "\\", "/"))
+    if t.ends_with(".exe") { t = t[0..t.len() - 4].clone() }
+    t
+}
+
+pub fn prog_ok(p: str, allowed: Vec<str>) -> bool {
+    let full = prog_name(p)
+    let base = full.clone()
+    let k = full.rfind("/") ?? NO
+    if k != NO { base = full[k + 1..full.len()].clone() }
+    for a in allowed { if a == full || a == base { return true } }
+    false
+}
+
+pub fn guard_check(e: Env, name: str, args: Vec<Val>, line: u64) needs { std.sys.Fs } fails { XErr } {
+    let path_words = name == "fread" || name == "fwrite" || name == "files" || name == "nest" || name == "exists" ||
+        name == "xcheck" || name == "xrun" || name == "xtest" || name == "cmdin"
+    if path_words && args.len() > 0 {
+        let p = full_path(as_text(args[0].clone(), "$name's path", line)?)
+        if !inside_any(p, e.gdirs) { fail guard_err(line, "guard: $name may not reach '$p' (outside the allowed folders)") }
+    }
+    if name == "cmd" || name == "cmdin" {
+        let argv = texts_of(args[if name == "cmd" { 0 } else { 1 }].clone(), "$name's argv", line)?
+        if argv.len() > 0 && !prog_ok(argv[0], e.gprogs) { fail guard_err(line, "guard: $name may not run '${argv[0]}' (not an allowed program)") }
+    }
+    if name == "cmds" && args.len() > 0 {
+        if args[0] is .List(xs) {
+            for x in xs {
+                let argv = texts_of(x, "cmds' argv", line)?
+                if argv.len() > 0 && !prog_ok(argv[0], e.gprogs) { fail guard_err(line, "guard: cmds may not run '${argv[0]}' (not an allowed program)") }
+            }
+        }
+    }
+    if !e.gnet && (name == "serve" || name == "wait" || name == "link" || name == "send" || name == "recv" || name == "shut" || name == "port") {
+        fail guard_err(line, "guard: the network is shut ($name)")
+    }
+}
+
 // a system word, timed as one crossing of its junction (a batch counts once per program)
 pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    if name == "guard" {
+        if !e.rite {
+            let x = err(line, "'guard' is a system word: it works only in .rite files")
+            x.code = "X0303"
+            fail x
+        }
+        return set_guard(mut e, args, line)?
+    }
+    if e.guarded { guard_check(e, name, args, line)? }
     let j = junction_of(name)
     if j == "" || !e.rite { return rite_word_raw(mut e, name, args, line)? }
     let t0 = std.perf.now_ns()
