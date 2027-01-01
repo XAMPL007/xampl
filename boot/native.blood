@@ -129,6 +129,10 @@ pub struct Gen {
     tests: bool,
     in_main: bool,
     cur_fn: str,
+    // the column of each called name on its line (0 = not found), by the name's node: a stop at
+    // a call says "line 4, col 5" as xampl run does
+    cols: Vec<u64>,
+    call_col: u64,
     kut_file: u64,
     // the bach handlers being written: the error's name and the slots of its line, message, code
     bach_e: Vec<str>,
@@ -204,7 +208,7 @@ pub struct Gen {
 }
 
 // ---------------------------------------------------------------- entry point
-pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64) -> Vec<u8> fails { XErr } {
+pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64, cols: Vec<u64>) -> Vec<u8> fails { XErr } {
     let g = Gen {
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), fn_decl: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
@@ -212,7 +216,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -1189,7 +1193,9 @@ pub fn emit_helpers(mut g: Gen) {
     // test runner; otherwise print the error and exit 1
     place(mut g.a, g.l_err)
     let fe = prologue(mut g.a)
-    set_frame(mut g.a, fe, 80)
+    // 96: five locals (rbp-8..-40) under six sprintf arguments (rsp+0..+0x2f); at 80 the sixth
+    // landed on the column itself
+    set_frame(mut g.a, fe, 96)
     // a line marked as inside std/kut.xa: the program's own calling line instead
     let l_own = new_label(mut g.a)
     bs(mut g.a, [0x0F, 0xBA, 0xE1, 0x1F])
@@ -3226,6 +3232,7 @@ pub fn place_roles(g: Gen, nd: Node, name: str) -> Node fails { XErr } {
 pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let line = nd.line
     let callee = g.nodes[nd.kids[0]].clone()
+    let ccol = if nd.kids[0] < g.cols.len() && col_of(line) == 0 { g.cols[nd.kids[0]] << 48 } else { 0 }
     if callee.kind != "var" { fail err(line, "only named functions can be called in native builds") }
     let has_role = false
     for i in 1..nd.kids.len() { if g.nodes[nd.kids[i]].kind == "role" { has_role = true } }
@@ -3245,6 +3252,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, s)
             slots.push(s)
         }
+        g.call_col = ccol
         return call_mem(mut g, name, ts, slots, line)?
     }
     match name {
@@ -3479,6 +3487,10 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
 
 // call memory name with the values in slots (of types ts); the memory takes over their owners
 pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) -> u8 fails { XErr } {
+    // the called name's column, set by gen_call just before (taken at once: calls made while
+    // building this one are not it)
+    let cc = g.call_col
+    g.call_col = 0
     let nargs = ts.len()
     if !g.fn_node.contains(name) { fail err(line, "'$name' is missing from this native build") }
     {
@@ -3540,7 +3552,7 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         let cf = file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line)
         if (g.kut_file != 0 && cf == g.kut_file && file_of(line) != g.kut_file) || g.case_fns.contains(shown_name(name)) {
             b1(mut g.a, 0xB9)
-            d32(mut g.a, line_word(line))
+            d32(mut g.a, line_word(line | if g.case_fns.contains(shown_name(name)) { cc } else { 0 }))
             rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
         }
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
@@ -3550,7 +3562,7 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         let rt = g.fn_ret.lookup(name) ?? TU
         let d = g.fn_decl.lookup(shown_name(name)) ?? TU
         if d != TU && d != TA && rt == TA {
-            coerce(mut g, TA, d, "the result of '${shown_name(name)}'", line)
+            coerce(mut g, TA, d, "the result of '${shown_name(name)}'", line | cc)
             return d
         }
         return rt

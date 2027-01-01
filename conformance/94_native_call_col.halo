@@ -1,0 +1,12 @@
+# 94: a stop at a call shows the call's column natively too ("line 12, col 6"), and the error
+# routine's column is the column (it once printed a pointer there)
+#! native
+#! out 1
+#! stop X0300
+no := "no"
+mem h(x) -> num {
+    on x > 0 { ^ 1 }
+    ^ no
+}
+say(h(1))
+z := h(0)

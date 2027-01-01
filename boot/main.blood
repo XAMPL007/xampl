@@ -169,7 +169,7 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
             for x in es { if x.name.starts_with("$pf-") { let _ = try std.sys.Fs.remove("$dir/${x.name}") } }
         }
         let kf = add_kut(mut pr)
-        let r = try compile_native(pr.nodes.clone(), pr.root, false, kf)
+        let r = try compile_native(pr.nodes.clone(), pr.root, false, kf, call_cols(pr.nodes, pr.files))
         match r {
             .Ok(bytes) => {
                 let tmp = "$exe.part"
@@ -190,6 +190,48 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
     if exit_num(o.status) != 0.0 { return 255 }
     std.sys.Stdio.write_out(std.bytes.of_str(o.stdout))?
     0
+}
+
+// for native builds: the column of each called name on its line (by the name's node; 0 when the
+// line has a column already or the name is not found), found as with_col finds it, each file read once
+pub fn call_cols(nodes: Vec<Node>, files: Vec<str>) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    for _ in 0..nodes.len() { out.push(0) }
+    let texts: Vec<Vec<u8>> = []
+    let starts: Vec<Vec<u64>> = []
+    for f in files {
+        let r: Option<Vec<u8>> = try std.sys.Fs.read(f)
+        let b = r ?? []
+        let st: Vec<u64> = [0]
+        for i in 0..b.len() { if b[i] == 10 { st.push(i + 1) } }
+        texts.push(b)
+        starts.push(st)
+    }
+    for nd in nodes {
+        if nd.kind != "call" || nd.kids.len() == 0 || col_of(nd.line) != 0 { continue }
+        let c = nodes[nd.kids[0]].clone()
+        if c.kind != "var" { continue }
+        let fi = file_of(nd.line)
+        let ln = line_of(nd.line)
+        if fi >= texts.len() || ln == 0 || ln > starts[fi].len() { continue }
+        let b = texts[fi]
+        let a = starts[fi][ln - 1]
+        let z = a
+        while z < b.len() && b[z] != 10 { z += 1 }
+        let m = std.bytes.of_str(c.text)
+        let n = m.len()
+        let p = a
+        while n > 0 && p + n <= z {
+            let same = true
+            for k in 0..n { if b[p + k] != m[k] { same = false; break } }
+            if same && (p == a || !word_byte(b[p - 1])) && (p + n == z || !word_byte(b[p + n])) {
+                out[nd.kids[0]] = col_at(b, p) >> 48
+                break
+            }
+            p += 1
+        }
+    }
+    out
 }
 
 // mend 3: an error without a column gets one when it is shown: where the first name quoted in its
@@ -384,7 +426,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     let seal_of = src_mudra(pr.files)
     let kf = add_kut(mut pr)
     let files = pr.files.clone()
-    let r = try compile_native(pr.nodes.clone(), pr.root, tests, kf)
+    let r = try compile_native(pr.nodes.clone(), pr.root, tests, kf, call_cols(pr.nodes, pr.files))
     match r {
         .Ok(bytes) => {
             // kavach (supply chain): the exe carries a seal of the source it was built from
