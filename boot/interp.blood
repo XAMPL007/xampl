@@ -801,7 +801,18 @@ pub fn part_err(base: Val, keys: [Val], n: u64) -> str {
             if n > 1 { return "a tensor holds numbers: it has no parts inside its numbers" }
             ""
         },
-        .Kosh(_) => "",
+        .Kosh(k) => {
+            // a key that is no text or number stops here, before the value is taken out of its
+            // name (a bach around the change then still finds the name)
+            let ks = match key {
+                .Text(t) => t.clone(),
+                .Num(x) => num_text(x),
+                .Flag(b) => if b { "true" } else { "false" },
+                other => return "a kosh key is a text or a number, not ${type_name(other)}",
+            }
+            if n == 1 { return "" }
+            part_err(kosh_get(k, ks), keys, n - 1)
+        },
         other => "cannot change a part of ${type_name(other)} (only lists, tensors and koshes have parts)",
     }
 }
