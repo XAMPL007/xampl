@@ -485,6 +485,28 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let rt = g.fn_ret.lookup(nm) ?? TU
     let memo = (g.fn_pure.lookup(nm) ?? false) && np >= 1 && np <= 4
         && self_calls(g, f.kids[np], nm) >= 2 && !is_rc(rt) && rt != TV && !has_text(pts)
+    // mend 4: up to 4 number parameters the memory never changes live in xmm8..: the first comes
+    // in xmm0 from every call, so a base case such as fib's n < 2 reads no memory at all. xmm8..
+    // belong to the running memory and any memory it calls may use them (only Xampl code calls
+    // Xampl code; C words keep them), so after each such call they are read back from the slots,
+    // which stay right: no saving on entry
+    g.a.mir_d.clear()
+    // a first number parameter comes in xmm0 (a lone one only there): its slot is filled here,
+    // where nothing waits on the store
+    if np >= 1 && pts[0] == TN { movsd_store(mut g.a, 0, 16) }
+    // (not in a remembering memory: its remembered answer returns at once, past the epilogue)
+    if !memo { for i in 0..std.num.min(f.kids.len() - 1, 4) {
+        let p = g.nodes[f.kids[i]].clone()
+        if pts[i] == TN && !name_changed(g, f.kids[f.kids.len() - 1], p.text) {
+            let j = g.a.mir_d.len()
+            if i == 0 {
+                bs(mut g.a, [0x66, 0x44, 0x0F, 0x28, 0xC0 | (j << 3)])
+            } else {
+                rbp_op(mut g.a, [0xF2, 0x44, 0x0F, 0x10], j, (16 + 8 * i).to_i64())
+            }
+            g.a.mir_d.push((16 + 8 * i).to_i64())
+        } else if i == 0 { break }
+    } }
     let d_e: i64 = 0
     if memo {
         d_e = new_slot(mut g)
@@ -507,8 +529,23 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     }
     place(mut g.a, g.epi)
     if memo { memo_leave(mut g, np, d_e) }
+    g.a.mir_d.clear()
     bs(mut g.a, [0xC9, 0xC3])
     set_frame(mut g.a, fp, frame_size(g))
+}
+
+// after a call into Xampl code: the kept parameters' registers read back from their slots
+pub fn mir_reload(mut g: Gen) {
+    for j in 0..g.a.mir_d.len() { rbp_op(mut g.a, [0xF2, 0x44, 0x0F, 0x10], j, g.a.mir_d[j]) }
+}
+
+// is name given a new value anywhere in statement n (<-, a part changed, a loop name, a role)
+pub fn name_changed(g: Gen, n: u64, name: str) -> bool {
+    let nd = g.nodes[n].clone()
+    if (nd.kind == "assign" || nd.kind == "let" || nd.kind == "each" || nd.kind == "for" || nd.kind == "bach") && nd.text == name { return true }
+    if nd.kind == "setat" || nd.kind == "fn" { return true }
+    for k in nd.kids { if name_changed(g, k, name) { return true } }
+    false
 }
 
 // does statement n surely end with ^ on every path (a last ^, or an on/el whose every branch does)
@@ -1242,6 +1279,7 @@ pub fn emit_any_helpers(mut g: Gen) {
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
         call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        mir_reload(mut g)
         bs(mut g.a, [0xC9, 0xC3])
         place(mut g.a, a_nk)
     }
@@ -1324,6 +1362,7 @@ pub fn emit_any_helpers(mut g: Gen) {
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x4C, 0x24, 0x08])
         call_label(mut g.a, g.fn_label.lookup("kosh_eq") ?? 0)
+        mir_reload(mut g)
         bs(mut g.a, [0xC9, 0xC3])
         place(mut g.a, e_nk)
     }
@@ -1820,6 +1859,7 @@ pub fn emit_list_helpers(mut g: Gen) {
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
         call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        mir_reload(mut g)
         jmp(mut g.a, s_piece)
         place(mut g.a, s_nk)
     }
@@ -1939,6 +1979,7 @@ pub fn to_text(mut g: Gen, t: u8) {
         sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
         g.max_out = std.num.max(g.max_out, 8)
         call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
+        mir_reload(mut g)
         return
     }
     if t == TA {
@@ -3004,19 +3045,24 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
             }
         }
         // mend 4: the last value is often still in xmm0 (just stored): put it out first, unread
+        // a lone number value goes in xmm0 only (the memory fills its own slot from there)
+        let lone = nargs == 1 && newp[0] == TN
         let first = if nargs > 0 && x0_holds(g.a, slots[nargs - 1]) {
             // a plain value's slot is never read again: its store is taken back (8 bytes)
             if !is_rc(ts[nargs - 1]) && !conv[nargs - 1] { g.a.code.truncate(g.a.code.len() - 8) }
-            sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * (nargs - 1)).to_i64())
+            if !lone { sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * (nargs - 1)).to_i64()) }
             nargs - 1
         } else { nargs }
         for i in 0..first {
             movsd_load(mut g.a, 0, slots[i])
-            sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64())
+            if !lone { sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64()) }
         }
+        // mend 4: the first value also goes in xmm0 (a number parameter is taken from there)
+        if nargs > 1 && newp[0] == TN { sse_rsp(mut g.a, 0xF2, 0x10, 0, 0) }
         g.max_out = std.num.max(g.max_out, 8 * nargs)
         g.called.insert(name.clone(), true)
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)
+        mir_reload(mut g)
         // mend 3: a written result type is kept to; a memory that can give other kinds gives a
         // box, opened here with xampl run's words (the call's line)
         let rt = g.fn_ret.lookup(name) ?? TU

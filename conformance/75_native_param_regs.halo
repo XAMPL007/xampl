@@ -1,0 +1,35 @@
+# 75: native number parameters the memory never changes live in registers (the first comes in
+# xmm0); a memory it calls uses the same registers, so they are read back after every call:
+# the answers must stay the same as xampl run's
+#! native
+#! out 55 20 30 -22
+#! out 9 {a: 1} 7
+#! out 6 x3
+#! out 120 13
+mem fib(n) {
+    on n < 2 { ^ n }
+    ^ fib(n - 1) + fib(n - 2)
+}
+mem inner(a, b) { ^ a * 10 + b }
+mem outer(p, q) {
+    x := inner(q, p)
+    ^ p + q + x - x
+}
+mem three(a, b, c) { ^ inner(c, c) - inner(b, b) + a + b + c - 41 }
+say(fib(10), outer(12, 8), outer(0, 30), three(5, 1, 2))
+mem bump(n) {
+    n <- n + 1
+    ^ n
+}
+mem showk(n, k) {
+    say(n, k, n - 2)
+    ^ n
+}
+showk(bump(8), {a: 1})
+mem tag(t, n) { ^ n + len(t) }
+say(tag("abc", 3), "x" + tag("", 3))
+mem fact(n) {
+    on n <= 1 { ^ 1 }
+    ^ n * fact(n - 1)
+}
+say(fact(5), inner(1, 3))

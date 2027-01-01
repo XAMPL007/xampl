@@ -63,11 +63,14 @@ pub struct Asm {
     data_len: u64,
     // where the last label was placed (code reached by a jump may hold other register values)
     last_place: u64,
+    // mend 4: number parameters the memory never changes, kept in xmm8.. for the whole memory
+    // (the frame slot stays right too): reads of slot mir_d[i] use register 8 + i instead
+    mir_d: Vec<i64>,
 }
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0, last_place: NONE }
+          rdata: [], data_len: 0, last_place: NONE, mir_d: [] }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -187,8 +190,28 @@ pub fn sse_rr(mut a: Asm, pre: u64, op: u64, dst: u64, src: u64) {
 
 // SSE op with [rbp + disp32]
 pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
+    let m = mir_of(a, disp)
+    if m != NONE && reg < 8 {
+        if op == 0x10 {
+            // movsd reg, [slot] -> movapd reg, xmm(8+m): no memory, no merge with reg's old top half
+            bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | (reg << 3) | m])
+            return
+        }
+        if op == 0x2E {
+            bs(mut a, [pre, 0x41, 0x0F, 0x2E, 0xC0 | (reg << 3) | m])
+            return
+        }
+    }
     bs(mut a, [pre, 0x0F, op, 0x80 | (reg << 3) | 5])
     d32(mut a, disp)
+    // a store to a kept parameter's slot (not made for such parameters): the register follows it
+    if m != NONE && op == 0x11 { bs(mut a, [0x66, 0x44, 0x0F, 0x28, 0xC0 | (m << 3) | reg]) }
+}
+
+// which xmm8.. register mirrors slot disp (its number from 8), or NONE
+pub fn mir_of(a: Asm, disp: i64) -> u64 {
+    for i in 0..a.mir_d.len() { if a.mir_d[i] == disp { return i } }
+    NONE
 }
 
 // SSE op with [rsp + disp32]
