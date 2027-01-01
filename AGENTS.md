@@ -126,7 +126,7 @@ Cases, guards, sut and roles are native too (a role value that must be worked ou
 | Constants | `PI E EPS` |
 | Tensors | `len sum mean var std norm dot argmax softmax zeros(n) at(t, i) randn(n, seed)` |
 | Quality | `mse(a, b) maxerr(a, b) kl(p, q)` |
-| Standard library | `rem "std/nn"`: relu gelu silu cosine rms · `rem "std/quality"`: snr_db effective_bits wasted_bits · `rem "std/kavach"`: `tulya(a, b)` equal texts in a time that does not show where they differ (keys, tokens) |
+| Standard library | `rem "std/nn"`: relu gelu silu cosine rms · `rem "std/quality"`: snr_db effective_bits wasted_bits · `rem "std/path"`: path_join path_base path_dir path_ext path_clean path_abs · `rem "std/csv"`: csv_rows(t) csv_text(rows) csv_field(v) (quotes, "", line breaks in fields) · `rem "std/kavach"`: `tulya(a, b)` equal texts in a time that does not show where they differ (keys, tokens) |
 | u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr gcd inv ncr` (2 values), `bnot ones tz blen pnext hex idx` (1 value), `mulmod powmod kut pat` (3 values) |
 | kot | `kot(x)`, `join(a, b)`, `meet(a, b)`, constants `both none` |
 | Text | `json(v) unjson(t) low(t) mudra(t)` (escapes `\n \t \r \0`), `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t) ank(t, i)` (`cut` never splits a letter; `ank` is the byte at i, -1 outside) |
