@@ -1,0 +1,14 @@
+# a number times (or plus) a cell or a register-only sum: the left side waits in xmm2 natively;
+# nested forms must give the same answers as xampl run
+xs := [1.5, 2, 3, 4, 5, 6, 7, 8]
+n := 2
+s := 0
+rep k in 0..3 {
+    s <- s + xs[k * n + 1] * xs[k + 1]
+    s <- s + (k * 3) * (2 + k * n)
+    s <- s + (s - 1) * 0 + xs[n + k] + (k + 0.5) * xs[7 - k]
+    s <- s + xs[k] * (n - k) * xs[k * 2]
+}
+say(s)
+mem f(a, b) { ^ a * b + 1 }
+say(f(3, 4) * xs[2], (f(1, 1) + 1) * (n * 3 - 1))

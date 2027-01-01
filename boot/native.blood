@@ -3096,6 +3096,15 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         load_simple(mut g, nd.kids[1], 1)
         return num_op(mut g, op)
     }
+    if ta == TN && (op == "+" || op == "*") && reg_only(g, nd.kids[1], true) {
+        // the right side is worked out in xmm0 and xmm1 alone (plain numbers, + - * by plain
+        // numbers, a number list's cell by such an index): the left waits in xmm2, not a slot
+        bs(mut g.a, [0x66, 0x0F, 0x28, 0xD0])
+        let tb = gen_expr(mut g, nd.kids[1])?
+        if tb != TN { fail err(line, "internal: a number value changed kind") }
+        bs(mut g.a, [0xF2, 0x0F, if op == "+" { 0x58 } else { 0x59 }, 0xC2])
+        return TN
+    }
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
@@ -3649,6 +3658,24 @@ pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool, cv: f64) {
                      0x66, 0x0F, 0x3A, 0x0B, 0xD2, 0x09,
                      0xF2, 0x0F, 0x59, 0xD1, 0xF2, 0x0F, 0x5C, 0xC2])
     }
+}
+
+// is node n worked out with xmm0 and xmm1 only (no slot, no call that returns, no xmm2): a plain
+// number, + - * with a plain number on one side, and (cell true) a number list's cell by such an
+// index
+pub fn reg_only(g: Gen, n: u64, cell: bool) -> bool {
+    if simple_num(g, n) { return true }
+    let nd = g.nodes[n].clone()
+    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*") && nd.kids.len() == 2 {
+        if simple_num(g, nd.kids[1]) { return reg_only(g, nd.kids[0], false) }
+        if simple_num(g, nd.kids[0]) && nd.text != "-" { return reg_only(g, nd.kids[1], false) }
+        return false
+    }
+    if cell && nd.kind == "index" && nd.kids.len() == 2 {
+        let bn = g.nodes[nd.kids[0]].clone()
+        return bn.kind == "var" && kind_of_var(g, bn.text) == TL + TN && reg_only(g, nd.kids[1], false)
+    }
+    false
 }
 
 pub fn num_kind(g: Gen, n: u64) -> bool {
