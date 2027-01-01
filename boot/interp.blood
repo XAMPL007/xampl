@@ -77,6 +77,15 @@ pub fn kosh_get(k: Kosh, key: str) -> Val {
     }
 }
 
+// the value at key taken out (nil left there) so it can change without a copy
+pub fn kosh_take(mut k: Kosh, key: str) -> Val {
+    let o: Option<u64> = kosh_find(k, key)
+    match o {
+        .Some(i) => k.vals.replace(i, Val.Nil) catch { std.NotFound { .. } => Val.Nil },
+        .None => Val.Nil,
+    }
+}
+
 pub fn kosh_put(mut k: Kosh, key: str, move v: Val) {
     let o: Option<u64> = kosh_find(k, key)
     match o {
@@ -663,7 +672,8 @@ pub fn set_part(move base: Val, keys: [Val], n: u64, move v: Val, line: u64) -> 
                 fail err(line, "index ${num_text(i)} is outside 0..${xs.len()}")
             }
             let ys = xs
-            let inner = ys[i.to_u64()].clone()
+            // the part is taken out (not copied) and put back changed
+            let inner = ys.replace(i.to_u64(), Val.Nil) catch { std.NotFound { .. } => Val.Nil }
             ys[i.to_u64()] = set_part(inner, keys, n - 1, v, line)?
             Val.List(ys)
         },
@@ -681,12 +691,97 @@ pub fn set_part(move base: Val, keys: [Val], n: u64, move v: Val, line: u64) -> 
         .Kosh(k) => {
             let kk = k
             let ks = kosh_key(key, line)?
-            let inner = kosh_get(kk, ks)
+            let inner = kosh_take(mut kk, ks)
             let nv = set_part(inner, keys, n - 1, v, line)?
             kosh_put(mut kk, ks, nv)
             Val.Kosh(kk)
         },
         other => fail err(line, "cannot change a part of ${type_name(other)} (only lists, tensors and koshes have parts)"),
+    }
+}
+
+// setat node nd is PATH <- push(PATH, v): the same path twice (same names and keys), keys that
+// call nothing, and push not a memory of the program
+pub fn push_part_ok(mut e: Env, nd: Node) -> bool {
+    let c = nd.kids[1]
+    if kc_at(e, c) != KC_CALL || e.nodes[c].kids.len() != 3 { return false }
+    let f = e.nodes[c].kids[0]
+    if e.nodes[f].kind != "var" || e.nodes[f].text != "push" || e.fns.contains("push") { return false }
+    let a = nd.kids[0]
+    let b = e.nodes[c].kids[1]
+    if !same_tree(e, a, b) { return false }
+    let q = a
+    while e.nodes[q].kind == "index" || e.nodes[q].kind == "field" {
+        if e.nodes[q].kind == "index" && !no_call(e, e.nodes[q].kids[1]) { return false }
+        q = e.nodes[q].kids[0]
+    }
+    e.nodes[q].kind == "var"
+}
+
+pub fn same_tree(e: Env, a: u64, b: u64) -> bool {
+    let x = e.nodes[a].clone()
+    let y = e.nodes[b].clone()
+    if x.kind != y.kind || x.text != y.text || x.num.to_bits() != y.num.to_bits() || x.kids.len() != y.kids.len() { return false }
+    for i in 0..x.kids.len() { if !same_tree(e, x.kids[i], y.kids[i]) { return false } }
+    true
+}
+
+// what is at base[keys...] (read where it lies): 1 a list, 2 a tensor, 0 anything else
+pub fn leaf_kind_at(base: Val, keys: [Val], n: u64) -> u8 {
+    if n == 0 {
+        return match base { .List(_) => 1, .Ten(_) => 2, _ => 0 }
+    }
+    let key = keys[n - 1].clone()
+    match base {
+        .List(xs) => {
+            if key is .Num(i) { return leaf_kind_at(xs[i.to_u64()], keys, n - 1) }
+            0
+        },
+        .Kosh(k) => {
+            if key is .Text(t) {
+                let o: Option<u64> = kosh_find(k, t)
+                if o is .Some(at) { return leaf_kind_at(k.vals[at], keys, n - 1) }
+            }
+            0
+        },
+        _ => 0,
+    }
+}
+
+// v pushed onto the list (or the tensor, v a number) at base[keys...]; the caller made sure of both
+pub fn push_part(move base: Val, keys: [Val], n: u64, move v: Val) -> Val {
+    if n == 0 {
+        match move base {
+            .List(xs) => {
+                let ys = xs
+                ys.push(v)
+                return Val.List(ys)
+            },
+            .Ten(t) => {
+                let d = t.data
+                if v is .Num(x) { d.push(x) }
+                return Val.Ten(Tensor { data: d, fmt: t.fmt })
+            },
+            other => return other,
+        }
+    }
+    let key = keys[n - 1].clone()
+    match move base {
+        .List(xs) => {
+            let ys = xs
+            let at = match key { .Num(x) => x.to_u64(), _ => 0 }
+            let inner = ys.replace(at, Val.Nil) catch { std.NotFound { .. } => Val.Nil }
+            ys[at] = push_part(inner, keys, n - 1, v)
+            Val.List(ys)
+        },
+        .Kosh(k) => {
+            let kk = k
+            let ks = match key { .Text(t) => t, _ => "" }
+            let inner = kosh_take(mut kk, ks)
+            kosh_put(mut kk, ks, push_part(inner, keys, n - 1, v))
+            Val.Kosh(kk)
+        },
+        other => other,
     }
 }
 
@@ -898,6 +993,31 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
             }
         },
         "setat" => {
+            // PATH <- push(PATH, v) (the same path, keys that call nothing): v pushed where the
+            // part lies (working out push(PATH, v) first copied the whole part every time)
+            if push_part_ok(mut e, nd) {
+                let pv = eval(mut e, e.nodes[nd.kids[1]].kids[2])?
+                let pkeys: Vec<Val> = []
+                let q = nd.kids[0]
+                while e.nodes[q].kind == "index" || e.nodes[q].kind == "field" {
+                    if e.nodes[q].kind == "field" { pkeys.push(Val.Text(e.nodes[q].text.clone())) } else { pkeys.push(eval(mut e, e.nodes[q].kids[1])?) }
+                    q = e.nodes[q].kids[0]
+                }
+                let pname = e.nodes[q].text.clone()
+                let pp = find(e, pname)
+                if pp != NO {
+                    let cur = slot_take(mut e, pp, pname)
+                    // only a list, or a tensor given a number, at the end of a path that is there
+                    let leaf = if part_err(cur, pkeys, pkeys.len()) == "" { leaf_kind_at(cur, pkeys, pkeys.len()) } else { 0 }
+                    let fits = leaf == 1 || (leaf == 2 && pv is .Num(_))
+                    if fits {
+                        let nv = push_part(cur, pkeys, pkeys.len(), pv)
+                        slot_put(mut e, pp, pname, nv)
+                        return Flow.Next
+                    }
+                    slot_put(mut e, pp, pname, cur)
+                }
+            }
             // t[i] <- v / p.x <- v / m["k"][2] <- v: walk to the name, then change that part in place
             let v = eval(mut e, nd.kids[1])?
             let keys: Vec<Val> = []

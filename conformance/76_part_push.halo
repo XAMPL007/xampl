@@ -1,0 +1,25 @@
+# 76: PATH <- push(PATH, v) pushes where the part lies (no copy of the part per push) and a
+# changed part is taken out and put back, not copied; anything else takes the usual way, so the
+# answers and the errors are the same as before
+#! out 2 [1, 2] 20000
+#! out [5, 6, "x"] {a: {b: [7, 8]}}
+#! out [[1], [2, 3]] 4
+#! stop X0401
+p := [[0], [], []]
+rep i in 0..20000 { p[1] <- push(p[1], i) }
+p[0] <- push(p[0], 1)
+p[0] <- push(p[0], 2)
+p[0][0] <- p[0][1] + 1
+say(p[0][0], cut2(p[0]), len(p[1]))
+mem cut2(xs) { ^ [xs[1], xs[2]] }
+t := [[5, 6]]
+t[0] <- push(t[0], "x")
+g := {a: {b: [7]}}
+g["a"]["b"] <- push(g["a"]["b"], 8)
+say(t[0], g)
+q := [[1], [2]]
+q[1] <- push(q[1], 3)
+w := [[1], 2, 3]
+w[0] <- push(q[0], 9)
+say(q, len(w[0]) + len(w) - 1)
+q[5] <- push(q[5], 1)
