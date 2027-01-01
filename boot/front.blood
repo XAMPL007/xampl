@@ -1014,10 +1014,12 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
             continue(node_list(mut f, N_CALL, 0, cc, mark, line))
         }
         if cur(f) == K_LS {
+            // the [ column kept in nx, so a stop on the index (outside the list) points there
+            let bc = col_at(f.src, f.ts[f.pos].to_u64()) >> 48
             f.pos += 1
             let i = expr_f(mut f, 0)?
             expect_k(mut f, K_RS)?
-            continue(node2(mut f, N_INDEX, 0, 0, base, i, line))
+            continue(node2(mut f, N_INDEX, 0, bc, base, i, line))
         }
         if cur(f) == K_DOT {
             // p.x: the part of a kosh named x (the dot's column kept in nx, as for operators)

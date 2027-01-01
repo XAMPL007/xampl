@@ -5647,10 +5647,15 @@ pub fn lower_setat_to(mut g: Gen, target: u64, value: u64, q: u64, line: u64) ->
     if target == q { return mk_node(mut g, "setat", "", [q, value], line) }
     let nd = g.nodes[target].clone()
     let key = if nd.kind == "field" { mk_node(mut g, "str", nd.text.clone(), [], line) } else { nd.kids[1] }
-    let base = nd.kids[0]
+    let base0 = nd.kids[0]
+    // the list part read on the way stops where xampl run's change stops (the change's column)
+    let base = if base0 == q {
+        let qn = g.nodes[q].clone()
+        mk_node(mut g, qn.kind.clone(), qn.text.clone(), qn.kids.clone(), line)
+    } else { base0 }
     let fput = mk_node(mut g, "var", "part_put", [], line)
     let put = mk_node(mut g, "call", "", [fput, base, key, value], line)
-    lower_setat_to(mut g, base, put, q, line)
+    lower_setat_to(mut g, base0, put, q, line)
 }
 
 // t.a[k].b <- v  as  t <- part_put(t, "a", part_put(part_get(t, "a"), k, part_put(..., "b", v)))

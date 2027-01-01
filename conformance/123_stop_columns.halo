@@ -1,0 +1,8 @@
+# 123: a stop on an index or a call names its column: the [ of the index, the called name, the [ or
+# . of a changed part (AI agents fix the exact place)
+#! stop X0401: line 8, col 11: index 4 is outside 0..2
+xs := [1, 2]
+say(xs[1])
+ys := [xs[0]]
+say(ys, len(xs[0] + xs))
+say(1 + xs[4])
