@@ -195,7 +195,10 @@ pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: boo
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
     e.rite = files.len() > 0 && files[0].ends_with(".rite")
     e.args = rargs.clone()
+    let a0 = std.perf.heap_allocs()
+    let c0 = std.perf.buffer_copies()
     let failure = run_env(mut e, pr.root)
+    if (std.os.env("XAMPL_PROF") ?? "") != "" { std.sys.Stdio.eprintln("allocs ${std.perf.heap_allocs() - a0} copies ${std.perf.buffer_copies() - c0}") }
     if grip { std.sys.Stdio.eprintln(std.text.trim(grip_text(e.grip))) }
     if json {
         let lines = ""
