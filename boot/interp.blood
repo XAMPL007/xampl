@@ -192,6 +192,14 @@ pub struct Env {
     // [fingerprint of the memory and all it can call, argument bits...] -> the result as json
     // per node: 0 not looked at, 1 `s <- s + ...` that may append in place, 2 never
     appst: Vec<u8>,
+    // F2: per call node, what call_quick found (the memory node, or NO: the full way), valid while
+    // the stamp (memories added, nodes in the program) is the same; qsh: may a local hide it
+    qf: Vec<u64>,
+    qg: Vec<u64>,
+    qsh: Vec<u8>,
+    fgen: u64,
+    lnames: Map<str, bool>,
+    lstamp: u64,
     // kavach S3: network handles this run holds open (serve, wait, link; shut gives one back)
     nopen: u64,
     krama_on: bool,
@@ -356,7 +364,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [] }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -1373,22 +1381,53 @@ pub fn memo_pure_word(name: str) -> bool {
 
 // a call of a plain memory with one case and values by place: no copies of nodes, no case
 // choosing. .None: not that kind of call (the full way is taken)
+// F2: fill the call_quick record of call node n: the memory it names when the quick way can take
+// it (one case, plain, same count, no roles), else NO; and whether any name kept in the program
+// (a local, a parameter, a loop name, a top value) is the same as the memory's
+pub fn quick_find(mut e: Env, n: u64, stamp: u64) {
+    e.qg[n] = stamp
+    e.qf[n] = NO
+    e.qsh[n] = 1
+    let c = e.nodes[n].kids[0]
+    if e.nodes[c].kind != "var" { return }
+    let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
+    let first = fo ?? { return }
+    let cs: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[c].text)
+    if cs is .Some(l) { for x in l { if x != first { return } } }
+    let na = e.nodes[n].kids.len()
+    if e.nodes[first].kids.len() != na || !is_plain(mut e, first) { return }
+    for k in 1..na { if e.nodes[e.nodes[n].kids[k]].kind == "role" { return } }
+    if e.lstamp != e.nodes.len() {
+        e.lnames = Map.new()
+        for i in 0..e.nodes.len() {
+            let k = e.nodes[i].kind
+            if k == "let" || k == "for" || k == "each" || k == "param" || k == "bach" || k == "catch" {
+                e.lnames.insert(e.nodes[i].text.clone(), true)
+            }
+        }
+        e.lstamp = e.nodes.len()
+    }
+    e.qsh[n] = if e.lnames.contains(e.nodes[c].text) { 1 } else { 0 }
+    e.qf[n] = first
+}
+
 pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     let c = e.nodes[n].kids[0]
-    if e.nodes[c].kind != "var" { return .None }
-    let fo: Option<u64> = e.fns.lookup(e.nodes[c].text)
-    let first = fo ?? { return .None }
+    // F2: what this call node finds is worked out once per stamp (not by name every call)
+    let stamp = (e.fgen << 32) | e.nodes.len()
+    while e.qg.len() < e.nodes.len() {
+        e.qg.push(0)
+        e.qf.push(NO)
+        e.qsh.push(0)
+    }
+    if e.qg[n] != stamp { quick_find(mut e, n, stamp) }
+    let first = e.qf[n]
+    if first == NO { return .None }
     // a memory with promises to check takes the full way (call checks them)
     if e.pro_on && !e.in_pro && e.promises.contains(e.nodes[c].text) { return .None }
-    // a name kept in a scope hides the memory; cases and roles take the full way
-    if find_at(e, c) != NO { return .None }
-    // more than one case: the full way chooses among them (a memory is listed once per time its
-    // line was run, so the same node can be there twice)
-    let cs: Option<view Vec<u64>> = e.cases.get_view_str(e.nodes[c].text)
-    if cs is .Some(l) { for x in l { if x != first { return .None } } }
+    // a name kept in a scope hides the memory (looked at only when the program keeps such a name)
+    if e.qsh[n] == 1 && find_at(e, c) != NO { return .None }
     let na = e.nodes[n].kids.len()
-    if e.nodes[first].kids.len() != na || !is_plain(mut e, first) { return .None }
-    for k in 1..na { if e.nodes[e.nodes[n].kids[k]].kind == "role" { return .None } }
     let line = e.nodes[n].line
     // the values go on the flat stack unnamed (so they are not seen while the next is worked
     // out), then get their parameter names when the frame opens
@@ -1649,6 +1688,8 @@ pub fn add_case(mut e: Env, n: u64) {
     let name = e.nodes[n].text.clone()
     if !e.fns.contains(name) { e.fns.insert(name.clone(), n) }
     let l: Vec<u64> = e.cases.lookup(name) ?? []
+    // a new memory or case changes what a call finds (the same node again does not)
+    if !l.contains(n) { e.fgen += 1 }
     l.push(n)
     e.cases.insert(name, l)
 }
