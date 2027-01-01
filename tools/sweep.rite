@@ -17,7 +17,7 @@ rep f in files("examples", ".xampl") { fs <- push(fs, f) }
 rep f in files("conformance", ".halo") { fs <- push(fs, f) }
 rep f in files("tests", ".xa") { fs <- push(fs, f) }
 
-#: the printed lines, without error lines (native prints its stop on stdout, run on stderr)
+#: the printed lines, without error lines (both print their stop on stderr; kept as a guard)
 mem answers(t: str) -> str {
     keep := []
     rep l in lines(t) { on !starts(l, "error") { keep <- push(keep, l) } }

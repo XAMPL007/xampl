@@ -18,7 +18,7 @@ pub const SEC_DATA: u64 = 1
 // msvcrt.dll functions the generated programs may call; index = IAT slot (data offset 8*i)
 pub fn imports() -> Vec<str> {
     ["printf", "sprintf", "strtod", "malloc", "strlen", "strcpy", "strcat", "strcmp",
-     "exp", "log", "sin", "cos", "tanh", "pow", "exit", "calloc", "_setmode", "free", "realloc", "_msize"]
+     "exp", "log", "sin", "cos", "tanh", "pow", "exit", "calloc", "_setmode", "free", "realloc", "_msize", "_write", "fflush"]
 }
 pub const I_PRINTF: u64 = 0
 pub const I_SPRINTF: u64 = 1
@@ -40,15 +40,17 @@ pub const I_SETMODE: u64 = 16
 pub const I_FREE: u64 = 17
 pub const I_REALLOC: u64 = 18
 pub const I_MSIZE: u64 = 19
+pub const I_WRITE: u64 = 20
+pub const I_FFLUSH: u64 = 21
 // ucrtbase.dll functions (the Windows 10+ C runtime): correctly rounded number text. Their IAT
 // slots follow msvcrt's slots and its end mark: slot = N_IMPORTS + 1 + j.
 pub fn imports_u() -> Vec<str> {
     ["__stdio_common_vsprintf", "strtod"]
 }
-pub const I_VSPRINTF: u64 = 21
-pub const I_STRTOD_U: u64 = 22
+pub const I_VSPRINTF: u64 = 23
+pub const I_STRTOD_U: u64 = 24
 // both IATs and their end marks must stay below D_TRSP (256) in .data: at most 30 slots
-pub const N_IMPORTS: u64 = 20
+pub const N_IMPORTS: u64 = 22
 
 pub struct Asm {
     code: Vec<u8>,
