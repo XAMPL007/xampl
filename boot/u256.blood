@@ -267,7 +267,108 @@ pub fn nik_reduce(p: Vec<u64>, c: u64, m: U256) -> U256 {
 pub fn ureduce(p: Vec<u64>, m: U256) -> U256 {
     let c = nik_c(m)
     if c != 0 { return nik_reduce(p, c, m) }
-    ureduce_slow(p, m)
+    ureduce_words(p, m)
+}
+
+// the 512-bit number p mod m, a word (64 bits) of quotient at a time: long division as on paper,
+// each quotient word guessed from the top two words of what is left over the top word of m and
+// put right at most twice (Knuth's D); m > 0. ureduce_slow did one bit at a time, 512 steps
+@overflow(wrap)
+pub fn ureduce_words(p: Vec<u64>, m: U256) -> U256 {
+    let mw = uwords(m)
+    let n: u64 = 4
+    while n > 0 && mw[n - 1] == 0 { n -= 1 }
+    if n == 0 { return uz() }
+    if n == 1 {
+        let rem: u64 = 0
+        let i: u64 = 8
+        while i > 0 {
+            i -= 1
+            let r: Option<(u64, u64)> = try std.u64.div_rem_wide(std.u64.Wide { hi: rem, lo: p[i] }, mw[0])
+            let (_, rr) = r ?? (0u64, 0u64)
+            rem = rr
+        }
+        return u64_to(rem)
+    }
+    // put m's top bit at the top of its word; p moves the same (9 words)
+    let s = std.u64.leading_zeros(mw[n - 1])
+    let v: Vec<u64> = Vec.filled(4, 0u64)
+    let u: Vec<u64> = Vec.filled(9, 0u64)
+    if s == 0 {
+        for i in 0..n { v[i] = mw[i] }
+        for i in 0..8 { u[i] = p[i] }
+    } else {
+        for i in 0..n { v[i] = (mw[i] << s) | (if i > 0 { mw[i - 1] >> (64 - s) } else { 0 }) }
+        u[8] = p[7] >> (64 - s)
+        for k in 0..8 {
+            let i = 7 - k
+            u[i] = (p[i] << s) | (if i > 0 { p[i - 1] >> (64 - s) } else { 0 })
+        }
+    }
+    let vt = v[n - 1]
+    let vs = v[n - 2]
+    let j: u64 = 9 - n
+    while j > 0 {
+        j -= 1
+        // guess: the top two words over vt (u[j+n] <= vt always)
+        let qh: u64 = 0
+        let rh: u64 = 0
+        let big = false
+        if u[j + n] >= vt {
+            qh = 18446744073709551615
+            let (r1, k1) = std.u64.add_carry(u[j + n - 1], vt, 0)
+            rh = r1
+            big = k1 != 0
+        } else {
+            let r: Option<(u64, u64)> = try std.u64.div_rem_wide(std.u64.Wide { hi: u[j + n], lo: u[j + n - 1] }, vt)
+            let (q0, r0) = r ?? (0u64, 0u64)
+            qh = q0
+            rh = r0
+        }
+        // too big by at most 2: check against the next word
+        let t: u64 = 0
+        while !big && t < 2 {
+            let lo = qh * vs
+            let hi = std.u64.mul_hi(qh, vs)
+            if hi > rh || (hi == rh && lo > u[j + n - 2]) {
+                qh -= 1
+                let (r2, k2) = std.u64.add_carry(rh, vt, 0)
+                rh = r2
+                big = k2 != 0
+                t += 1
+            } else { break }
+        }
+        // u[j..j+n] -= qh * v
+        let carry: u64 = 0
+        let borrow: u64 = 0
+        for i in 0..n {
+            let lo = qh * v[i]
+            let hi = std.u64.mul_hi(qh, v[i])
+            let (l2, k) = std.u64.add_carry(lo, carry, 0)
+            carry = hi + k
+            let (d, b) = std.u64.sub_borrow(u[i + j], l2, borrow)
+            u[i + j] = d
+            borrow = b
+        }
+        let (dt, bt) = std.u64.sub_borrow(u[j + n], carry, borrow)
+        u[j + n] = dt
+        if bt != 0 {
+            // one too many: add v back once
+            let c2: u64 = 0
+            for i in 0..n {
+                let (d2, k3) = std.u64.add_carry(u[i + j], v[i], c2)
+                u[i + j] = d2
+                c2 = k3
+            }
+            u[j + n] = u[j + n] + c2
+        }
+    }
+    // the remainder is u[0..n], moved back down by s
+    let r: Vec<u64> = Vec.filled(4, 0u64)
+    for i in 0..n {
+        r[i] = if s == 0 { u[i] } else { (u[i] >> s) | (u[i + 1] << (64 - s)) }
+    }
+    ufrom(r)
 }
 
 // (x * y) % m, exact
@@ -544,4 +645,32 @@ test "u256 mulmod and powmod" {
     assert udec(umulmod(u64_to(12345678901234567890), u64_to(9876543210987654321), u64_to(1000000007))) == "77470638"
     let e = uadd(ushl(u64_to(1), 200), u64_to(12345))
     assert udec(upowmod(u64_to(3), e, p)) == "97847550874532619544195824669769484503070614934770128454042869317724003407123"
+}
+
+// a word for the tests below: random, or one of the hard ones (all ones, the top bit alone, 1, 0)
+@overflow(wrap)
+fn test_word(mut st: u64) -> u64 {
+    st = st ^ (st << 13)
+    st = st ^ (st >> 7)
+    st = st ^ (st << 17)
+    let k = st % 8
+    if k == 0 { return 18446744073709551615 }
+    if k == 1 { return 9223372036854775808 }
+    if k == 2 { return 1 }
+    if k == 3 { return 0 }
+    st
+}
+
+test "ureduce_words gives ureduce_slow's remainder: 1- to 4-word moduli, hard words, 4000 cases" {
+    let st: u64 = 88172645463325252
+    for c in 0..4000 {
+        let p: Vec<u64> = []
+        for _ in 0..8 { p.push(test_word(mut st)) }
+        let mw: Vec<u64> = [0, 0, 0, 0]
+        let n = c % 4 + 1
+        for i in 0..n { mw[i] = test_word(mut st) }
+        if mw[n - 1] == 0 { mw[n - 1] = 1 + (c % 5) }
+        let m = ufrom(mw)
+        assert ucmp(ureduce_words(p, m), ureduce_slow(p, m)) == 0
+    }
 }

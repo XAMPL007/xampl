@@ -58,3 +58,15 @@ pro "modular math on the secp256k1 prime" {
     ok powmod(u256(2), 255, p) == u256("57896044618658097711785492504343953926634992332820282019728792003956564819968")
     ok mulmod(p - 1, p - 1, p) == 1
 }
+
+pro "modular math on a prime not near 2^256 (the BLS12-381 group order): Fermat and inverses" {
+    q := u256("0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001")
+    a := u256("0x123456789abcdef0fedcba9876543210123456789abcdef0fedcba9876543210")
+    ok powmod(a, q - u256(1), q) == u256(1)
+    ok mulmod(a, inv(a, q), q) == u256(1)
+    # a 1-word and a 2-word modulus: the same rule holds for their primes
+    ok powmod(a, u256(1000000006), u256(1000000007)) == u256(1)
+    m := u256("0xffffffffffffffc5")
+    ok powmod(a % m, m - u256(1), m) == u256(1)
+    ok mulmod(a, a, u256("0x1000000000000000000000000000000000")) == (a * a) % u256("0x1000000000000000000000000000000000")
+}
