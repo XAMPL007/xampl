@@ -1,0 +1,68 @@
+# tests/shamir.xampl: proves std/shamir: every k of n shares give the secret back, fewer tell
+# nothing (counted over the whole field), and damaged, doubled, mixed or too few shares stop.
+rem "std/shamir"
+
+#: the message of the stop that joining these shares makes, or "" when it does not stop
+mem join_err(shares) -> str {
+    why := ""
+    bach { shamir_join(shares) } or e { why <- e.msg }
+    ^ why
+}
+
+pro "every 3 of 5 shares give a 32-byte key back" {
+    key := guptbytes(32)
+    sh := shamir_split(key, 3, 5)
+    good := 0
+    rep a in 0..5 {
+        rep b in a + 1..5 {
+            rep c in b + 1..5 {
+                on shamir_join([sh[c], sh[a], sh[b]]) == key { good <- good + 1 }
+            }
+        }
+    }
+    ok good == 10
+    ok shamir_join(sh) == key
+}
+
+pro "2 of 2 and 255 places work" {
+    key := [0, 255, 7]
+    sh := shamir_split(key, 2, 2)
+    ok shamir_join([sh[1], sh[0]]) == key
+    big := shamir_split([9], 2, 255)
+    ok shamir_join([big[254], big[100]]) == [9]
+}
+
+pro "one share alone tells nothing: for every secret each share value comes from exactly one random byte" {
+    t := shamir_tables()
+    worst := 0
+    rep s in 0..256 {
+        seen := []
+        rep i in 0..256 { seen <- push(seen, 0) }
+        rep r in 0..256 {
+            y := xor32(shamir_mul(t, r, 5), s)
+            seen[y] <- seen[y] + 1
+        }
+        rep c in seen { on c != 1 { worst <- worst + 1 } }
+    }
+    ok worst == 0
+}
+
+pro "damaged, doubled, mixed and too few shares stop" {
+    sh := shamir_split([1, 2, 3], 2, 3)
+    other := shamir_split([1, 2, 3], 3, 3)
+    # one hex letter of the share's bytes changed (always to a different letter)
+    c := cut(sh[0], 8, 9)
+    d := "0"
+    on c == "0" { d <- "1" }
+    bad := cut(sh[0], 0, 8) + d + cut(sh[0], 9, len(sh[0]))
+    ok find(join_err([bad, sh[1]]), "damaged") >= 0
+    ok find(join_err([sh[1], sh[1]]), "twice") >= 0
+    ok find(join_err([sh[0], other[1]]), "different splits") >= 0
+    ok find(join_err([sh[2]]), "needed") >= 0
+    ok find(join_err(["hello"]), "not a share") >= 0
+}
+
+pro "hex both ways" {
+    ok shamir_hex([0, 15, 16, 255]) == "000f10ff"
+    ok shamir_unhex("000f10ff") == [0, 15, 16, 255]
+}

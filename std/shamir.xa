@@ -1,0 +1,144 @@
+# std/shamir.xa: Shamir's secret split over GF(256), written in Xampl.
+#   shamir_split(bs, k, n)   a secret (a list of bytes 0..255) in n shares; any k of them give it
+#                            back, fewer than k tell nothing about it. The random part comes from
+#                            guptbytes (the system's secure source).
+#   shamir_split_with(bs, k, n, rnd)   the same with the random bytes given ((k - 1) * len(bs) of
+#                            them): for tests; never with seed/rand for a real secret
+#   shamir_join(shares)      the secret back (a list of bytes) from k or more shares
+#   shamir_hex(bs), shamir_unhex(t)   bytes as hex letters and back
+# A share is a text `sh1-K-X-HEX-CHECK`: K shares needed, X its place 1..255, HEX its bytes,
+# CHECK the first 16 hex letters of the SHA-256 of the rest. A damaged or mixed share stops the
+# join with a message. The check catches damage and mix-ups, not a forger: whoever can write a
+# share can also write its check.
+rem "std/sha256"
+
+SHAMIR_HEX := "0123456789abcdef"
+
+#: the field's tables: [exp (510 places), log (256 places)] for the generator 3 under x^8+x^4+x^3+x+1
+mem shamir_tables() {
+    ex := []
+    lg := []
+    rep i in 0..256 { lg <- push(lg, 0) }
+    x := 1
+    rep i in 0..255 {
+        ex <- push(ex, x)
+        lg[x] <- i
+        # x times 3: x xor (x times 2), times 2 folding back the 9th bit
+        x2 := shl32(x, 1)
+        on x2 > 255 { x2 <- xor32(x2, 283) }
+        x <- xor32(x, x2)
+    }
+    rep i in 255..510 { ex <- push(ex, ex[i - 255]) }
+    ^ [ex, lg]
+}
+
+#: a times b in GF(256)
+mem shamir_mul(t, a: num, b: num) -> num {
+    on a == 0 || b == 0 { ^ 0 }
+    ^ t[0][t[1][a] + t[1][b]]
+}
+
+#: a divided by b in GF(256) (b is never 0 here)
+mem shamir_div(t, a: num, b: num) -> num {
+    on a == 0 { ^ 0 }
+    ^ t[0][(t[1][a] - t[1][b] + 255) % 255]
+}
+
+#: bytes as hex letters, two a byte
+mem shamir_hex(bs) -> str {
+    out := ""
+    rep b in bs {
+        hi := floor(b / 16)
+        lo := b % 16
+        out <- out + cut(SHAMIR_HEX, hi, hi + 1) + cut(SHAMIR_HEX, lo, lo + 1)
+    }
+    ^ out
+}
+
+#: hex letters back to bytes (stops on a letter that is not hex, or an odd count)
+mem shamir_unhex(t: str) {
+    on len(t) % 2 != 0 { dosh("shamir: hex of odd length") }
+    out := []
+    rep i in 0..len(t) / 2 {
+        hi := find(SHAMIR_HEX, cut(t, 2 * i, 2 * i + 1))
+        lo := find(SHAMIR_HEX, cut(t, 2 * i + 1, 2 * i + 2))
+        on hi < 0 || lo < 0 { dosh("shamir: not a hex letter in a share") }
+        out <- push(out, hi * 16 + lo)
+    }
+    ^ out
+}
+
+#: the check of a share's text (everything before its last dash)
+mem shamir_check(body: str) -> str {
+    ^ cut(sha256(body), 0, 16)
+}
+
+#: n shares of the secret bs, any k of them enough, with the random bytes rnd
+mem shamir_split_with(bs, k: num, n: num, rnd) {
+    on k < 2 || k > n || n > 255 || k != floor(k) || n != floor(n) { dosh("shamir: need 2 <= k <= n <= 255") }
+    on len(rnd) < (k - 1) * len(bs) { dosh("shamir: too few random bytes") }
+    t := shamir_tables()
+    shares := []
+    rep x in 1..n + 1 {
+        ys := []
+        rep i in 0..len(bs) {
+            # the polynomial bs[i] + r1 x + ... + r(k-1) x^(k-1), by Horner from the top
+            y := 0
+            j := k - 1
+            rep j >= 1 {
+                y <- xor32(shamir_mul(t, y, x), rnd[i * (k - 1) + j - 1])
+                j <- j - 1
+            }
+            y <- xor32(shamir_mul(t, y, x), bs[i])
+            ys <- push(ys, y)
+        }
+        body := "sh1-" + k + "-" + x + "-" + shamir_hex(ys)
+        shares <- push(shares, body + "-" + shamir_check(body))
+    }
+    ^ shares
+}
+
+#: n shares of the secret bs (bytes), any k of them enough; the random part from guptbytes
+mem shamir_split(bs, k: num, n: num) {
+    ^ shamir_split_with(bs, k, n, guptbytes((k - 1) * len(bs)))
+}
+
+#: the secret (bytes) from k or more shares of one split
+mem shamir_join(shares) {
+    xs := []
+    yss := []
+    need := 0
+    size := -1
+    rep s in shares {
+        ps := split(s, "-")
+        on len(ps) != 5 || ps[0] != "sh1" { dosh("shamir: not a share: " + s) }
+        on shamir_check(ps[0] + "-" + ps[1] + "-" + ps[2] + "-" + ps[3]) != ps[4] { dosh("shamir: a share is damaged (its check does not match)") }
+        k := val(ps[1])
+        x := val(ps[2])
+        on need == 0 { need <- k }
+        on k != need { dosh("shamir: shares of different splits") }
+        on x < 1 || x > 255 || x != floor(x) { dosh("shamir: a share's place is not 1..255") }
+        on x in xs { dosh("shamir: the same share twice") }
+        ys := shamir_unhex(ps[3])
+        on size == -1 { size <- len(ys) }
+        on len(ys) != size { dosh("shamir: shares of different lengths") }
+        xs <- push(xs, x)
+        yss <- push(yss, ys)
+    }
+    on len(xs) < need || need == 0 { dosh("shamir: " + len(xs) + " share(s), " + need + " needed") }
+    t := shamir_tables()
+    out := []
+    rep i in 0..size {
+        # Lagrange at 0 over the first `need` shares: minus is xor in GF(256)
+        s := 0
+        rep a in 0..need {
+            w := 1
+            rep b in 0..need {
+                on b != a { w <- shamir_mul(t, w, shamir_div(t, xs[b], xor32(xs[a], xs[b]))) }
+            }
+            s <- xor32(s, shamir_mul(t, yss[a][i], w))
+        }
+        out <- push(out, s)
+    }
+    ^ out
+}
