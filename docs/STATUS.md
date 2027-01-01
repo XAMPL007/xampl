@@ -15,7 +15,7 @@ Version **0.0.3** (pre-alpha) · Windows x64 · updated 2026-12-30
 | Proofs in the language (`pro`, `ok`, `xampl test`) | ✅ done |
 | Native compiler, own x86-64 machine code and .exe writer, no C compiler | ✅ numbers/text/functions/loops/tests |
 | Functions that remember (automatic exact caching) | ✅ done, proven bit-identical |
-| Standard library written in Xampl (`std/nn`, `std/quality`) | 🟡 started |
+| Standard library written in Xampl (`std/nn`, `std/quality`, `std/kavach`) | 🟡 started |
 | `xampl check`: every mistake at once, fixed error codes, did-you-mean hints | ✅ done |
 | Fast reader: flat u32 columns, all CPU cores, 13.5M lines/s (`xampl speed`) | ✅ done |
 | Edit cache: re-check only the units that changed (25 ms for an edit in 1M lines, 16 ms unchanged) | ✅ done |
