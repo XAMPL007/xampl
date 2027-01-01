@@ -56,10 +56,17 @@ pub fn make_cmd(argv: Vec<str>, line: u64) -> std.sys.Command fails { XErr } {
     c
 }
 
+// sort's order, one order for every mix: numbers by size, then texts by their bytes, then every
+// other value (those count as equal, so they keep their order)
+pub fn sort_rank(v: Val) -> u8 { if v is .Num(_) { 0 } else if v is .Text(_) { 1 } else { 2 } }
+
 pub fn cmp_vals(a: Val, b: Val) -> std.Ordering {
+    let ra = sort_rank(a)
+    let rb = sort_rank(b)
+    if ra != rb { return if ra < rb { .Less } else { .Greater } }
     match a {
-        .Num(x) => if b is .Num(y) { if x < y { .Less } else if x > y { .Greater } else { .Equal } } else { .Less },
-        .Text(s) => if b is .Text(t) { if s < t { .Less } else if s > t { .Greater } else { .Equal } } else { .Greater },
+        .Num(x) => if b is .Num(y) { if x < y { .Less } else if x > y { .Greater } else { .Equal } } else { .Equal },
+        .Text(s) => if b is .Text(t) { if s < t { .Less } else if s > t { .Greater } else { .Equal } } else { .Equal },
         _ => .Equal,
     }
 }
