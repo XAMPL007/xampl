@@ -108,6 +108,8 @@ pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
 
 pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
     if !c.ok { return }
+    // past the slot limit ganak will not take it: stop at once (names are found by a walk here)
+    if c.maxr > 4096 || c.names.len() > 4096 { c.ok = false; return }
     let k = e.nodes[n].kind.clone()
     if k == "block" {
         let mark = c.names.len()

@@ -145,6 +145,10 @@ pub struct Env {
     kc: Vec<u8>,
     oc: Vec<u8>,
     nid: Vec<u64>,
+    // by name number: the newest place on the flat stack with that name (NO: none); vprev: for
+    // each place, the place that name had before it, so finding a name is one read, not a walk
+    vtop: Vec<u64>,
+    vprev: Vec<u64>,
     names: Map<str, u64>,
     // functions that remember (the same rule as native builds): per memory node 0 not looked at,
     // 1 remembers, 2 does not, 3 being looked at; results keyed by [memory node, argument bits]
@@ -369,7 +373,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], gwhy: "" }
+    Env { nodes, glob: g, vn: [], vv: [], vtop: [], vprev: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], gwhy: "" }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -430,8 +434,39 @@ pub fn scope_push(mut e: Env) { e.marks.push(e.vn.len()) }
 
 pub fn scope_pop(mut e: Env) {
     let m = e.marks.pop() ?? 0
-    e.vn.truncate(m)
+    vcut(mut e, m)
     e.vv.truncate(m)
+}
+
+// a name (node nn, or NO while a call's values are worked out) onto the flat stack
+pub fn vpush(mut e: Env, nn: u64) {
+    e.vn.push(NO)
+    e.vprev.push(NO)
+    if nn != NO { vname(mut e, e.vn.len() - 1, nn) }
+}
+
+// place p (unnamed, with no named place above it) gets node nn's name
+pub fn vname(mut e: Env, p: u64, nn: u64) {
+    e.vn[p] = nn
+    let id = nid_at(e, nn)
+    if id == NO { return }
+    while e.vtop.len() <= id { e.vtop.push(NO) }
+    e.vprev[p] = e.vtop[id]
+    e.vtop[id] = p
+}
+
+// the flat stack's names cut back to m places (vv is cut by the caller)
+pub fn vcut(mut e: Env, m: u64) {
+    while e.vn.len() > m {
+        let p = e.vn.len() - 1
+        let k = e.vn[p]
+        if k != NO {
+            let id = nid_at(e, k)
+            if id != NO { e.vtop[id] = e.vprev[p] }
+        }
+        e.vn.pop() ?? 0
+        e.vprev.pop() ?? 0
+    }
 }
 
 // close scopes until ns are left
@@ -452,11 +487,9 @@ pub fn find_id(e: Env, id: u64, name: str) -> u64 {
     if id != NO {
         let base = e.frames[e.frames.len() - 1]
         let lo = if base == 0 { 0 } else { e.marks[base - 1] }
-        let p = e.vn.len()
-        while p > lo {
-            p -= 1
-            let k = e.vn[p]
-            if k != NO && nid_at(e, k) == id { return p }
+        if id < e.vtop.len() {
+            let p = e.vtop[id]
+            if p != NO && p >= lo { return p }
         }
     }
     if e.glob.contains(name) { return GLOB }
@@ -472,14 +505,23 @@ pub fn define(mut e: Env, nn: u64, move v: Val) {
     }
     let lo = e.marks[e.marks.len() - 1]
     let id = nid_at(e, nn)
-    for p in lo..e.vn.len() {
-        let k = e.vn[p]
-        if k != NO && nid_at(e, k) == id {
+    if id != NO && id < e.vtop.len() {
+        let p = e.vtop[id]
+        if p != NO && p >= lo {
             e.vv[p] = v
             return
         }
+    } else if id == NO {
+        // a name made after the start (no number): the scope is walked by text
+        for p in lo..e.vn.len() {
+            let k = e.vn[p]
+            if k != NO && e.nodes[k].text == e.nodes[nn].text {
+                e.vv[p] = v
+                return
+            }
+        }
     }
-    e.vn.push(nn)
+    vpush(mut e, nn)
     e.vv.push(v)
 }
 
@@ -1491,19 +1533,19 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
     let start = e.vn.len()
     for k in 1..na {
         let v = eval(mut e, e.nodes[n].kids[k])?
-        e.vn.push(NO)
+        vpush(mut e, NO)
         e.vv.push(v)
     }
     e.depth += 1
     if e.depth > 2000 { fail err(line, "too much recursion in '${e.nodes[first].text}'") }
     for k in 0..na - 1 {
         let pk = e.nodes[first].kids[k]
-        e.vn[start + k] = pk
+        vname(mut e, start + k, pk)
         if e.nodes[pk].ty != "" {
             let r = try check_type(e.nodes[pk].ty, e.vv[start + k], "'${e.nodes[pk].text}' in ${e.nodes[first].text}", line)
             if r is .Err(x) {
                 e.depth -= 1
-                e.vn.truncate(start)
+                vcut(mut e, start)
                 e.vv.truncate(start)
                 fail x
             }
@@ -1520,7 +1562,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
             let (gv, gok) = gk_run(mut e, first, 0, e.depth)
             if gok {
                 e.depth -= 1
-                e.vn.truncate(start)
+                vcut(mut e, start)
                 e.vv.truncate(start)
                 return .Some(Val.Num(gv))
             }
@@ -1543,7 +1585,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
             if hit is .Some(hi) {
                 let v = e.memo.values_view()[hi].clone()
                 e.depth -= 1
-                e.vn.truncate(start)
+                vcut(mut e, start)
                 e.vv.truncate(start)
                 return .Some(v)
             }
@@ -1558,7 +1600,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
                     if got is .Ok(v) {
                         e.memo.insert(saved.clone(), v.clone())
                         e.depth -= 1
-                        e.vn.truncate(start)
+                        vcut(mut e, start)
                         e.vv.truncate(start)
                         return .Some(v)
                     }
@@ -1886,7 +1928,7 @@ pub fn has_roles(e: Env, nd: Node) -> bool {
 pub fn open_frame(mut e: Env, names: Vec<u64>, vals: Vec<Val>) {
     scope_push(mut e)
     for i in 0..names.len() {
-        e.vn.push(names[i])
+        vpush(mut e, names[i])
         e.vv.push(vals[i].clone())
     }
     e.frames.push(nscopes(e) - 1)
@@ -2044,7 +2086,7 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
     let body = e.nodes[fnode].kids[e.nodes[fnode].kids.len() - 1]
     scope_push(mut e)
     for i in 0..fmn.len() {
-        e.vn.push(fmn[i])
+        vpush(mut e, fmn[i])
         e.vv.push(fmv.replace(i, Val.Nil) catch { std.NotFound { .. } => Val.Nil })
     }
     e.frames.push(nscopes(e) - 1)
