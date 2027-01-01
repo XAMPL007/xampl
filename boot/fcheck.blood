@@ -206,6 +206,8 @@ pub struct Ck {
     locals: Vec<u64>,
     // inside a memory: the kind every := and <- of a name gives (kinds below), when they agree
     mg: Vec<u64>,
+    // the kind of the expression ck_expr checked last (its parent reads it: no second walk)
+    lastk: u8,
     mk: Vec<u8>,
     // invent 8: and the length of the number list it holds, when every := and <- agrees (NO: not known)
     ml: Vec<u64>,
@@ -219,7 +221,7 @@ pub struct Ck {
 }
 
 pub fn check_piece(f: Front, r: Vec<u64>, s: Sym, keys: Vec<u64>) -> Vec<XErr> {
-    let c = Ck { pg: [], pk: [], pl: [], locals: [], mg: [], mk: [], ml: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [] }
+    let c = Ck { pg: [], pk: [], pl: [], locals: [], mg: [], mk: [], ml: [], in_mem: false, depth: 0, cur_key: 0, ret_want: 0, ret_mem: 0, errs: [], lastk: 0 }
     for i in 0..f.top.len() {
         c.cur_key = keys[i]
         ck_stmt(f, r, s, mut c, f.top[i])
@@ -446,11 +448,64 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             if why != "" { c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), why)) }
         }
     } else if k == N_UN || k == N_BIN {
-        for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
-        ck_kinds(f, r, s, mut c, n)
-    } else if k == N_INDEX || k == N_ARR || k == N_RANGE || k == N_ROLE || k == N_FIELD || k == N_KOSH {
+        // each side leaves its kind in c.lastk: worked out once, bottom up (kind_of at every
+        // operator walked each side again, so deep sums cost depth times over)
+        ck_expr(f, r, s, mut c, kid(f, n, 0))
+        let ka = c.lastk
+        let kb = KU
+        if f.nb[n].to_u64() > 1 {
+            ck_expr(f, r, s, mut c, kid(f, n, 1))
+            kb = c.lastk
+        }
+        ck_kinds(f, r, s, mut c, n, ka, kb)
+        c.lastk = op_kind(f, n, ka, kb)
+        return
+    } else if k == N_ARR {
+        // as kind_of: all numbers a tensor, any surely-not-number a list
+        let nb = f.nb[n].to_u64()
+        let nums = nb > 0
+        let list = false
+        for i in 0..nb {
+            ck_expr(f, r, s, mut c, kid(f, n, i))
+            let t = c.lastk
+            if t != KN { nums = false }
+            if t == KS || t == KB || t == KZ || t == KK || t == KL || t == KT { list = true }
+        }
+        c.lastk = if nb == 0 { KU } else if list { KL } else if nums { KT } else { KU }
+        return
+    } else if k == N_INDEX || k == N_RANGE || k == N_ROLE || k == N_FIELD || k == N_KOSH {
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
     }
+    c.lastk = leaf_kind(f, r, c, n)
+}
+
+// kind_of for a node whose kind needs no look at its parts (names, literals, kosh, mm calls)
+pub fn leaf_kind(f: Front, r: Vec<u64>, c: Ck, n: u64) -> u8 {
+    let k = f.nk[n]
+    if k == N_CALL { return if is_mm_call(f, r, n) { KT } else { KU } }
+    if k == N_NUM { return KN }
+    if k == N_STR { return KS }
+    if k == N_TRUE || k == N_FALSE { return KB }
+    if k == N_NIL { return KZ }
+    if k == N_KOSH { return KK }
+    if k == N_VAR { return var_kind(c, r[f.nc[n].to_u64()], false) }
+    KU
+}
+
+// kind_of for an operator node whose sides' kinds are ka and kb
+pub fn op_kind(f: Front, n: u64, ka: u8, kb: u8) -> u8 {
+    if f.nk[n] == N_UN {
+        if f.nc[n].to_u64() == K_MINUS.to_u64() && (ka == KN || ka == KT) { return ka }
+        return KU
+    }
+    let op = f.nc[n].to_u64()
+    if op == K_LT.to_u64() || op == K_GT.to_u64() || op == K_LE.to_u64() || op == K_GE.to_u64() || op == K_EQ.to_u64() || op == K_NE.to_u64() { return KB }
+    if op == K_PLUS.to_u64() || op == K_MINUS.to_u64() || op == K_STAR.to_u64() || op == K_SLASH.to_u64() || op == K_PCT.to_u64() {
+        if op == K_PLUS.to_u64() && (ka == KS || kb == KS) { return KS }
+        if ka == KN && kb == KN { return KN }
+        if (ka == KN || ka == KT) && (kb == KN || kb == KT) { return KT }
+    }
+    KU
 }
 
 // values given by role: no role twice, no plain value after a role, and (when the memory is in
@@ -871,11 +926,11 @@ pub fn file_ptys(f: Front, r: Vec<u64>, cid: u64) -> Vec<u64> {
 }
 
 // an operator on values of certain kinds that xampl run would stop on
-pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
+pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64, ka: u8, kb: u8) {
     let line = f.nl[n].to_u64() | (f.file << 32)
     if f.nk[n] == N_UN {
         if f.nc[n].to_u64() != K_MINUS.to_u64() { return }
-        let t = kind_of(f, r, c, kid(f, n, 0), false)
+        let t = ka
         if t == KS || t == KB || t == KZ || t == KK || t == KL { c.errs.push(err(line, "cannot negate ${kind_name(t)}")) }
         return
     }
@@ -884,9 +939,9 @@ pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
     // their sides are not looked at; the operator's name is made only for a mistake
     let cmp = op == K_LT.to_u64() || op == K_GT.to_u64() || op == K_LE.to_u64() || op == K_GE.to_u64()
     if !cmp && op != K_PLUS.to_u64() && op != K_MINUS.to_u64() && op != K_STAR.to_u64() && op != K_SLASH.to_u64() && op != K_PCT.to_u64() { return }
-    let a = kind_of(f, r, c, kid(f, n, 0), false)
+    let a = ka
     if a == KU { return }
-    let b = kind_of(f, r, c, kid(f, n, 1), false)
+    let b = kb
     if b == KU { return }
     if cmp {
         if a == KS && b == KS { return }
