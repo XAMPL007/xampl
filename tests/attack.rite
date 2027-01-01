@@ -104,6 +104,12 @@ g := "attack-out/g.rite"
 fwrite(g, "nest(\"attack-out/box\")\nguard([\"attack-out/box\"], [\"git\"], false)\nfwrite(\"attack-out/box/a.txt\", \"hi\")\nsay(fread(\"attack-out/box/a.txt\"))\nsay(fread(\"attack-out/box/../../README.md\"))\n")
 r <- cmd([x, g])
 check("guard: inside the box works, .. out of it is X0304", r[1] == "hi\n" && "X0304" in r[2])
+fwrite(g, "nest(\"attack-out/box\")\nfwrite(\"attack-out/keep.txt\", \"k\")\nguard([\"attack-out/box\"], [], false)\nsay(fmove(\"attack-out/box/a.txt\", \"attack-out/box/b.txt\"))\nfmove(\"attack-out/box/b.txt\", \"attack-out/out.txt\")\n")
+r <- cmd([x, g])
+check("guard: fmove inside works, moving out of the box is X0304", r[1] == "true\n" && "X0304" in r[2])
+fwrite(g, "guard([\"attack-out/box\"], [], false)\nfdel(\"attack-out/keep.txt\")\n")
+r <- cmd([x, g])
+check("guard: fdel outside the box is X0304 and the file stays", "X0304" in r[2] && exists("attack-out/keep.txt"))
 fwrite(g, "guard([\"attack-out\"], [\"git\"], true)\nsay(cmd([\"git\", \"--version\"])[0])\ncmd([\"powershell\", \"-c\", \"echo\"])\n")
 r <- cmd([x, g])
 check("guard: an allowed program runs, any other is X0304", r[1] == "0\n" && "X0304" in r[2])
@@ -130,5 +136,5 @@ fwrite(f, "mem grow(n) {\n    out := []\n    rep i in 0..n { out <- push(out, \"
 r <- cmd([x, "build", f, "-o", "attack-out/grow.exe"])
 check("native: growing lists build (the malloc / realloc null checks are in)", r[0] == 0 && cmd(["attack-out/grow.exe"])[1] == "3\n")
 
-say("tests: " + (33 - fails) + " passed, " + fails + " failed")
+say("tests: " + (35 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }

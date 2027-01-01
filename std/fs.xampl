@@ -1,0 +1,125 @@
+# std/fs: files, folders and programs, written in Xampl itself (mend 5). `rem "std/fs"`.
+# सञ्चिका (sañcikā): a file. These stand on the system words (.rite scripts only): fread fwrite
+# files exists nest finfo fdel fmove cmd cmdin cmds. guard() limits them the same way.
+rem "std/path"
+
+#: is p a folder
+mem fs_is_dir(p: str) -> bool {
+    i := finfo(p)
+    ^ i != nil && i[0] == "dir"
+}
+
+#: the bytes of file p (-1 when it is not there)
+mem fs_size(p: str) -> num {
+    i := finfo(p)
+    on i == nil { ^ -1 }
+    ^ i[1]
+}
+
+#: when file p last changed, in seconds since 1970 UTC (-1 when it is not there)
+mem fs_time(p: str) -> num {
+    i := finfo(p)
+    on i == nil { ^ -1 }
+    ^ i[2]
+}
+
+#: every file under folder d, at any depth, as paths, sorted (folders themselves are not listed)
+mem fs_walk(d: str) {
+    out := []
+    todo := [d]
+    rep len(todo) > 0 {
+        cur := todo[len(todo) - 1]
+        rest := []
+        rep j in 0..len(todo) - 1 { rest <- push(rest, todo[j]) }
+        todo <- rest
+        rep p in files(cur, "") {
+            on fs_is_dir(p) { todo <- push(todo, p) } el { out <- push(out, p) }
+        }
+    }
+    ^ sort(out)
+}
+
+#: the folders right inside d, sorted
+mem fs_dirs(d: str) {
+    out := []
+    rep p in files(d, "") {
+        on fs_is_dir(p) { out <- push(out, p) }
+    }
+    ^ out
+}
+
+#: the bytes of every file under d
+mem fs_bytes(d: str) -> num {
+    n := 0
+    rep p in fs_walk(d) { n <- n + fs_size(p) }
+    ^ n
+}
+
+#: add t to the end of file p (made when it is not there)
+mem fs_add(p: str, t: str) -> bool {
+    on exists(p) { fwrite(p, fread(p) + t) } el { fwrite(p, t) }
+    ^ exists(p)
+}
+
+#: copy text file a to b (b's folder is made); true when done
+mem fs_copy(a: str, b: str) -> bool {
+    on !exists(a) || fs_is_dir(a) { ^ false }
+    dir := path_dir(b)
+    on dir != "" { nest(dir) }
+    fwrite(b, fread(a))
+    ^ exists(b)
+}
+
+#: copy every file under folder a to the same place under b; how many were copied
+mem fs_copy_tree(a: str, b: str) -> num {
+    n := 0
+    rep p in fs_walk(a) {
+        on fs_copy(p, path_join(b, cut(p, len(a) + 1, len(p)))) { n <- n + 1 }
+    }
+    ^ n
+}
+
+#: take away folder d and everything in it, deepest first; true when it is gone. A guard()
+#: still limits which folders this may reach.
+mem fs_drop_tree(d: str) -> bool {
+    on !exists(d) { ^ true }
+    on !fs_is_dir(d) { ^ fdel(d) }
+    rep p in files(d, "") {
+        on fs_is_dir(p) { fs_drop_tree(p) } el { fdel(p) }
+    }
+    ^ fdel(d)
+}
+
+#: is a newer than b (true when b is not there)
+mem fs_newer(a: str, b: str) -> bool {
+    ^ fs_time(a) > fs_time(b)
+}
+
+# -- programs (कार्य, kārya: a task) --
+
+#: what program argv printed, when it ended with code 0; nil when it failed
+mem run_out(argv) {
+    r := cmd(argv)
+    on r[0] != 0 { ^ nil }
+    ^ r[1]
+}
+
+#: the lines program argv printed (trimmed, empty ones left out); [] when it failed
+mem run_lines(argv) {
+    o := run_out(argv)
+    out := []
+    on o == nil { ^ out }
+    rep l in lines(o) {
+        t := trim(l)
+        on t != "" { out <- push(out, t) }
+    }
+    ^ out
+}
+
+#: run every argv of the list at the same time; true when all ended with code 0
+mem run_all_ok(list) -> bool {
+    rep r in cmds(list) {
+        on r[0] != 0 { ^ false }
+    }
+    ^ true
+}
