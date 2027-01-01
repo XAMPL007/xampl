@@ -1,0 +1,10 @@
+# 82: guptbytes(n): n bytes (whole numbers 0..255) from the system's secure random source; two
+# draws of 32 bytes are never the same (1 in 2^256); a bad count stops
+#! out 32 false true 0
+#! stop X0300
+a := guptbytes(32)
+b := guptbytes(32)
+good := true
+rep x in a { on x < 0 || x > 255 || x != floor(x) { good <- false } }
+say(len(a), a == b, good, len(guptbytes(0)))
+say(guptbytes(1.5))

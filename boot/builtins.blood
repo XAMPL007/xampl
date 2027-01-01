@@ -83,7 +83,7 @@ pub fn size_err(line: u64, w: str) -> XErr {
     x
 }
 
-pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     if is_rite_word(name) { return rite_word(mut e, name, args, line)? }
     match name {
         "say" => {
