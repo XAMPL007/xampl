@@ -219,10 +219,36 @@ mem zeros(n: num) {
     ^ out
 }
 
-#: xs in order, smallest first (numbers by size, texts by their bytes); equal items keep their order
+#: x comes before y, or they are equal, as sort orders a mixed list: numbers by size, then texts
+#: by their bytes, then every other value (those count as equal: they keep their order)
+mem kut_le(x, y) -> bool {
+    kx := kut_kind(x)
+    ky := kut_kind(y)
+    rx := 2
+    ry := 2
+    on kx == 1 { rx <- 0 } or kx == 3 { rx <- 1 }
+    on ky == 1 { ry <- 0 } or ky == 3 { ry <- 1 }
+    on rx != ry { ^ rx < ry }
+    on rx == 0 { ^ x <= y }
+    on rx == 1 { ^ "" + x <= "" + y }
+    ^ true
+}
+
+#: every item a number, or every item a text (sort then compares with <= alone)
+mem kut_one_kind(xs) -> bool {
+    on len(xs) == 0 { ^ true }
+    k := kut_kind(xs[0])
+    on k != 1 && k != 3 { ^ false }
+    rep x in xs { on kut_kind(x) != k { ^ false } }
+    ^ true
+}
+
+#: xs in order, smallest first (numbers by size, texts by their bytes, numbers before texts);
+#: equal items keep their order
 mem sort(xs) {
     n := len(xs)
     on n < 2 { ^ xs }
+    one := kut_one_kind(xs)
     a := xs
     b := xs
     w := 1
@@ -235,7 +261,11 @@ mem sort(xs) {
             q := m
             k := i
             rep k < e {
-                on p < m && (q >= e || a[p] <= a[q]) {
+                tp := p < m
+                on tp && q < e {
+                    on one { tp <- a[p] <= a[q] } el { tp <- kut_le(a[p], a[q]) }
+                }
+                on tp {
                     b[k] <- a[p]
                     p <- p + 1
                 } el {
@@ -504,6 +534,8 @@ pro "sort" {
     ok glue(sort([3, 1, 2, 1]), ",") == "1,1,2,3" && len(sort([])) == 0
     ok glue(sort(["b", "a", "B", "é"]), ",") == "B,a,b,é"
     ok glue(sort([5, 4, 3, 2, 1, 0, -1]), ",") == "-1,0,1,2,3,4,5"
+    ok glue(sort(["b", 2, "a", 1, true]), ",") == "1,2,a,b,true" && glue(sort([2, "a"]), ",") == "2,a"
+    ok glue(sort([true, 1, false, "q", 0]), ",") == "0,1,q,true,false"
 }
 
 pro "math core" {
