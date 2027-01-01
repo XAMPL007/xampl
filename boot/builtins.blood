@@ -82,14 +82,14 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let s = ""
             for i in 0..args.len() {
                 if i > 0 { s.push(" ") }
-                s.push(show(args[i].clone()))
+                s.push(show(args[i]))
             }
             emit(mut e, s)
             Val.Nil
         },
         "str" => {
             need(args, 1, name, line)?
-            Val.Text(show(args[0].clone()))
+            Val.Text(show(args[0]))
         },
         "sqrt" => map_num(args, name, line) { x => x.sqrt() }?,
         "abs" => map_num(args, name, line) { x => x.abs() }?,

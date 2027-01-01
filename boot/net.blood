@@ -150,7 +150,7 @@ pub fn to_json(v: Val) -> str {
             let s = "["
             for i in 0..xs.len() {
                 if i > 0 { s.push(",") }
-                s.push(to_json(xs[i].clone()))
+                s.push(to_json(xs[i]))
             }
             s.push("]")
             s
@@ -168,7 +168,7 @@ pub fn to_json(v: Val) -> str {
             let s = "{"
             for i in 0..k.keys.len() {
                 if i > 0 { s.push(",") }
-                s.push("${json_str(k.keys[i])}:${to_json(k.vals[i].clone())}")
+                s.push("${json_str(k.keys[i])}:${to_json(k.vals[i])}")
             }
             s.push("}")
             s

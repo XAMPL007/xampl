@@ -219,7 +219,7 @@ pub fn show(v: Val) -> str {
             let s = "["
             for i in 0..xs.len() {
                 if i > 0 { s.push(", ") }
-                if xs[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(xs[i].clone())) }
+                if xs[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(xs[i])) }
             }
             s.push("]")
             s
@@ -229,7 +229,7 @@ pub fn show(v: Val) -> str {
             for i in 0..k.keys.len() {
                 if i > 0 { s.push(", ") }
                 s.push("${key_text(k.keys[i])}: ")
-                if k.vals[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(k.vals[i].clone())) }
+                if k.vals[i] is .Text(t) { s.push(json_str(t)) } else { s.push(show(k.vals[i])) }
             }
             s.push("}")
             s
@@ -1336,7 +1336,7 @@ pub fn same(a: Val, b: Val) -> bool {
                 for i in 0..k.keys.len() {
                     let o: Option<u64> = j.at.lookup(k.keys[i])
                     match o {
-                        .Some(w) => { if !same(k.vals[i].clone(), j.vals[w].clone()) { return false } },
+                        .Some(w) => { if !same(k.vals[i], j.vals[w]) { return false } },
                         .None => { return false },
                     }
                 }
@@ -1347,7 +1347,7 @@ pub fn same(a: Val, b: Val) -> bool {
         .List(xs) => match b {
             .List(ys) => {
                 if xs.len() != ys.len() { return false }
-                for i in 0..xs.len() { if !same(xs[i].clone(), ys[i].clone()) { return false } }
+                for i in 0..xs.len() { if !same(xs[i], ys[i]) { return false } }
                 true
             },
             _ => false,
