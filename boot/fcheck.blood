@@ -925,7 +925,7 @@ pub fn ck_arg_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         if want == KU { continue }
         let got = kind_of(f, r, c, kid(f, n, i + 1), false)
         if got == KU || got == want { continue }
-        c.errs.push(err((f.nl[n].to_u64() | (f.file << 32)), "'${sym_name(s, v[2 * i + 1])}' in ${sym_name(s, g)} should be ${kind_name(want)} but is ${kind_name(got)}"))
+        c.errs.push(err((f.nl[n].to_u64() | (f.file << 32) | (f.nx[n].to_u64() << 48)), "'${sym_name(s, v[2 * i + 1])}' in ${sym_name(s, g)} should be ${kind_name(want)} but is ${kind_name(got)}"))
     }
 }
 

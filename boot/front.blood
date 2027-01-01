@@ -960,6 +960,8 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
     loop (base: u64 = base) {
         let line = cline(f)
         if cur(f) == K_LP {
+            // a call by name keeps the name's column (in nx) for mistakes check finds in it
+            let cc = if f.pos > 0 && f.tk[f.pos - 1] == K_NAME { col_at(f.src, f.ts[f.pos - 1].to_u64()) >> 48 } else { 0 }
             f.pos += 1
             let mark = f.stack.len()
             f.stack.push(base)
@@ -981,7 +983,7 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
                 }
             }
             f.pos += 1
-            continue(node_list(mut f, N_CALL, 0, 0, mark, line))
+            continue(node_list(mut f, N_CALL, 0, cc, mark, line))
         }
         if cur(f) == K_LS {
             f.pos += 1

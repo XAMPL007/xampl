@@ -29,6 +29,10 @@ fwrite(f, "mem k() {\n    say(2, -\"a\")\n}\nk()\n")
 r <- cmd([x, "check", "--json", f])
 e <- unjson(r[1]).errors
 check("check: negating a text has the sign's column", len(e) == 1 && e[0].col == 12)
+fwrite(f, "mem f(n: num) -> num { ^ n }\nsay(1, f(\"a\"))\n")
+r <- cmd([x, "check", "--json", f])
+e <- unjson(r[1]).errors
+check("check: a value of the wrong kind for a parameter has the memory's column", len(e) == 1 && e[0].col == 8)
 cmd(["cmd", "/c", "rmdir", "/s", "/q", "cols-out"])
-say("tests: " + (6 - fails) + " passed, " + fails + " failed")
+say("tests: " + (7 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
