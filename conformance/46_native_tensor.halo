@@ -1,0 +1,13 @@
+# 46: tensor math natively: number lists with numbers and with lists of one size, item by item, -xs
+#! native
+#! out [2, 3, 4] [2, 4, 6] [0, 0, 0] [-1, -2, -3] [0.5, 1, 1.5] [1, 0, 1]
+#! out [1, 4, 9] 3 9
+#! out [6, 8]
+xs := [1, 2, 3]
+say(xs + 1, 2 * xs, xs - xs, -xs, xs / 2, xs % 2)
+ys := xs * xs
+say(ys, len(ys), ys[2])
+mem scale(v, k) {
+    ^ v * k
+}
+say(scale([1.5, 2], 4))
