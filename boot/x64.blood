@@ -162,8 +162,14 @@ pub fn place(mut a: Asm, l: u64) {
 // does xmm0 surely still hold what the last instruction stored at [rbp + disp]: that instruction
 // is movsd [rbp + disp], xmm0 and no label sits after it
 pub fn x0_holds(a: Asm, disp: i64) -> bool {
-    let n = a.code.len()
-    if n < 8 || a.last_place == n { return false }
+    let n0 = a.code.len()
+    if n0 < 8 || a.last_place == n0 { return false }
+    // a name kept in a register: the store is followed by its copy to the register
+    // (movapd xmm(8+m), xmm0); xmm0 still holds the value after both
+    let m = mir_of(a, disp)
+    let n = if m != NONE && n0 >= 13 && a.code[n0 - 5] == 0x66 && a.code[n0 - 4] == 0x44 && a.code[n0 - 3] == 0x0F &&
+        a.code[n0 - 2] == 0x28 && a.code[n0 - 1] == (0xC0 | (m << 3)).to_u8() { n0 - 5 } else { n0 }
+    if a.last_place == n { return false }
     let d = disp.to_u64()
     a.code[n - 8] == 0xF2 && a.code[n - 7] == 0x0F && a.code[n - 6] == 0x11 && a.code[n - 5] == 0x85 &&
         a.code[n - 4] == (d & 255).to_u8() && a.code[n - 3] == ((d >> 8) & 255).to_u8() &&
@@ -202,7 +208,7 @@ pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
             return
         }
         // compare, add, multiply (ucomisd addsd mulsd) straight from the register
-        if op == 0x2E || op == 0x58 || op == 0x59 {
+        if op == 0x2E || op == 0x58 || op == 0x59 || op == 0x5C {
             bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
             return
         }
@@ -235,7 +241,7 @@ pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
             return
         }
         // compare, add, multiply (ucomisd addsd mulsd) straight from the register
-        if op == 0x2E || op == 0x58 || op == 0x59 {
+        if op == 0x2E || op == 0x58 || op == 0x59 || op == 0x5C {
             bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
             return
         }

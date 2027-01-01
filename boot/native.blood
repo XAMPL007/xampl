@@ -2890,7 +2890,12 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     }
     // mend 4: a number with a plain number on the right (a literal or a number name) is worked
     // out in registers: no slots, the right side read where it lies
-    if ta == TN && (op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") && simple_num(g, nd.kids[1]) {
+    if ta == TN && (op == "+" || op == "-" || op == "*") && simple_num(g, nd.kids[1]) {
+        // addsd/subsd/mulsd xmm0 straight from where the right side lies
+        op_simple(mut g, nd.kids[1], if op == "+" { 0x58 } else if op == "-" { 0x5C } else { 0x59 })
+        return TN
+    }
+    if ta == TN && (op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") && simple_num(g, nd.kids[1]) {
         load_simple(mut g, nd.kids[1], 1)
         return num_op(mut g, op)
     }
