@@ -111,9 +111,9 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 # native must give the same answer or stop with the same code and words
                 m := "[nil, \"ab\", true, 3, [2, 1], {k: 1}, -2.5][" + expr(local, 2) + " % 7]"
                 ws := ["abs(M)", "floor(M)", "exp(M)", "sqrt(M)", "len(M)", "sum(M)", "mean(M)", "sort(M)",
-                       "keys(M)", "kind(M)", "str(M)", "trim(M)", "low(M)", "glue(M, \",\")", "has(M, \"k\")",
-                       "cut(M, 0, 1)", "find(M, \"b\")", "max(M, 1)", "pow(M, 2)", "push(M, 1)", "M[0]",
-                       "split(M, \"\")", "dot(M, [1, 1])", "M + 1"]
+                    "keys(M)", "kind(M)", "str(M)", "trim(M)", "low(M)", "glue(M, \",\")", "has(M, \"k\")",
+                    "cut(M, 0, 1)", "find(M, \"b\")", "max(M, 1)", "pow(M, 2)", "push(M, 1)", "M[0]",
+                    "split(M, \"\")", "dot(M, [1, 1])", "M + 1"]
                 w := glue(split(pick(ws), "M"), m)
                 out <- push(out, pad + "bach { say(" + w + ") } or e { say(e.code, e.msg) }")
             }

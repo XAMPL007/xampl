@@ -1,0 +1,14 @@
+# 114: push on a value that is no list (a box or a sure kind) stops natively in xampl run's words,
+# while running (a sure kind refused the build before; found by tools/fuzz.rite)
+#! native
+#! out X0300 push needs a list or tensor, not num
+#! out X0300 push needs a list or tensor, not nil
+#! out X0300 push needs a list or tensor, not kosh
+#! out X0300 push needs a list or tensor, not str
+#! out [2, 3]
+#! out X0300 push needs a list or tensor, not num
+xs := [1, nil, {k: 1}, "a", [2]]
+rep i in 0..5 {
+    bach { say(push(xs[i], 3)) } or e { say(e.code, e.msg) }
+}
+bach { say(push(1, 2)) } or e { say(e.code, e.msg) }
