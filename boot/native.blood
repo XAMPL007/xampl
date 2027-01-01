@@ -2028,11 +2028,13 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             jmp(mut g.a, g.epi)
         },
         "if" => {
-            let t0 = gen_expr(mut g, nd.kids[0])?
-            let t = cond_value(mut g, t0)
-            drop_x0(mut g, t)
             let l_else = new_label(mut g.a)
-            jfalsy(mut g, t, l_else)
+            if !cond_jump_false(mut g, nd.kids[0], l_else)? {
+                let t0 = gen_expr(mut g, nd.kids[0])?
+                let t = cond_value(mut g, t0)
+                drop_x0(mut g, t)
+                jfalsy(mut g, t, l_else)
+            }
             gen_stmt(mut g, nd.kids[1])?
             if nd.kids.len() > 2 {
                 let l_end = new_label(mut g.a)
@@ -2048,10 +2050,12 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
             place(mut g.a, l_top)
-            let t0 = gen_expr(mut g, nd.kids[0])?
-            let t = cond_value(mut g, t0)
-            drop_x0(mut g, t)
-            jfalsy(mut g, t, l_end)
+            if !cond_jump_false(mut g, nd.kids[0], l_end)? {
+                let t0 = gen_expr(mut g, nd.kids[0])?
+                let t = cond_value(mut g, t0)
+                drop_x0(mut g, t)
+                jfalsy(mut g, t, l_end)
+            }
             gen_stmt(mut g, nd.kids[1])?
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
@@ -2310,6 +2314,12 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return TB
     }
     let ta = gen_expr(mut g, nd.kids[0])?
+    // mend 4: a number with a plain number on the right (a literal or a number name) is worked
+    // out in registers: no slots, the right side read where it lies
+    if ta == TN && (op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") && simple_num(g, nd.kids[1]) {
+        load_simple(mut g, nd.kids[1], 1)
+        return num_op(mut g, op)
+    }
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
@@ -2498,6 +2508,99 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         _ => fail err(line, "unknown operator $op"),
     }
     TN
+}
+
+// is node n a number that can be read straight into a register: a literal, a number local or a
+// number top-level value (reading it changes no owner count and calls nothing)
+pub fn simple_num(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" { return true }
+    if nd.kind != "var" { return false }
+    let (_d, t, depth) = lookup_local(g, nd.text)
+    if depth != NONE { return t == TN }
+    if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" { return false }
+    if g.g_off.contains(nd.text) { return (g.g_ty.lookup(nd.text) ?? TU) == TN }
+    false
+}
+
+// put the simple number n (see simple_num) in xmm register r
+pub fn load_simple(mut g: Gen, n: u64, r: u64) {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" {
+        let off = rd_f64(mut g.a, nd.num)
+        movsd_rd(mut g.a, r, off)
+        return
+    }
+    let (d, _t, depth) = lookup_local(g, nd.text)
+    if depth != NONE {
+        movsd_load(mut g.a, r, d)
+        return
+    }
+    let off = g.g_off.lookup(nd.text) ?? 0
+    sse_rip(mut g.a, 0xF2, 0x10, r, SEC_DATA, off)
+}
+
+// xmm0 = xmm0 op xmm1 for numbers (+ - * and the comparisons, which give 1 or 0)
+pub fn num_op(mut g: Gen, op: str) -> u8 {
+    if op == "+" { sse_rr(mut g.a, 0xF2, 0x58, 0, 1); return TN }
+    if op == "-" { sse_rr(mut g.a, 0xF2, 0x5C, 0, 1); return TN }
+    if op == "*" { sse_rr(mut g.a, 0xF2, 0x59, 0, 1); return TN }
+    if op == "==" || op == "!=" {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+        if op == "==" {
+            bs(mut g.a, [0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+        } else {
+            bs(mut g.a, [0x0F, 0x95, 0xC0, 0x0F, 0x9A, 0xC1, 0x08, 0xC8])
+        }
+        al_to_num(mut g)
+        return TB
+    }
+    let (m, cc): (u64, u64) = if op == "<" { (0xC8, 0x97) } else if op == "<=" { (0xC8, 0x93) } else if op == ">" { (0xC1, 0x97) } else { (0xC1, 0x93) }
+    bs(mut g.a, [0x66, 0x0F, 0x2E, m, 0x0F, cc, 0xC0])
+    al_to_num(mut g)
+    TB
+}
+
+// mend 4: a condition that compares two numbers jumps to l when false straight from the flags,
+// with no 1 / 0 value made and tested; false when the condition is not of that form (nothing is
+// emitted then)
+pub fn cond_jump_false(mut g: Gen, n: u64, l: u64) -> bool fails { XErr } {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "bin" { return false }
+    let op = nd.text.clone()
+    if !(op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") { return false }
+    if !simple_num(g, nd.kids[1]) { return false }
+    if !num_kind(g, nd.kids[0]) { return false }
+    let ta = gen_expr(mut g, nd.kids[0])?
+    if ta != TN { fail err(nd.line, "internal: a number condition changed kind") }
+    load_simple(mut g, nd.kids[1], 1)
+    if op == "<" || op == "<=" {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC8])
+        jcc(mut g.a, if op == "<" { 6 } else { 2 }, l)
+    } else if op == ">" || op == ">=" {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+        jcc(mut g.a, if op == ">" { 6 } else { 2 }, l)
+    } else if op == "==" {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+        jcc(mut g.a, 0xA, l)
+        jcc(mut g.a, 5, l)
+    } else {
+        let skip = new_label(mut g.a)
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+        jcc(mut g.a, 0xA, skip)
+        jcc(mut g.a, 4, l)
+        place(mut g.a, skip)
+    }
+    true
+}
+
+// is node n surely a number before any code is made for it: a simple number, or + - * / of two
+// such (sure kinds only; anything else says no and takes the general way)
+pub fn num_kind(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if simple_num(g, n) { return true }
+    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*") { return num_kind(g, nd.kids[0]) && num_kind(g, nd.kids[1]) }
+    false
 }
 
 // values by role put in their places, as xampl run puts them (same words when one is wrong); the
@@ -2833,7 +2936,12 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
                 movsd_store(mut g.a, 0, slots[i])
             }
         }
-        for i in 0..nargs {
+        // mend 4: the last value is often still in xmm0 (just stored): put it out first, unread
+        let first = if nargs > 0 && x0_holds(g.a, slots[nargs - 1]) {
+            sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * (nargs - 1)).to_i64())
+            nargs - 1
+        } else { nargs }
+        for i in 0..first {
             movsd_load(mut g.a, 0, slots[i])
             sse_rsp(mut g.a, 0xF2, 0x11, 0, (8 * i).to_i64())
         }

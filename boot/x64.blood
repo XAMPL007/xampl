@@ -61,11 +61,13 @@ pub struct Asm {
     dtail: Vec<u64>,
     rdata: Vec<u8>,
     data_len: u64,
+    // where the last label was placed (code reached by a jump may hold other register values)
+    last_place: u64,
 }
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0 }
+          rdata: [], data_len: 0, last_place: NONE }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -147,6 +149,18 @@ pub fn new_label(mut a: Asm) -> u64 {
 
 pub fn place(mut a: Asm, l: u64) {
     a.labels[l] = a.code.len()
+    a.last_place = a.code.len()
+}
+
+// does xmm0 surely still hold what the last instruction stored at [rbp + disp]: that instruction
+// is movsd [rbp + disp], xmm0 and no label sits after it
+pub fn x0_holds(a: Asm, disp: i64) -> bool {
+    let n = a.code.len()
+    if n < 8 || a.last_place == n { return false }
+    let d = disp.to_u64()
+    a.code[n - 8] == 0xF2 && a.code[n - 7] == 0x0F && a.code[n - 6] == 0x11 && a.code[n - 5] == 0x85 &&
+        a.code[n - 4] == (d & 255).to_u8() && a.code[n - 3] == ((d >> 8) & 255).to_u8() &&
+        a.code[n - 2] == ((d >> 16) & 255).to_u8() && a.code[n - 1] == ((d >> 24) & 255).to_u8()
 }
 
 // a rel32 to a code label, measured from the end of these 4 bytes
