@@ -2307,9 +2307,9 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         movsd_load(mut g.a, 0, sr)
         return TB
     }
-    if ta == TA || tb == TA || ta == TK || tb == TK {
+    if ta == TA || tb == TA || ta == TK || tb == TK || ((op == "==" || op == "!=") && (is_list(ta) || is_list(tb))) {
         if op == "==" || op == "!=" {
-            // both in boxes, compared by kind and value
+            // both in boxes, compared by kind and value (lists item by item)
             coerce(mut g, tb, TA, "", line)
             let sb = new_slot(mut g)
             movsd_store(mut g.a, 0, sb)
