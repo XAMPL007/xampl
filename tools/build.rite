@@ -68,6 +68,9 @@ step(["blood", "build", "xampl.main", "-o", "../bin/xampl.new" + exe, "--release
 
 # 3. swap in the new program (a running .exe may be renamed but not overwritten on Windows)
 on exe == ".exe" {
+    # 64 MB of stack for the new engine (kavach: deep recursion stops at its limit, not a crash);
+    # the running engine does it, so an engine older than the stack word skips it once
+    on exists("bin/xampl.exe") { cmd(["bin/xampl.exe", "stack", "bin/xampl.new.exe", "64"]) }
     cmd(["cmd", "/c", "del", "/q", "bin\\xampl.old.exe"])
     on exists("bin/xampl.exe") { cmd(["cmd", "/c", "move", "/y", "bin\\xampl.exe", "bin\\xampl.old.exe"]) }
     r := cmd(["cmd", "/c", "move", "/y", "bin\\xampl.new.exe", "bin\\xampl.exe"])

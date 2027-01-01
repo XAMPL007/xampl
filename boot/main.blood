@@ -69,6 +69,9 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
     if a[0] == "speed" && a.len() >= 2 {
         return speed_cmd(a[1])?
     }
+    if a[0] == "stack" && a.len() >= 3 {
+        return stack_cmd(a[1], a[2])?
+    }
     let mode = if a[0] == "run" || a[0] == "test" || a[0] == "check" { a[0].clone() } else { "run" }
     let json = false
     let use_cache = true
@@ -282,6 +285,29 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
 
 
 // xampl speed FILE: how fast Xampl reads code (read file, tokens, tree, check), in lines per second
+// xampl stack EXE MB: set how much stack a Windows program may grow to (the PE header's stack
+// reserve). Reserved stack costs nothing until it is used; the engine gets 64 MB so deep recursion
+// in xampl run stops at its own limit with an error, never a crash (kavach).
+pub fn stack_cmd(path: str, mb: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let b: Vec<u8> = rb ?? []
+    let n: u64 = std.text.parse_u64(mb) ?? 0
+    if b.len() < 0x200 || n == 0 || n > 1024 || b[0] != 0x4D || b[1] != 0x5A {
+        std.sys.Stdio.eprintln("stack: need a Windows program and a size in MB (1 to 1024)")
+        return 1
+    }
+    let pe: u64 = b[0x3C].to_u64() | (b[0x3D].to_u64() << 8) | (b[0x3E].to_u64() << 16)
+    // PE32+ only: the stack reserve is 72 bytes into the optional header
+    if pe + 24 + 88 > b.len() || b[pe] != 0x50 || b[pe + 1] != 0x45 || b[pe + 24] != 0x0B || b[pe + 25] != 0x02 {
+        std.sys.Stdio.eprintln("stack: not a 64-bit Windows program")
+        return 1
+    }
+    let v: u64 = n * 1048576
+    for i in 0..8 { b[pe + 24 + 72 + i] = ((v >> (8 * i)) & 0xFF).to_u8() }
+    std.sys.Fs.write(path, b)?
+    0
+}
+
 pub fn speed_cmd(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let text = read_src(path)?
     let lines: u64 = std.bytes.count_byte(text, 10) + 1
