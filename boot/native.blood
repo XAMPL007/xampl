@@ -2469,13 +2469,71 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     TN
 }
 
+// values by role put in their places, as xampl run puts them (same words when one is wrong); the
+// values are worked out in the order written, so a reorder is only made when no value can do
+// anything on its way (a number, a text, a name)
+pub fn place_roles(g: Gen, nd: Node, name: str) -> Node fails { XErr } {
+    let line = nd.line
+    if !g.fn_node.contains(name) { fail err(line, "values by role are native only for memories: use xampl run") }
+    let f = g.fn_node.lookup(name) ?? 0
+    let ps: Vec<str> = []
+    for i in 0..g.nodes[f].kids.len() - 1 {
+        let k = g.nodes[f].kids[i]
+        if g.nodes[k].kind == "param" {
+            if g.nodes[k].text.starts_with(" ") { fail err(line, "values by role for a memory with cases are not native yet: use xampl run") }
+            ps.push(g.nodes[k].text.clone())
+        }
+    }
+    let out: Vec<u64> = []
+    let set: Vec<bool> = []
+    for _ in ps { out.push(0); set.push(false) }
+    let pos: u64 = 0
+    let order: Vec<u64> = []
+    for i in 1..nd.kids.len() {
+        let a = g.nodes[nd.kids[i]].clone()
+        if a.kind == "role" {
+            let found = false
+            for j in 0..ps.len() {
+                if ps[j] == a.text {
+                    if set[j] { fail err(a.line, "'${a.text}' is given twice") }
+                    out[j] = a.kids[0]
+                    set[j] = true
+                    found = true
+                    order.push(j)
+                }
+            }
+            if !found { fail err(a.line, "'$name' has no value named '${a.text}'") }
+        } else {
+            if pos >= ps.len() { fail err(line, "'$name' takes ${ps.len()} values but got more") }
+            out[pos] = nd.kids[i]
+            set[pos] = true
+            order.push(pos)
+            pos += 1
+        }
+    }
+    for j in 0..ps.len() {
+        if !set[j] { fail err(line, "'$name' is missing value '${if ps[j] == "" { "#${j + 1}" } else { ps[j].clone() }}'") }
+    }
+    let moved = false
+    for i in 0..order.len() { if order[i] != i { moved = true } }
+    if moved {
+        for k in out {
+            let kd = g.nodes[k].kind.clone()
+            if kd != "num" && kd != "str" && kd != "var" { fail err(line, "values by role in a new order, worked out on the way: not native yet, use xampl run") }
+        }
+    }
+    let kids: Vec<u64> = [nd.kids[0]]
+    for k in out { kids.push(k) }
+    Node { kind: nd.kind.clone(), text: nd.text.clone(), ty: nd.ty.clone(), num: nd.num, kids, line }
+}
+
 pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let line = nd.line
     let callee = g.nodes[nd.kids[0]].clone()
     if callee.kind != "var" { fail err(line, "only named functions can be called in native builds") }
-    for i in 1..nd.kids.len() {
-        if g.nodes[nd.kids[i]].kind == "role" { fail err(line, "values by role are not native yet: use xampl run") }
-    }
+    let has_role = false
+    for i in 1..nd.kids.len() { if g.nodes[nd.kids[i]].kind == "role" { has_role = true } }
+    let nd = if has_role { place_roles(g, nd, callee.text.clone())? } else { nd }
     let name = callee.text.clone()
     let nargs = nd.kids.len() - 1
     if g.fn_node.contains(name) {
