@@ -3952,8 +3952,13 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
             if r == TCLASH {
                 if ts[i] == TA || newp[i] == TA || newp[i] == TA + TL {
                     conv[i] = true
-                } else {
-                    want(g, ts[i], newp[i], "value ${i + 1} of '${shown_name(name)}'", line)?
+                } else if g.last && ts[i] != TU {
+                    // a sure kind no typed parameter takes: xampl run stops when the call is made,
+                    // in its words; the build goes on (the call may never be made)
+                    let fk = g.fn_node.lookup(name) ?? 0
+                    let pn = g.nodes[g.nodes[fk].kids[i]].clone()
+                    emit_fail(mut g, line, rd_str(mut g.a, "'${pn.text}' in ${g.nodes[fk].text} should be ${pn.ty} but is ${run_kind(ts[i])}"), "X0300")
+                    return g.fn_ret.lookup(name) ?? TU
                 }
             } else if r != newp[i] {
                 newp[i] = r
@@ -5189,6 +5194,7 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
             // the list will hold boxes (learned for the next pass)
             hint_local(mut g, base.text, join(t, tv) + TL)
             return
+
         } else if t == TN {
             // a list of numbers is a tensor in xampl run too: setting anything else into it stops
             // there, while running (the build goes on: the line may never run)
