@@ -9,6 +9,8 @@
 #! out [1, 2] abc
 #! out X0302 cannot use - on str
 #! out X0300 left side of < should be a number but is nil
+#! err X0302 23
+#! err X0300 25
 #! stop X0300
 t := "abc"
 on 1 > 2 { say(t * 2) }
