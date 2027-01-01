@@ -1,8 +1,8 @@
 # tools/sweep.rite: every program of the repository (examples, conformance, tests) that builds
 # native is run both ways, xampl run --interp and the native program, and must give the same
 # printed answers and both stop or both finish. A native program that crashes (no clean stop)
-# fails the sweep at once: a crash is never an answer. Error words may differ (native errors are
-# shorter); the printed lines before the stop may not.
+# fails the sweep at once: a crash is never an answer. The printed lines before the stop may not
+# differ; a stop's words (stderr) that differ are counted and named, not yet failed.
 #
 #   bin/xampl tools/sweep.rite
 
@@ -26,6 +26,7 @@ mem answers(t: str) -> str {
 
 built := 0
 fails := 0
+words := 0
 rep f in fs {
     exe := d + "/p.exe"
     b := cmd([x, "build", f, "-o", exe])
@@ -41,9 +42,14 @@ rep f in fs {
             on answers(r[1]) != answers(n[1]) || (r[0] == 0) != (n[0] == 0) {
                 say("DIFFER " + f)
                 fails <- fails + 1
+            } el {
+                on trim(r[2]) != trim(n[2]) {
+                    say("WORDS " + f + ": " + trim(n[2]) + " | run: " + trim(r[2]))
+                    words <- words + 1
+                }
             }
         }
     }
 }
-say("sweep: " + len(fs) + " programs, " + built + " native, " + fails + " wrong")
+say("sweep: " + len(fs) + " programs, " + built + " native, " + fails + " wrong, " + words + " with other stop words")
 on fails > 0 { bye(1) }
