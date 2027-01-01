@@ -1,0 +1,37 @@
+# 78: native loops keep the top-level numbers they set in registers; a memory called in the loop
+# may change them (they are read back after it), a local of the same name is its own, and list
+# cells read by a call-free index take no owner count: the answers must stay xampl run's
+#! native
+#! out 4950 100 40
+#! out 1 11 7
+#! out 30 3
+s := 0
+n := 0
+rep i in 0..100 { s <- s + i }
+w := 0
+rep w < 100 { w <- w + 1 }
+mem bump() {
+    t <- t + 10
+    ^ 0
+}
+t := 0
+rep i in 0..4 {
+    t <- bump() + t
+    t <- t
+}
+say(s, w, t)
+mem own() {
+    s := 1
+    rep i in 0..3 { s <- s * 1 }
+    ^ s
+}
+c := 0
+rep i in 0..2 { c <- c + 5 + own() - own() }
+c <- c + 1
+k := 0
+rep i in 0..7 { k <- k + 1 }
+say(own(), c, k)
+xs := [5, 10, 15]
+a := 0
+rep i in 0..3 { a <- a + xs[i] - xs[(i + 1) % 3] + xs[i] }
+say(a, len(xs))

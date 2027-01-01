@@ -536,7 +536,43 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
 
 // after a call into Xampl code: the kept parameters' registers read back from their slots
 pub fn mir_reload(mut g: Gen) {
-    for j in 0..g.a.mir_d.len() { rbp_op(mut g.a, [0xF2, 0x44, 0x0F, 0x10], j, g.a.mir_d[j]) }
+    for j in 0..g.a.mir_d.len() { mir_load(mut g, j) }
+}
+
+// register xmm(8 + j) read from what it mirrors (a frame slot or a top-level number)
+pub fn mir_load(mut g: Gen, j: u64) {
+    let d = g.a.mir_d[j]
+    if d >= GMIR {
+        rip_op(mut g.a, [0xF2, 0x44, 0x0F, 0x10], j, SEC_DATA, (d - GMIR).to_u64())
+    } else {
+        rbp_op(mut g.a, [0xF2, 0x44, 0x0F, 0x10], j, d)
+    }
+}
+
+// top-level numbers a loop body sets (name <- value, not a local of the same name) kept in
+// registers while the loop runs: every store goes to both, calls read them back
+pub fn mirror_globals(mut g: Gen, body: u64) {
+    let ns: Vec<str> = []
+    set_names(g, body, mut ns)
+    for nm in ns {
+        if g.a.mir_d.len() >= 8 { return }
+        let (_d, _t, depth) = lookup_local(g, nm)
+        if depth != NONE { continue }
+        if (g.g_ty.lookup(nm) ?? TU) != TN { continue }
+        if g.g_off.lookup(nm) is .Some(off) {
+            let key = GMIR + off.to_i64()
+            if mir_of(g.a, key) != NONE { continue }
+            g.a.mir_d.push(key)
+            mir_load(mut g, g.a.mir_d.len() - 1)
+        }
+    }
+}
+
+pub fn set_names(g: Gen, n: u64, mut ns: Vec<str>) {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "fn" { return }
+    if nd.kind == "assign" && !ns.contains(nd.text) { ns.push(nd.text.clone()) }
+    for k in nd.kids { set_names(g, k, mut ns) }
 }
 
 // is name given a new value anywhere in statement n (<-, a part changed, a loop name, a role)
@@ -2158,6 +2194,8 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             }
         },
         "while" => {
+            let mir0 = g.a.mir_d.len()
+            mirror_globals(mut g, nd.kids[1])
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
             place(mut g.a, l_top)
@@ -2170,6 +2208,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             gen_stmt(mut g, nd.kids[1])?
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
+            g.a.mir_d.truncate(mir0)
         },
         "for" => {
             g.sc_disp.push(Map.new())
@@ -2192,6 +2231,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             movsd_store(mut g.a, 0, se)
             let si = new_slot(mut g)
             if g.a.mir_d.len() < 8 && !name_changed(g, nd.kids[2], nd.text) { g.a.mir_d.push(si) }
+            mirror_globals(mut g, nd.kids[2])
             let top = g.sc_disp.len() - 1
             g.sc_disp[top].insert(nd.text.clone(), si)
             g.sc_ty[top].insert(nd.text.clone(), TN)
@@ -3405,6 +3445,26 @@ pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
 
 // xs[i]
 pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
+    // a list kept in a name, by an index that calls nothing (so nothing can change the name on
+    // the way): the cell is read where the list lies, with no owner count taken and let go
+    let bn = g.nodes[nd.kids[0]].clone()
+    let tv = if bn.kind == "var" { kind_of_var(g, bn.text) } else { TU }
+    if bn.kind == "var" && is_list(tv) && num_kind(g, nd.kids[1]) {
+        let sb = new_slot(mut g)
+        let ti = gen_expr(mut g, nd.kids[1])?
+        want(g, ti, TN, "the index", nd.line)?
+        let (d, _vt, depth) = lookup_local(g, bn.text)
+        let at = if depth != NONE { d } else {
+            rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
+            rbp_op(mut g.a, [0x48, 0x89], 1, sb)
+            sb
+        }
+        cell_index(mut g, nd.line, at)
+        bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
+        let et = tv - TL
+        inc_x0(mut g, et)
+        return et
+    }
     let tb = gen_expr(mut g, nd.kids[0])?
     if tb == TS { fail err(nd.line, "a character of a text by index is not native yet: use cut(t, i, i + 1)") }
     if tb == TK {

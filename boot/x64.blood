@@ -222,9 +222,25 @@ pub fn sse_rsp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
 
 // SSE op with [rip + data]
 pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
+    // a top-level number kept in a register while a loop runs (mir_d holds GMIR + its offset)
+    let m = if sec == SEC_DATA { mir_of(a, GMIR + off.to_i64()) } else { NONE }
+    if m != NONE && reg < 8 {
+        if op == 0x10 {
+            bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | (reg << 3) | m])
+            return
+        }
+        if op == 0x2E {
+            bs(mut a, [pre, 0x41, 0x0F, 0x2E, 0xC0 | (reg << 3) | m])
+            return
+        }
+    }
     bs(mut a, [pre, 0x0F, op, (reg << 3) | 5])
     rip(mut a, sec, off, 0)
+    if m != NONE && op == 0x11 { bs(mut a, [0x66, 0x44, 0x0F, 0x28, 0xC0 | (m << 3) | reg]) }
 }
+
+// mir_d entries at or past GMIR are top-level numbers (GMIR + data offset), not frame slots
+pub const GMIR: i64 = 1099511627776
 
 // general instruction (prefix/REX/opcode bytes given) with [rbp + disp32]
 pub fn rbp_op(mut a: Asm, pre: Vec<u64>, reg: u64, disp: i64) {
