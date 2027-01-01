@@ -228,7 +228,10 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
             let nf = as_num(args[0].clone(), "randn count", line)?
             if nf > 100000000.0 { fail size_err(line, "randn") }
             let n = nf.to_u64()
-            let st = lcg(as_num(args[1].clone(), "randn seed", line)?.to_u64() + 1)
+            // a whole seed 0..2^53 (the same range a native build takes): a huge one trapped here
+            let sd = as_num(args[1].clone(), "randn seed", line)?
+            if sd != sd.floor() || sd < 0.0 || sd > 9007199254740992.0 { fail err(line, "randn seed should be a whole number 0..9007199254740992") }
+            let st = lcg(sd.to_u64() + 1)
             let d: Vec<f64> = []
             while d.len() < n {
                 let s1 = lcg(st)
