@@ -77,5 +77,17 @@ rep p in bad { say("    not the same: " + p) }
 check("every file that reads goes there and back (" + same + " of " + read + " files)", same == read && read > 90)
 check("smaller: " + small + " of " + big + " bytes (" + round(100 * small / big) + "%)", small < big * 0.8)
 
-say("tests: " + (2 - fails) + " passed, " + fails + " failed")
+# xampl run, check and build read a Sanket file directly (invent 13)
+sk := d + "/area.sk"
+fwrite(sk, sanket(fread("examples/area.xampl")))
+fwrite(d + "/area.xampl", fread("examples/area.xampl"))
+ra := cmd([x, "run", d + "/area.xampl"])
+rb := cmd([x, "run", sk])
+rc := cmd([x, "check", sk])
+check("xampl run and check read a .sk file directly (the same output)", ra[0] == 0 && rb[0] == 0 && ra[1] == rb[1] && rc[0] == 0)
+fwrite(d + "/bad.sk", "~zed\nsay(~0)\n")
+rd := cmd([x, "check", d + "/bad.sk"])
+check("a Sanket file's errors name its own lines", rd[0] == 1 && find(rd[1] + rd[2], "line 2") >= 0)
+
+say("tests: " + (4 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
