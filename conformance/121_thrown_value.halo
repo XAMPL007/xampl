@@ -1,0 +1,17 @@
+# 121: a whole line that only calls push, jod, drop, sort, trim or low throws the new value away
+# (the words change nothing): check says so with X0208; a memory of the program's own with such a
+# name, or the value kept, is fine
+#! err X0208 11
+#! err X0208 12
+#! err X0208 14
+xs := [1]
+ys := push(xs, 2)
+xs <- push(xs, 3)
+p := {k: 1}
+push(xs, 4)
+sort(xs)
+mem clean(q) {
+    drop(q, "k")
+    ^ q
+}
+say(xs, ys, clean(p), jod(xs, ys))

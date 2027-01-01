@@ -19,6 +19,30 @@ pub const ID_DOT: u64 = 68
 // the place of mm (conformance 71 fails when it is wrong)
 pub const ID_MM: u64 = 115
 
+// a statement that is only a call of a built-in word that gives a new value and changes nothing
+// (push, jod, drop, sort, trim, low): its value is thrown away, so the line does nothing; the
+// usual slip is `push(xs, v)` for `xs <- push(xs, v)`
+pub fn ck_thrown(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, e: u64) {
+    if f.nk[e] != N_CALL { return }
+    let callee = kid(f, e, 0)
+    if f.nk[callee] != N_VAR { return }
+    let g = r[f.nc[callee].to_u64()]
+    if s.mem_arity[g] != 0 || is_declared(s, c, g) { return }
+    let w = sym_name(s, g)
+    if w != "push" && w != "jod" && w != "drop" && w != "sort" && w != "trim" && w != "low" { return }
+    let x = err((f.nl[e].to_u64() | (f.file << 32)), "the value of $w(..) is thrown away: $w gives a new value and changes nothing")
+    x.code = "X0208"
+    let a0 = if f.nb[e].to_u64() > 1 { kid(f, e, 1) } else { NO }
+    let one = w == "sort" || w == "trim" || w == "low"
+    if a0 != NO && f.nk[a0] == N_VAR {
+        let nm = sym_name(s, r[f.nc[a0].to_u64()])
+        x.hint = if one { "keep it: $nm <- $w($nm)" } else { "keep it: $nm <- $w($nm, ..)" }
+    } else {
+        x.hint = "keep it in a name: ys := $w(..)"
+    }
+    c.errs.push(x)
+}
+
 pub fn builtin_names() -> Vec<str> {
     ["say", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
      "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
@@ -398,6 +422,7 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             c.errs.push(x)
         }
         for i in 0..f.nb[n].to_u64() { ck_expr(f, r, s, mut c, kid(f, n, i)) }
+        if k == N_EXPR && f.nb[n].to_u64() == 1 { ck_thrown(f, r, s, mut c, kid(f, n, 0)) }
         if k == N_GIVE && c.in_mem && c.ret_want != KU {
             // mend 3: a value of a sure kind given from a memory written to give another
             let got = if f.nb[n].to_u64() == 0 { KZ } else { kind_of(f, r, c, kid(f, n, 0), false) }

@@ -60,6 +60,7 @@ try None ...`) gets Xampl's own way as its hint (`rem`, `say`, `^`, `on`, `mem`,
 | X0103 | `pro` or `rem` needs a quoted name | X0401 | index outside the tensor |
 | X0104 | `mem` inside a block (top level only) | X0204 | `^` outside a memory (native) |
 | X0200 | unknown name | X0402 | `ok` failed |
+| X0208 | a call of `push jod drop sort trim low` as a whole line: its new value is thrown away (write `xs <- push(xs, v)`) | | |
 | X0500 | not available in native builds yet | X0403 / X0404 | loop / recursion limit |
 | X0910 | a promise (`pro NAME(..) -> r`) is broken | X0407 | a value outside what a word takes (`rand(0)`, zero modulus, no inverse) |
 | X0303 / X0304 | system word outside `.rite` / `guard` refused | X0700 | your own `dosh`, or a size cap |
