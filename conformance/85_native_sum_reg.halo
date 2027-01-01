@@ -1,0 +1,20 @@
+# 85: s <- s + xs[i] with a number list keeps s in its register (native) and still stops on a
+# cell outside the list, with the sum so far kept, the same as xampl run
+#! native
+#! out 90 45 18
+#! out 0 1 2
+#! stop X0401
+xs := []
+rep i in 0..10 { xs <- push(xs, i * 2) }
+s := 0
+rep i in 0..10 { s <- s + xs[i] }
+t := 0
+rep i in 0..10 { t <- t + xs[i] / 2 }
+u := 0
+rep i in 0..3 { u <- u - xs[i] * -3 }
+say(s, t, u)
+ys := [0, 1, 2]
+say(ys[0], ys[ys[1]], ys[ys[ys[2]]])
+w := 0
+rep i in 0..11 { w <- w + xs[i] }
+say(w)

@@ -3006,6 +3006,12 @@ pub fn num_kind(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
     if simple_num(g, n) { return true }
     if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*" || nd.text == "/" || nd.text == "%") { return num_kind(g, nd.kids[0]) && num_kind(g, nd.kids[1]) }
+    // a cell of a number list kept in a name, by such an index: a number, read with no call
+    // (so s <- s + xs[i] keeps s in its register)
+    if nd.kind == "index" {
+        let bn = g.nodes[nd.kids[0]].clone()
+        return bn.kind == "var" && kind_of_var(g, bn.text) == TL + TN && num_kind(g, nd.kids[1])
+    }
     false
 }
 
@@ -3714,12 +3720,17 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
 // the number in xmm0 as a cell number in rax, checked against the list in rcx (a whole number
 // inside 0..len, or the program stops with X0401)
 pub fn cell_index(mut g: Gen, line: u64, list_slot: i64) {
+    cell_index_at(mut g, line, list_slot, true)
+}
+
+// the same with the list already in rcx (reload false): no trip through a slot
+pub fn cell_index_at(mut g: Gen, line: u64, list_slot: i64, reload: bool) {
     let l_bad = new_label(mut g.a)
     let l_ok = new_label(mut g.a)
     bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
     jcc(mut g.a, 0xA, l_bad)
     jcc(mut g.a, 5, l_bad)
-    rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot)
+    if reload { rbp_op(mut g.a, [0x48, 0x8B], 1, list_slot) }
     bs(mut g.a, [0x48, 0x3B, 0x01])
     jcc(mut g.a, 2, l_ok)
     place(mut g.a, l_bad)
@@ -3734,16 +3745,16 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let bn = g.nodes[nd.kids[0]].clone()
     let tv = if bn.kind == "var" { kind_of_var(g, bn.text) } else { TU }
     if bn.kind == "var" && is_list(tv) && num_kind(g, nd.kids[1]) {
-        let sb = new_slot(mut g)
         let ti = gen_expr(mut g, nd.kids[1])?
         want(g, ti, TN, "the index", nd.line)?
         let (d, _vt, depth) = lookup_local(g, bn.text)
-        let at = if depth != NONE { d } else {
+        if depth != NONE {
+            cell_index(mut g, nd.line, d)
+        } else {
+            // a top-level list: straight into rcx (the check leaves rcx alone)
             rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
-            rbp_op(mut g.a, [0x48, 0x89], 1, sb)
-            sb
+            cell_index_at(mut g, nd.line, 0, false)
         }
-        cell_index(mut g, nd.line, at)
         bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
         let et = tv - TL
         inc_x0(mut g, et)
@@ -4440,14 +4451,15 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     let tv = if r - TL == TA { TA } else { tv0 }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
     let l_done = new_label(mut g.a)
-    let fast = !gl && !is_rc(tv) && r == t
+    // (a top-level list too: its cell keeps the same list, so nothing is stored back)
+    let fast = !is_rc(tv) && r == t
     if gl {
         rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
     } else {
         rbp_op(mut g.a, [0x48, 0x8B], 1, d)
     }
     if fast {
-        // a plain value onto a local list that is ours alone and has room: stored right here
+        // a plain value onto a list that is ours alone and has room: stored right here
         // (lpush only when the list is shared or full)
         let l_slow = new_label(mut g.a)
         bs(mut g.a, [0x48, 0x83, 0x79, 0xF0, 0x01])
@@ -4463,6 +4475,7 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     call_label(mut g.a, g.l_lpush)
     if gl {
         rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+        place(mut g.a, l_done)
         set_global_type(mut g, nd.text, r, nd.line)?
     } else {
         rbp_op(mut g.a, [0x48, 0x89], 0, d)
