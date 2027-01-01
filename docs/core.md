@@ -264,6 +264,7 @@ A code never changes meaning. New codes are added; old ones are never reused.
 | X0301 | not a memory |
 | X0302 | operator cannot use these values |
 | X0303 | a system word outside a `.rite` file |
+| X0304 | a system word the script's `guard` does not allow (or a guard that tries to widen) |
 | X0400 | division by zero |
 | X0401 | index outside the tensor or list |
 | X0402 | `ok` failed (also on `both` and `none`) |
