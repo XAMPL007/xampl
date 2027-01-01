@@ -84,7 +84,8 @@ mem pada_name_byte(c: num) -> bool {
     ^ c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 95 || c >= 48 && c <= 57
 }
 
-#: the tokens of t: [kinds, starts, ends, lines, the line of the first mistake (0: none)]
+#: the tokens of t: [kinds, starts, ends, lines, [the line of the first mistake, 0: none]]
+#: (only lists, so the native build keeps every list as plain numbers, not boxes: 2x faster)
 mem pada(t: str) {
     tk := []
     ts := []
@@ -143,7 +144,7 @@ mem pada(t: str) {
                 on b == 92 { i <- i + 1 } or b == 10 { line <- line + 1 }
                 i <- i + 1
             }
-            on i >= n { ^ [tk, ts, te, tl, sl] }
+            on i >= n { ^ [tk, ts, te, tl, [sl]] }
             i <- i + 1
             tk <- push(tk, 2)
             ts <- push(ts, s + 1)
@@ -159,7 +160,7 @@ mem pada(t: str) {
                 i <- i + 2
             } el {
                 k1 := pada_one(c)
-                on k1 == 0 { ^ [tk, ts, te, tl, line] }
+                on k1 == 0 { ^ [tk, ts, te, tl, [line]] }
                 tk <- push(tk, k1)
                 ts <- push(ts, s)
                 te <- push(te, i + 1)
@@ -168,13 +169,13 @@ mem pada(t: str) {
             }
         }
     }
-    ^ [tk, ts, te, tl, 0]
+    ^ [tk, ts, te, tl, [0]]
 }
 
 #: the tokens of t as `xampl tokens` prints them ("kind start end line" lines, or "error LINE")
 mem pada_text(t: str) -> str {
     p := pada(t)
-    on p[4] != 0 { ^ "error " + p[4] + "\n" }
+    on p[4][0] != 0 { ^ "error " + p[4][0] + "\n" }
     out := ""
     rep k in 0..len(p[0]) {
         out <- out + p[0][k] + " " + p[1][k] + " " + p[2][k] + " " + p[3][k] + "\n"
@@ -184,8 +185,8 @@ mem pada_text(t: str) -> str {
 
 pro "pada reads" {
     p := pada("x := 1.5e3 # c\n#: note\nmem f(a) { ^ a <- \"t\\\"x\" }")
-    ok p[0] == [3, 54, 1, 4, 10, 3, 30, 3, 31, 32, 56, 3, 55, 2, 33] && p[4] == 0
+    ok p[0] == [3, 54, 1, 4, 10, 3, 30, 3, 31, 32, 56, 3, 55, 2, 33] && p[4] == [0]
     ok p[3][3] == 2 && p[1][13] == 42 && p[2][13] == 46
     ok pada_text("a..b .5 x.y") == "3 0 1 1\n58 1 3 1\n3 3 4 1\n1 5 7 1\n3 8 9 1\n59 9 10 1\n3 10 11 1\n"
-    ok pada("say(\"open")[4] == 1 && pada("x\n= 2")[4] == 2
+    ok pada("say(\"open")[4] == [1] && pada("x\n= 2")[4] == [2]
 }
