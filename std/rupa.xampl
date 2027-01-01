@@ -1,0 +1,200 @@
+# std/rupa: text patterns in Xampl's own words, written in Xampl itself (mend 5). `rem "std/rupa"`.
+# रूप (rūpa): a form. A pattern is plain text with holes in braces; each hole catches a piece:
+#   {num}      a number (-12, 3.5)               caught as a number
+#   {digits}   one or more digits 0-9            caught as text (keeps leading zeros)
+#   {word}     letters, digits and _             (any byte from 128 up counts as a letter,
+#   {letters}  letters only                       so words of any script are words)
+#   {space}    one or more spaces or tabs
+#   {one}      exactly one character
+#   {any}      as little as can be (maybe none)
+#   {rest}     everything to the end
+# {{ and }} are a plain { and }. Every other piece of the pattern must be there as written.
+
+#: the pieces of pattern p: a list of [kind, text] ("lit" for plain text), or nil when a hole
+#: is not closed or names no known kind
+mem rupa_parts(p: str) {
+    parts := []
+    lit := ""
+    i := 0
+    n := len(p)
+    rep i < n {
+        c := cut(p, i, i + 1)
+        two := cut(p, i, std_min(i + 2, n))
+        on two == "{{" || two == "}}" {
+            lit <- lit + c
+            i <- i + 2
+        } or c == "{" {
+            j := find(cut(p, i, n), "}")
+            on j < 0 { ^ nil }
+            k := cut(p, i + 1, i + j)
+            on !(k in ["num", "digits", "word", "letters", "space", "one", "any", "rest"]) { ^ nil }
+            on lit != "" {
+                parts <- push(parts, ["lit", lit])
+                lit <- ""
+            }
+            parts <- push(parts, [k, ""])
+            i <- i + j + 1
+        } el {
+            lit <- lit + c
+            i <- i + 1
+        }
+    }
+    on lit != "" { parts <- push(parts, ["lit", lit]) }
+    ^ parts
+}
+
+mem std_min(a: num, b: num) -> num {
+    on a < b { ^ a }
+    ^ b
+}
+
+#: is byte c in the kind's set
+mem rupa_in(kind: str, c: num) -> bool {
+    dig := c >= 48 && c <= 57
+    let := c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 128
+    on kind == "digits" { ^ dig }
+    on kind == "letters" { ^ let }
+    on kind == "word" { ^ dig || let || c == 95 }
+    ^ c == 32 || c == 9
+}
+
+#: is s a whole number text: -?digits(.digits)?
+mem rupa_is_num(s: str) -> bool {
+    i := 0
+    on len(s) > 0 && ank(s, 0) == 45 { i <- 1 }
+    d := 0
+    rep i < len(s) && rupa_in("digits", ank(s, i)) {
+        i <- i + 1
+        d <- d + 1
+    }
+    on d == 0 { ^ false }
+    on i == len(s) { ^ true }
+    on ank(s, i) != 46 { ^ false }
+    i <- i + 1
+    f := 0
+    rep i < len(s) && rupa_in("digits", ank(s, i)) {
+        i <- i + 1
+        f <- f + 1
+    }
+    ^ f > 0 && i == len(s)
+}
+
+#: [end, cap, caps of r...]: r (from a later piece) with cap put in front of its catches
+mem rupa_with(r, cap) {
+    out := [r[0], cap]
+    rep x in 1..len(r) { out <- push(out, r[x]) }
+    ^ out
+}
+
+#: match pieces ps from piece k at byte i of t: [end, catches...] or nil; whole: must reach the end
+mem rupa_at(ps, k: num, t: str, i: num, whole: bool) {
+    n := len(t)
+    on k == len(ps) {
+        on whole && i != n { ^ nil }
+        ^ [i]
+    }
+    kind := ps[k][0]
+    on kind == "lit" {
+        l := ps[k][1]
+        on cut(t, i, std_min(i + len(l), n)) != l { ^ nil }
+        ^ rupa_at(ps, k + 1, t, i + len(l), whole)
+    }
+    on kind == "rest" {
+        r := rupa_at(ps, k + 1, t, n, whole)
+        on r == nil { ^ nil }
+        ^ rupa_with(r, cut(t, i, n))
+    }
+    on kind == "any" {
+        j := i
+        rep j <= n {
+            r := rupa_at(ps, k + 1, t, j, whole)
+            on r != nil { ^ rupa_with(r, cut(t, i, j)) }
+            j <- j + 1
+        }
+        ^ nil
+    }
+    on kind == "one" {
+        on i >= n { ^ nil }
+        j := i + 1
+        # a character written in several bytes is one character
+        rep j < n && ank(t, j) >= 128 && ank(t, j) < 192 { j <- j + 1 }
+        r := rupa_at(ps, k + 1, t, j, whole)
+        on r == nil { ^ nil }
+        ^ rupa_with(r, cut(t, i, j))
+    }
+    # runs: the longest first, then shorter
+    e := i
+    on kind == "num" {
+        on e < n && ank(t, e) == 45 { e <- e + 1 }
+        rep e < n && (rupa_in("digits", ank(t, e)) || ank(t, e) == 46) { e <- e + 1 }
+    } el {
+        rep e < n && rupa_in(kind, ank(t, e)) { e <- e + 1 }
+    }
+    j := e
+    rep j > i {
+        piece := cut(t, i, j)
+        on kind != "num" || rupa_is_num(piece) {
+            r := rupa_at(ps, k + 1, t, j, whole)
+            on r != nil {
+                on kind == "num" { ^ rupa_with(r, val(piece)) }
+                ^ rupa_with(r, piece)
+            }
+        }
+        j <- j - 1
+    }
+    ^ nil
+}
+
+#: the catches of pattern p over the whole of t (a list, [] when p has no holes), or nil
+mem rupa(p: str, t: str) {
+    ps := rupa_parts(p)
+    on ps == nil { ^ nil }
+    r := rupa_at(ps, 0, t, 0, true)
+    on r == nil { ^ nil }
+    out := []
+    rep x in 1..len(r) { out <- push(out, r[x]) }
+    ^ out
+}
+
+#: the catches of every place p matches in t, left to right, not overlapping
+mem rupa_all(p: str, t: str) {
+    ps := rupa_parts(p)
+    all := []
+    on ps == nil { ^ all }
+    i := 0
+    rep i <= len(t) {
+        r := rupa_at(ps, 0, t, i, false)
+        on r != nil && r[0] > i {
+            out := []
+            rep x in 1..len(r) { out <- push(out, r[x]) }
+            all <- push(all, out)
+            i <- r[0]
+        } el { i <- i + 1 }
+    }
+    ^ all
+}
+
+#: does p match somewhere in t
+mem rupa_has(p: str, t: str) -> bool {
+    ps := rupa_parts(p)
+    on ps == nil { ^ false }
+    rep i in 0..len(t) + 1 {
+        on rupa_at(ps, 0, t, i, false) != nil { ^ true }
+    }
+    ^ false
+}
+
+pro "rupa words" {
+    ok rupa("{word}: {num}", "age: 42") == ["age", 42]
+    ok rupa("{word}: {num}", "age: 4x") == nil
+    ok rupa("v{digits}.{digits}", "v0.07") == ["0", "07"]
+    ok rupa("{any}@{word}.{letters}", "a.b@mail.com") == ["a.b", "mail", "com"]
+    ok rupa("x{space}={space}{num}", "x  =\t-3.5") == ["  ", "\t", -3.5]
+    ok rupa("{letters}{digits}", "नमस्ते12") == ["नमस्ते", "12"]
+    ok rupa("{one}{one}", "अब") == ["अ", "ब"]
+    ok rupa("{{{word}}}", "{name}") == ["name"]
+    ok rupa("hi {rest}", "hi there you") == ["there you"]
+    ok rupa("plain", "plain") == [] && rupa("{nope}", "x") == nil && rupa("{word", "x") == nil
+    ok rupa_all("{word}={num}", "a=1, bb=22;c=3") == [["a", 1], ["bb", 22], ["c", 3]]
+    ok rupa_has("{digits}-{digits}", "call 555-1234 now") && !rupa_has("{digits}-{digits}", "no number")
+}
