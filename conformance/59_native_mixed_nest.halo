@@ -1,0 +1,11 @@
+# 59: a list of lists of different kinds (boxes next to texts) is made one kind natively (it crashed)
+#! native
+#! out [["a", 1], ["b", "c"]]
+#! out [["b", "c"], ["a", 1]] c
+#! out [[1, 2], ["a"], [[3]]]
+xs := [["a", 1], ["b", "c"]]
+say(xs)
+zs := [["b", "c"], ["a", 1]]
+say(zs, zs[0][1])
+ys := [[1, 2], ["a"], [[3]]]
+say(ys)

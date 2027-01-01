@@ -3208,17 +3208,23 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     let sl = new_slot(mut g)
     rbp_op(mut g.a, [0x48, 0x89], 0, sl)
     let et = TU
+    let kinds: Vec<u8> = []
     for i in 0..n {
         let t = gen_expr(mut g, nd.kids[i])?
+        kinds.push(t)
         et = join(et, t)
         if h != TU { coerce(mut g, t, h, "an item", nd.line) }
         rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
         bs(mut g.a, [0xF2, 0x0F, 0x11, 0x81])
         d32(mut g.a, (16 + 8 * i).to_i64())
     }
+    // items of different kinds (a list of boxes next to a list of texts, too) must all be made
+    // the joined kind on the next pass, or a list would hold items of the wrong shape
+    let mixed = false
+    for t in kinds { if t != TU && t != et { mixed = true } }
     let nh = join(h, et)
     if nh != h && et != TU {
-        if refine(h, et) == TCLASH || h == TU && et == TA {
+        if refine(h, et) == TCLASH || h == TU && (et == TA || mixed) {
             g.lt_hint.insert(hk.clone(), nh)
             g.changed = true
         }
