@@ -2869,6 +2869,12 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     if fast && !simple_num(g, nd.kids[1]) && simple_num(g, nd.kids[0]) && num_kind(g, nd.kids[1]) {
         let tb = gen_expr(mut g, nd.kids[1])?
         if tb != TN { fail err(line, "internal: a number value changed kind") }
+        if op == "+" || op == "*" {
+            // a + b == b + a and a * b == b * a to the last bit (a NaN's sign never shows):
+            // the simple side is added or multiplied in where it lies (register, slot or data)
+            op_simple(mut g, nd.kids[0], if op == "+" { 0x58 } else { 0x59 })
+            return TN
+        }
         bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
         load_simple(mut g, nd.kids[0], 0)
         if divs { div_op(mut g, op, line, sure_nz, 0.0); return TN }
@@ -2877,7 +2883,9 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let ta = gen_expr(mut g, nd.kids[0])?
     if ta == TN && divs && simple_num(g, nd.kids[1]) {
         load_simple(mut g, nd.kids[1], 1)
+        g.idx_whole = whole_index(g, nd.kids[0])
         div_op(mut g, op, line, sure_nz, cv)
+        g.idx_whole = false
         return TN
     }
     // mend 4: a number with a plain number on the right (a literal or a number name) is worked
@@ -3085,6 +3093,23 @@ pub fn local_num(g: Gen, n: u64) -> bool {
 }
 
 // put the simple number n (see simple_num) in xmm register r
+// xmm0 = xmm0 op (simple number n), op an SSE opcode (0x58 add, 0x59 mul), n read where it lies
+pub fn op_simple(mut g: Gen, n: u64, op: u64) {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" {
+        let off = rd_f64(mut g.a, nd.num)
+        sse_rip(mut g.a, 0xF2, op, 0, SEC_RDATA, off)
+        return
+    }
+    let (d, _t, depth) = lookup_local(g, nd.text)
+    if depth != NONE {
+        sse_rbp(mut g.a, 0xF2, op, 0, d)
+        return
+    }
+    let off = g.g_off.lookup(nd.text) ?? 0
+    sse_rip(mut g.a, 0xF2, op, 0, SEC_DATA, off)
+}
+
 pub fn load_simple(mut g: Gen, n: u64, r: u64) {
     let nd = g.nodes[n].clone()
     if nd.kind == "num" {
@@ -3190,15 +3215,22 @@ pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool, cv: f64) {
         // (-(2^53 - 1) % 3 is 1 in xampl run): those, fractions and the rest take the divide.
         let l_slow = new_label(mut g.a)
         let l_done = new_label(mut g.a)
-        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xD0, 0x66, 0x0F, 0x2E, 0xD0])
-        jcc(mut g.a, 0xA, l_slow)
-        jcc(mut g.a, 5, l_slow)
+        if g.idx_whole {
+            // a whole loop name: only into a word for the size test
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
+        } else {
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xD0, 0x66, 0x0F, 0x2E, 0xD0])
+            jcc(mut g.a, 0xA, l_slow)
+            jcc(mut g.a, 5, l_slow)
+        }
         bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0xC1, 0xFA, 0x34, 0x48, 0xFF, 0xC2, 0x48, 0x83, 0xFA, 0x01])
         jcc(mut g.a, 7, l_slow)
         bs(mut g.a, [0x66, 0x0F, 0x28, 0xD0])
         rip_op(mut g.a, [0xF2, 0x0F, 0x59], 2, SEC_RDATA, rd_f64(mut g.a, 1.0 / cv))
         bs(mut g.a, [0x66, 0x0F, 0x3A, 0x0B, 0xD2, 0x09, 0xF2, 0x0F, 0x59, 0xD1, 0xF2, 0x0F, 0x5C, 0xC2])
-        for _ in 0..2 {
+        // |a| < 2^52: a * (1/c) is within 1.5/c of a / c, so q is off by at most 1 and one
+        // round of putting r into 0..c is enough
+        for _ in 0..1 {
             let l_pos = new_label(mut g.a)
             let l_in = new_label(mut g.a)
             bs(mut g.a, [0x66, 0x0F, 0x57, 0xD2, 0x66, 0x0F, 0x2E, 0xC2])

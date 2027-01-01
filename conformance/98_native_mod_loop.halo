@@ -1,0 +1,13 @@
+# 98: % by a written number on a whole loop name (no whole-number test), one correction round,
+# and + / * read the simple side where it lies: run == native at the 2^52 edges and past them
+#! native
+#! out 3883575
+#! out 30 30 7.5 NaN
+s := 0
+rep i in -4503599627370500..-4503599627370490 { s <- s + i % 7 + i % 1000003 }
+rep i in 4503599627370490..4503599627370500 { s <- s + i % 7 + i % 3 }
+rep i in -50..50 { s <- s + i % 2 + i % 3 + i % 97 }
+say(s)
+a := 3
+b := 0 * 1e400
+say(a * (4 + 6), (4 + 6) * a, 2.5 * a, a + b)

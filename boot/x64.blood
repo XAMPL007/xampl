@@ -201,8 +201,9 @@ pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
             bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | (reg << 3) | m])
             return
         }
-        if op == 0x2E {
-            bs(mut a, [pre, 0x41, 0x0F, 0x2E, 0xC0 | (reg << 3) | m])
+        // compare, add, multiply (ucomisd addsd mulsd) straight from the register
+        if op == 0x2E || op == 0x58 || op == 0x59 {
+            bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
             return
         }
     }
@@ -233,8 +234,9 @@ pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
             bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | (reg << 3) | m])
             return
         }
-        if op == 0x2E {
-            bs(mut a, [pre, 0x41, 0x0F, 0x2E, 0xC0 | (reg << 3) | m])
+        // compare, add, multiply (ucomisd addsd mulsd) straight from the register
+        if op == 0x2E || op == 0x58 || op == 0x59 {
+            bs(mut a, [pre, 0x41, 0x0F, op, 0xC0 | (reg << 3) | m])
             return
         }
     }
