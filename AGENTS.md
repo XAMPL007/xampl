@@ -13,7 +13,7 @@ once, nothing runs), fix, then `xampl test FILE --json` (exits 0 only if every t
 
 | Command | What it does |
 |---|---|
-| `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes. Re-checks only the parts that changed since the last check (`--no-cache` reads everything, `--time` shows how long) |
+| `xampl check FILE.xampl [--json]` | find every mistake without running: syntax, unknown names, wrong number of values, misspelled functions, literal type clashes, a value of a sure kind given for a typed parameter. Re-checks only the parts that changed since the last check (`--no-cache` reads everything, `--time` shows how long) |
 | `xampl run FILE.xampl [--json] [--interp]` | run it. A program the native writer takes is built once (kept by a fingerprint of its source) and run natively, printing all at the end; anything else, and any run that stops, goes to the interpreter (every feature), so the output and errors are the same. `--interp` (or `XAMPL_INTERP=1`) always uses the interpreter |
 | `xampl test FILE.xampl [--json]` | run and execute `pro` blocks; prints `pass` / `FAIL` lines, then `tests: N passed, M failed` |
 | `xampl build FILE.xampl [-o OUT.exe]` | compile to a native Windows program (subset, see below) |
