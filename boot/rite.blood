@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "files" | "exists" | "env" | "now" | "kal" | "args" | "bye" | "guard" | "gupt" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "finfo" | "fdel" | "fmove" | "files" | "exists" | "env" | "now" | "kal" | "args" | "bye" | "guard" | "gupt" => true,
         _ => false,
     }
 }
@@ -184,11 +184,15 @@ pub fn prog_ok(p: str, allowed: Vec<str>) -> bool {
 }
 
 pub fn guard_check(e: Env, name: str, args: Vec<Val>, line: u64) needs { std.sys.Fs } fails { XErr } {
-    let path_words = name == "fread" || name == "fwrite" || name == "files" || name == "nest" || name == "exists" ||
+    let path_words = name == "fread" || name == "fwrite" || name == "finfo" || name == "fdel" || name == "fmove" || name == "files" || name == "nest" || name == "exists" ||
         name == "xcheck" || name == "xrun" || name == "xtest" || name == "cmdin"
     if path_words && args.len() > 0 {
         let p = full_path(as_text(args[0].clone(), "$name's path", line)?)
         if !inside_any(p, e.gdirs) { fail guard_err(line, "guard: $name may not reach '$p' (outside the allowed folders)") }
+    }
+    if name == "fmove" && args.len() > 1 {
+        let p = full_path(as_text(args[1].clone(), "fmove's new path", line)?)
+        if !inside_any(p, e.gdirs) { fail guard_err(line, "guard: fmove may not reach '$p' (outside the allowed folders)") }
     }
     if name == "cmd" || name == "cmdin" {
         let argv = texts_of(args[if name == "cmd" { 0 } else { 1 }].clone(), "$name's argv", line)?
@@ -541,6 +545,36 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             }
             std.Vec.sort(mut out)
             text_list(out)
+        },
+        "finfo" => {
+            // what is at path p: [kind ("file", "dir" or "other"), bytes, last change in seconds
+            // since 1970 UTC], or nil when nothing is there
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "finfo's path", line)?
+            let r: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
+            match r {
+                .Some(st) => {
+                    let k = match st.kind { std.sys.FileKind.File => "file", std.sys.FileKind.Dir => "dir", _ => "other" }
+                    Val.List([Val.Text(k), Val.Num(st.len.to_f64()), Val.Num(st.modified.ns.to_f64() / 1000000000.0)])
+                },
+                .None => Val.Nil,
+            }
+        },
+        "fdel" => {
+            // take away one file or one empty folder (never a folder with things in it); true
+            // when it is gone
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "fdel's path", line)?
+            let r: Option<()> = try std.sys.Fs.remove(p)
+            Val.Flag(r is .Some(_))
+        },
+        "fmove" => {
+            // move or rename a file or folder; true when it moved
+            need(args, 2, name, line)?
+            let a = as_text(args[0].clone(), "fmove's path", line)?
+            let b = as_text(args[1].clone(), "fmove's new path", line)?
+            let r: Option<()> = try std.sys.Fs.rename(a, b)
+            Val.Flag(r is .Some(_))
         },
         "nest" => {
             // make a folder and every missing folder above it; true when it is there afterwards

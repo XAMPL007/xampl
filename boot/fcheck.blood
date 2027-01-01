@@ -20,28 +20,28 @@ pub fn builtin_names() -> Vec<str> {
      "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt", "u256",
      "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim", "low", "mudra",
      "keys", "dosh", "shut", "port", "recv", "wait", "unjson", "json", "val", "sort", "cmd", "cmds",
-     "fread", "exists", "env", "bye", "nest", "xtest", "xrun", "xcheck", "seed", "rand", "gupt", "pow", "min",
+     "fread", "exists", "finfo", "fdel", "env", "bye", "nest", "xtest", "xrun", "xcheck", "seed", "rand", "gupt", "pow", "min",
      "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at", "band", "bor", "bxor", "shl",
      "shr", "join", "meet", "inv", "gcd", "ncr", "split", "find", "starts", "ends", "push", "glue",
-     "has", "drop", "send", "link", "serve", "fwrite", "files", "cmdin", "ank", "mulmod", "powmod", "kut", "pat",
+     "has", "drop", "send", "link", "serve", "fwrite", "fmove", "files", "cmdin", "ank", "mulmod", "powmod", "kut", "pat",
      "cut", "rasa", "guard", "now", "kal", "args", "PI", "E", "EPS", "both", "none", "num", "bool", "tensor"]
 }
-pub const N_ARITY1_END: u64 = 60
-pub const N_ARITY2_END: u64 = 95
-pub const N_ARITY3_END: u64 = 102
-pub const N_BUILTIN_FNS: u64 = 105
-pub const ID_PI: u64 = 105
-pub const ID_E: u64 = 106
-pub const ID_EPS: u64 = 107
-pub const ID_BOTH: u64 = 108
-pub const ID_NONE: u64 = 109
+pub const N_ARITY1_END: u64 = 62
+pub const N_ARITY2_END: u64 = 98
+pub const N_ARITY3_END: u64 = 105
+pub const N_BUILTIN_FNS: u64 = 108
+pub const ID_PI: u64 = 108
+pub const ID_E: u64 = 109
+pub const ID_EPS: u64 = 110
+pub const ID_BOTH: u64 = 111
+pub const ID_NONE: u64 = 112
 pub const N_CONSTS: u64 = 5
 pub const ID_STR: u64 = 1
 pub const ID_U256: u64 = 24
 pub const ID_KOT: u64 = 31
-pub const ID_NUM: u64 = 110
-pub const ID_BOOL: u64 = 111
-pub const ID_TENSOR: u64 = 112
+pub const ID_NUM: u64 = 113
+pub const ID_BOOL: u64 = 114
+pub const ID_TENSOR: u64 = 115
 
 // number of values a built-in takes (255 = any number, 100 = none, 0 = not a built-in function)
 pub fn builtin_arity_id(id: u64) -> u64 {
@@ -57,7 +57,7 @@ pub fn builtin_arity_id(id: u64) -> u64 {
 // SHARDS), so every core fills one table at the same time. Global id of a name:
 // built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
 pub const SHARDS: u64 = 16
-pub const N_NAMES_BI: u64 = 113
+pub const N_NAMES_BI: u64 = 116
 pub const G0: u64 = 129
 
 pub struct Sym {
