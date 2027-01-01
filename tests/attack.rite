@@ -117,5 +117,14 @@ fwrite(f, "guard([\"x\"], [], false)\n")
 r <- cmd([x, "run", "--interp", f])
 check("guard outside a .rite file is X0303", "X0303" in r[2])
 
-say("tests: " + (29 - fails) + " passed, " + fails + " failed")
+fwrite(g, "k := gupt(\"hunter2pass\")\nsay(\"key \" + k, [k])\nsay(len(k))\nfread(k)\n")
+r <- cmd([x, g])
+check("gupt: a secret text never prints, in say, lists or errors", !("hunter2" in r[1]) && !("hunter2" in r[2]) && "[gupt]" in r[1] && "[gupt]" in r[2] && "11" in r[1])
+r <- cmd([x, "run", "--json", g])
+check("gupt: json output hides it too", !("hunter2" in r[1]) && "[gupt]" in r[1])
+fwrite(g, "say(gupt(\"ab\"))\n")
+r <- cmd([x, g])
+check("gupt refuses texts under 4 bytes", "at least 4" in r[2])
+
+say("tests: " + (32 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
