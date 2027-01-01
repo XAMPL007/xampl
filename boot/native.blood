@@ -2465,6 +2465,14 @@ pub fn lead_words(g: Gen, n: u64) -> str {
     ""
 }
 
+// the value in xmm0 of kind t made a number for word what, as xampl run says it: a box is opened
+// (or stops "what should be a number but is K"), a sure other kind stops there when run
+pub fn num_arg_run(mut g: Gen, t: u8, what: str, line: u64) {
+    if t == TN || t == TU { return }
+    if t == TA { coerce_words(mut g, TN, "$what should be a number but is %s", 1024, line); return }
+    emit_fail(mut g, line, rd_str(mut g.a, "$what should be a number but is ${run_kind(t)}"), "X0300")
+}
+
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64, code: str) {
     b1(mut g.a, 0xB9)
     d32(mut g.a, err_line(g, line))
@@ -3772,6 +3780,17 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, s)
             slots.push(s)
         }
+        // pow from std/kut.xa: its values are looked at in xampl run's words first
+        if name == "pow" && nargs == 2 && g.kut_file != 0 && file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line) == g.kut_file {
+            for i in 0..2 {
+                if ts[i] != TN && ts[i] != TU {
+                    movsd_load(mut g.a, 0, slots[i])
+                    num_arg_run(mut g, ts[i], if i == 0 { "pow base" } else { "pow power" }, line)
+                    movsd_store(mut g.a, 0, slots[i])
+                    ts[i] = TN
+                }
+            }
+        }
         g.call_col = ccol
         return call_mem(mut g, name, ts, slots, line)?
     }
@@ -4449,12 +4468,20 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         },
         "pow" | "min" | "max" => {
             need_n(nargs, 2, name, line)?
+            // both values are worked out first, then looked at in order, in run's words
             let ta = gen_expr(mut g, nd.kids[1])?
-            want(g, ta, TN, "$name's first value", line)?
             let s = new_slot(mut g)
             movsd_store(mut g.a, 0, s)
             let tb = gen_expr(mut g, nd.kids[2])?
-            want(g, tb, TN, "$name's second value", line)?
+            let s2 = new_slot(mut g)
+            movsd_store(mut g.a, 0, s2)
+            let wa = if name == "pow" { "pow base" } else { name }
+            let wb = if name == "pow" { "pow power" } else { name }
+            movsd_load(mut g.a, 0, s)
+            num_arg_run(mut g, ta, wa, line)
+            movsd_store(mut g.a, 0, s)
+            movsd_load(mut g.a, 0, s2)
+            num_arg_run(mut g, tb, wb, line)
             bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
             movsd_load(mut g.a, 0, s)
             match name {

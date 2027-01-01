@@ -1,0 +1,18 @@
+# 110: max, min and pow look at both values after working them out, in xampl run's words, also
+# for a box or a sure other kind natively (pow base / pow power); no build refusal
+#! native
+#! out 4 -1 8
+#! out X0300 max should be a number but is str
+#! out X0300 min should be a number but is bool
+#! out X0300 pow base should be a number but is str
+#! out X0300 pow power should be a number but is bool
+#! out X0300 max should be a number but is bool
+#! out X0300 pow power should be a number but is str
+xs := [1, "a", true]
+say(max(xs[0], 4), min(xs[0], -1), pow(xs[0] + 1, 3))
+bach { say(max(xs[1], 2)) } or e { say(e.code, e.msg) }
+bach { say(min(1, xs[2])) } or e { say(e.code, e.msg) }
+bach { say(pow(xs[1], 2)) } or e { say(e.code, e.msg) }
+bach { say(pow(2, xs[2])) } or e { say(e.code, e.msg) }
+bach { say(max(true, 1)) } or e { say(e.code, e.msg) }
+bach { say(pow(2, "x")) } or e { say(e.code, e.msg) }
