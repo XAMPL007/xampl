@@ -2313,6 +2313,16 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         place(mut g.a, l_end)
         return TB
     }
+    // mend 4: a plain number on the left (a literal or a number local, which no call can change)
+    // and a sure number on the right: the right side first, then the left read where it lies
+    let fast = op == "+" || op == "-" || op == "*" || op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!="
+    if fast && !simple_num(g, nd.kids[1]) && local_num(g, nd.kids[0]) && num_kind(g, nd.kids[1]) {
+        let tb = gen_expr(mut g, nd.kids[1])?
+        if tb != TN { fail err(line, "internal: a number value changed kind") }
+        bs(mut g.a, [0x66, 0x0F, 0x28, 0xC8])
+        load_simple(mut g, nd.kids[0], 0)
+        return num_op(mut g, op)
+    }
     let ta = gen_expr(mut g, nd.kids[0])?
     // mend 4: a number with a plain number on the right (a literal or a number name) is worked
     // out in registers: no slots, the right side read where it lies
@@ -2521,6 +2531,15 @@ pub fn simple_num(g: Gen, n: u64) -> bool {
     if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" { return false }
     if g.g_off.contains(nd.text) { return (g.g_ty.lookup(nd.text) ?? TU) == TN }
     false
+}
+
+// is node n a number literal or a number local (not a top-level value: a call may change one)
+pub fn local_num(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" { return true }
+    if nd.kind != "var" { return false }
+    let (_d, t, depth) = lookup_local(g, nd.text)
+    depth != NONE && t == TN
 }
 
 // put the simple number n (see simple_num) in xmm register r

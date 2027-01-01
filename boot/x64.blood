@@ -217,7 +217,12 @@ pub fn rip_op(mut a: Asm, pre: Vec<u64>, reg: u64, sec: u64, off: u64) {
     rip(mut a, sec, off, 0)
 }
 
-pub fn movsd_load(mut a: Asm, xmm: u64, disp: i64) { sse_rbp(mut a, 0xF2, 0x10, xmm, disp) }
+// (a load into xmm0 right after storing xmm0 to the same place, with no label between, is left out:
+// xmm0 holds it already)
+pub fn movsd_load(mut a: Asm, xmm: u64, disp: i64) {
+    if xmm == 0 && x0_holds(a, disp) { return }
+    sse_rbp(mut a, 0xF2, 0x10, xmm, disp)
+}
 pub fn movsd_store(mut a: Asm, xmm: u64, disp: i64) { sse_rbp(mut a, 0xF2, 0x11, xmm, disp) }
 pub fn movsd_rd(mut a: Asm, xmm: u64, off: u64) { sse_rip(mut a, 0xF2, 0x10, xmm, SEC_RDATA, off) }
 
