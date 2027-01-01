@@ -1,0 +1,13 @@
+# 60: == on lists kept differently natively (boxes next to plain texts or numbers) compares what they show
+#! native
+#! out true true false false
+#! out true false
+mem pair(x) {
+    ^ [x, "y"]
+}
+mem two(x) {
+    ^ [x, x]
+}
+say(pair("x") == ["x", "y"], two("a") == ["a", "a"], two(1) == ["1", "1"], pair(1) == ["x", "y"])
+b := ["x"]
+say([b, [2]] == [["x"], [2]], pair("q") != ["q", "y"])
