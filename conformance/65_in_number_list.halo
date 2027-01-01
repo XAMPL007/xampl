@@ -1,0 +1,11 @@
+# 65: a text, kosh, list or nil is never in a number list (an empty [] counts as one): false in
+# both tiers, not a stop; a box holding a number is found
+#! native
+#! out false false false false true false true true
+mem f(x) {
+    ^ [x, 0]
+}
+e := []
+n := [1, 2]
+b := f({p: 1})
+say({p: 2} in e, "a" in n, [1] in n, nil in n, 2 in n, b[0] in n, f(2)[0] in n, {p: 1} in [{p: 1}])

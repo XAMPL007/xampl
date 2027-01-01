@@ -3478,6 +3478,20 @@ pub fn gen_in(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         movsd_store(mut g.a, 0, sx)
         return call_mem(mut g, "kosh_has", [TK, TS], [ss, sx], line)?
     }
+    if ts == TN + TL && (tx == TS || tx == TK || tx == TV || is_list(tx)) {
+        // a text, kosh, list or nil is never in a number list (as in xampl run)
+        drop_slot(mut g, tx, sx)
+        drop_slot(mut g, ts, ss)
+        bs(mut g.a, [0x66, 0x0F, 0x57, 0xC0])
+        return TB
+    }
+    if ts == TN + TL && tx == TA {
+        // a box: compared with the items as boxes (a box holding a kosh is simply not there)
+        movsd_load(mut g.a, 0, ss)
+        coerce(mut g, ts, TA + TL, "", line)
+        movsd_store(mut g.a, 0, ss)
+        return call_mem(mut g, "kut_in", [TA, TA + TL], [sx, ss], line)?
+    }
     if ts == TN + TL {
         // a tensor holds numbers only (as in xampl run)
         movsd_load(mut g.a, 0, sx)

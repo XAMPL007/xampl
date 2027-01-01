@@ -1330,11 +1330,14 @@ pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, 
         if r.kind == "range" { return Val.Flag(fits(mut e, nd.kids[1], v)?) }
         let set = eval(mut e, nd.kids[1])?
         return Val.Flag(match set {
+            // a text, kosh, list or nil is never in a number list (an empty [] is one too)
             .Ten(t) => {
-                let x = as_num(v, "left side of in", nd.line)?
-                let hit = false
-                for y in t.data { if y == x { hit = true } }
-                hit
+                if v is .Text(_) || v is .Kosh(_) || v is .List(_) || v is .Ten(_) || v is .Nil { false } else {
+                    let x = as_num(v, "left side of in", nd.line)?
+                    let hit = false
+                    for y in t.data { if y == x { hit = true } }
+                    hit
+                }
             },
             .Text(t) => std.text.contains(t, show(v)),
             .List(xs) => {
