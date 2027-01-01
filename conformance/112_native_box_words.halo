@@ -1,0 +1,47 @@
+# 112: built-in words given boxes or sure other kinds match xampl run natively: glue sort sum mean
+# dot mse (std/kut.xa kind checks), find split zeros (run's value names), has keys drop, a box
+# index and part set (kut_pput: kosh or list), text index, index of a number; no build refusals
+#! native
+#! out [1, 2, 3] ["a", "b"] b,a 6 2 [3, 1, 2, 4]
+#! out true ["k"] 1 1 ["ab"]
+#! out ["b", "x"] [3, 9, 2] {k: 1, b: 2} [3, 1, 2] tensor
+#! out X0300 glue needs a list or tensor, not str
+#! out X0300 sort needs a list or tensor, not kosh
+#! out X0300 sum's value should be a tensor but is list
+#! out X0300 mse's second value should be a tensor but is num
+#! out X0300 dot's second value should be a tensor but is str
+#! out X0300 find's text should be text but is bool
+#! out X0300 split's separator should be text but is num
+#! out X0300 zeros's value should be a number but is str
+#! out X0302 has needs a kosh, not tensor
+#! out X0302 keys needs a kosh, not num
+#! out X0300 a tensor's number should be a number but is str
+#! out X0300 index should be a number but is str
+#! out X0300 indexed value should be a tensor but is num
+#! out X0302 cannot change a part of bool (only lists, tensors and koshes have parts)
+xs := [1, "ab", true, nil, [3, 1, 2], {k: 1}, ["b", "a"], ","]
+say(sort(xs[4]), sort(xs[6]), glue(xs[6], xs[7]), sum(xs[4]), mean(xs[4]), push(xs[4], 4))
+say(has(xs[5], "k"), keys(xs[5]), xs[4][xs[0]], find(xs[1], "b"), split(xs[1], ""))
+t := xs[6]
+t[1] <- "x"
+u := xs[4]
+u[xs[0]] <- 9
+k := xs[5]
+k["b"] <- 2
+say(t, u, k, xs[4], kind(u))
+bach { say(glue(xs[1], ",")) } or e { say(e.code, e.msg) }
+bach { say(sort({a: 1})) } or e { say(e.code, e.msg) }
+bach { say(sum(["a"])) } or e { say(e.code, e.msg) }
+bach { say(mse([1], 2)) } or e { say(e.code, e.msg) }
+bach { say(dot(xs[4], xs[1])) } or e { say(e.code, e.msg) }
+bach { say(find(xs[2], "a")) } or e { say(e.code, e.msg) }
+bach { say(split("a", xs[0])) } or e { say(e.code, e.msg) }
+bach { say(zeros(xs[1])) } or e { say(e.code, e.msg) }
+bach { say(has(xs[4], "k")) } or e { say(e.code, e.msg) }
+bach { say(keys(xs[0])) } or e { say(e.code, e.msg) }
+bach { u[1] <- "s" } or e { say(e.code, e.msg) }
+bach { u["a"] <- 1 } or e { say(e.code, e.msg) }
+bach { n := 2
+    say(n[0]) } or e { say(e.code, e.msg) }
+bach { n := true
+    n[0] <- 1 } or e { say(e.code, e.msg) }

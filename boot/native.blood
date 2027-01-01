@@ -293,7 +293,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         if nd.text == "val" || nd.text == "json" || nd.text == "unjson" { out.insert("kut_${nd.text}", true) }
         if nd.text == "len" { out.insert("kut_len", true) }
     }
-    if nd.kind == "kosh" || nd.kind == "field" {
+    if nd.kind == "kosh" || nd.kind == "field" || (nd.kind == "var" && (nd.text == "keys" || nd.text == "has" || nd.text == "drop")) {
         for w in kosh_words() { out.insert(w.clone(), true) }
     }
     // a part of a value known only while running, and in (the compiler calls these itself)
@@ -302,6 +302,8 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     }
     if nd.kind == "bach" { out.insert("kut_code", true) }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
+    // a part set on a value known only while running may be a kosh's
+    if nd.kind == "setat" { out.insert("kosh_put", true); out.insert("kut_pput", true) }
     if nd.kind == "var" && (nd.text == "and32" || nd.text == "or32" || nd.text == "xor32" || nd.text == "shl32" || nd.text == "shr32" || nd.text == "rotr32" || nd.text == "not32") { out.insert("kut_w32_err", true) }
     if nd.kind == "var" && math1_code(nd.text) > 0.0 { out.insert("kut_map1", true); out.insert("kut_m1", true) }
     if nd.kind == "index" {
@@ -2494,6 +2496,36 @@ pub fn map1_call(mut g: Gen, t0: u8, name: str, sv: i64, line: u64) -> u8 fails 
     TA
 }
 
+// how xampl run names value i of a built-in word that std/kut.xa writes ("find's text"), when
+// the memory called is that one ("" otherwise)
+pub fn kut_what(g: Gen, name: str, i: u64) -> str {
+    if g.kut_file == 0 || file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line) != g.kut_file { return "" }
+    let two = match name {
+        "find" => ["find's text", "find's text to look for"],
+        "starts" => ["starts's text", "starts's part"],
+        "ends" => ["ends's text", "ends's part"],
+        "split" => ["split's text", "split's separator"],
+        "glue" => ["", "glue's separator"],
+        "randn" => ["randn count", "randn seed"],
+        "pow" => ["pow base", "pow power"],
+        "trim" => ["trim's text", ""],
+        "lines" => ["lines' text", ""],
+        "low" => ["low's text", ""],
+        "zeros" => ["zeros's value", ""],
+        "guptbytes" => ["guptbytes' count", ""],
+        _ => ["", ""],
+    }
+    if i < 2 { two[i].clone() } else { "" }
+}
+
+// an index in xmm0 of kind ti as a number, as xampl run says it: a box is opened (or stops
+// "index should be a number but is K"), a sure other kind stops there when run
+pub fn index_num(mut g: Gen, ti: u8, line: u64) {
+    if ti == TN || ti == TU { return }
+    if ti == TA { coerce_words(mut g, TN, "index should be a number but is %s", 1024, line); return }
+    emit_fail(mut g, line, rd_str(mut g.a, "index should be a number but is ${run_kind(ti)}"), "X0300")
+}
+
 pub fn math1_code(n: str) -> f64 {
     match n {
         "sqrt" => 1.0, "abs" => 2.0, "floor" => 3.0, "round" => 4.0, "exp" => 5.0, "ln" => 6.0,
@@ -4015,10 +4047,12 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, sc)
             let tk = gen_expr(mut g, nd.kids[2])?
             let lst = is_list(tc)
-            if !lst && tk != TS { to_text(mut g, tk) }
+            // a box: std/kut.xa kut_pput picks kosh or list while running (the key as it is)
+            let boxp = name == "part_put" && tc == TA && g.fn_node.contains("kut_pput")
+            if !lst && !boxp && tk != TS { to_text(mut g, tk) }
             let sk = new_slot(mut g)
             movsd_store(mut g.a, 0, sk)
-            let ts: Vec<u8> = [tc, if lst { tk } else { TS }]
+            let ts: Vec<u8> = [tc, if lst || boxp { tk } else { TS }]
             let slots: Vec<i64> = [sc, sk]
             if name == "part_put" {
                 ts.push(gen_expr(mut g, nd.kids[3])?)
@@ -4026,17 +4060,24 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 movsd_store(mut g.a, 0, sv)
                 slots.push(sv)
             }
-            let w = if name == "part_get" { if lst { "kosh_lget" } else { "kosh_get" } } else { if lst { "kosh_lput" } else { "kosh_put" } }
+            let w = if name == "part_get" { if lst { "kosh_lget" } else { "kosh_get" } } else { if lst { "kosh_lput" } else if boxp { "kut_pput" } else { "kosh_put" } }
             return call_mem(mut g, w, ts, slots, line)?
         },
         _ => {},
     }
     if g.fn_node.contains("kosh_keys") && (name == "keys" || name == "has" || name == "drop") {
-        let t = gen_expr(mut g, nd.kids[1])?
+        let t0 = gen_expr(mut g, nd.kids[1])?
+        // a box: its kosh, or xampl run's words ("has needs a kosh, not tensor")
+        if t0 == TA { coerce_words(mut g, TK, "$name needs a kosh, not %s", 512, line) }
+        let t = if t0 == TA { TK } else { t0 }
         let s0 = new_slot(mut g)
         movsd_store(mut g.a, 0, s0)
         if name == "keys" {
             need_n(nargs, 1, name, line)?
+            if t != TK && t != TU {
+                emit_fail(mut g, line, rd_str(mut g.a, "keys needs a kosh, not ${run_kind(t)}"), "X0302")
+                return TL + TS
+            }
             return call_mem(mut g, "kosh_keys", [t], [s0], line)?
         }
         need_n(nargs, 2, name, line)?
@@ -4085,6 +4126,11 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
                     // a sure kind no typed parameter takes: xampl run stops when the call is made,
                     // in its words; the build goes on (the call may never be made)
                     let fk = g.fn_node.lookup(name) ?? 0
+                    let kw = kut_what(g, name, i)
+                    if kw != "" && (newp[i] == TN || newp[i] == TS) {
+                        arg_run(mut g, ts[i], newp[i], kw, line)
+                        return g.fn_ret.lookup(name) ?? TU
+                    }
                     let pn = g.nodes[g.nodes[fk].kids[i]].clone()
                     emit_fail(mut g, line, rd_str(mut g.a, "'${pn.text}' in ${g.nodes[fk].text} should be ${pn.ty} but is ${run_kind(ts[i])}"), "X0300")
                     return g.fn_ret.lookup(name) ?? TU
@@ -4101,9 +4147,15 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
                 movsd_load(mut g.a, 0, slots[i])
                 // in xampl run's words: 't' in total should be tensor but is num
                 let pn = g.nodes[g.nodes[g.fn_node.lookup(name) ?? 0].kids[i]].text.clone()
-                g.plain_kind = true
-                coerce(mut g, ts[i], newp[i], "'$pn' in ${shown_name(name)}", line)
-                g.plain_kind = false
+                let kw = kut_what(g, name, i)
+                if kw != "" && ts[i] == TA && (newp[i] == TN || newp[i] == TS) {
+                    // a built-in word written in std/kut.xa: the words xampl run uses
+                    arg_run(mut g, TA, newp[i], kw, line)
+                } else {
+                    g.plain_kind = true
+                    coerce(mut g, ts[i], newp[i], "'$pn' in ${shown_name(name)}", line)
+                    g.plain_kind = false
+                }
                 movsd_store(mut g.a, 0, slots[i])
             }
         }
@@ -4735,7 +4787,7 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let tv = if bn.kind == "var" { kind_of_var(g, bn.text) } else { TU }
     if bn.kind == "var" && is_list(tv) && num_kind(g, nd.kids[1]) {
         let ti = gen_expr(mut g, nd.kids[1])?
-        want(g, ti, TN, "the index", nd.line)?
+        index_num(mut g, ti, nd.line)
         let (d, _vt, depth) = lookup_local(g, bn.text)
         g.idx_whole = whole_index(g, nd.kids[1])
         if depth != NONE {
@@ -4853,6 +4905,12 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         return TA
     }
     if !is_list(tb) {
+        if tb == TN || tb == TB || tb == TV {
+            // xampl run stops here while running, in its words; the build goes on
+            emit_fail(mut g, nd.line, rd_str(mut g.a, "indexed value should be a tensor but is ${run_kind(tb)}"), "X0300")
+            movsd_rd(mut g.a, 0, g.c_zero)
+            return TN
+        }
         if tb != TU && g.last { fail err(nd.line, "${tname(tb)} has no parts inside") }
         let _ = gen_expr(mut g, nd.kids[1])?
         return TU
@@ -4860,7 +4918,7 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let sb = new_slot(mut g)
     movsd_store(mut g.a, 0, sb)
     let ti = gen_expr(mut g, nd.kids[1])?
-    want(g, ti, TN, "the index", nd.line)?
+    index_num(mut g, ti, nd.line)
     cell_index(mut g, nd.line, sb)
     bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
     let et = tb - TL
@@ -5266,7 +5324,7 @@ pub fn gen_part_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     call_label(mut g.a, g.l_uniq)
     rbp_op(mut g.a, [0x48, 0x89], 0, sp)
     let ti = gen_expr(mut g, g.nodes[tgt].kids[1])?
-    want(g, ti, TN, "the index", nd.line)?
+    index_num(mut g, ti, nd.line)
     cell_index(mut g, nd.line, sp)
     bs(mut g.a, [0x48, 0x8D, 0x44, 0xC1, 0x10])
     rbp_op(mut g.a, [0x48, 0x89], 0, sa)
@@ -5324,6 +5382,10 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
     while k > 0 {
         k -= 1
         if !is_list(t) {
+            if t == TN || t == TB || t == TV || t == TS {
+                emit_fail(mut g, nd.line, rd_str(mut g.a, "cannot change a part of ${run_kind(t)} (only lists, tensors and koshes have parts)"), "X0302")
+                return
+            }
             if t != TU && g.last { fail err(nd.line, "cannot change a part of ${tname(t)}") }
             return
         }
@@ -5331,7 +5393,7 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
         call_label(mut g.a, g.l_uniq)
         rbp_op(mut g.a, [0x48, 0x89], 0, sp)
         let ti = gen_expr(mut g, g.nodes[path[k]].kids[1])?
-        want(g, ti, TN, "the index", nd.line)?
+        index_num(mut g, ti, nd.line)
         cell_index(mut g, nd.line, sp)
         bs(mut g.a, [0x48, 0x8D, 0x44, 0xC1, 0x10])
         rbp_op(mut g.a, [0x48, 0x89], 0, sa)

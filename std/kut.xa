@@ -104,6 +104,7 @@ mem lines(t: str) {
 
 #: the items of xs as one text with sep between them
 mem glue(xs, sep: str) -> str {
+    kut_lst(xs, "glue")
     s := ""
     first := true
     rep x in xs {
@@ -116,8 +117,21 @@ mem glue(xs, sep: str) -> str {
 
 # ---- numbers in a list (a list of numbers is a tensor)
 
+#: stops in xampl run's words unless xs is a tensor (w names the value: "sum's value")
+mem kut_ten(xs, w: str) {
+    k := kind(xs)
+    on k != "tensor" { dosh(w + " should be a tensor but is " + k) }
+}
+
+#: stops in xampl run's words unless xs is a list or a tensor (w names the word)
+mem kut_lst(xs, w: str) {
+    k := kind(xs)
+    on k != "tensor" && k != "list" { dosh(w + " needs a list or tensor, not " + k) }
+}
+
 #: the total of xs
 mem sum(xs) -> num {
+    kut_ten(xs, "sum's value")
     s := 0
     rep x in xs { s <- s + x }
     ^ s
@@ -125,6 +139,7 @@ mem sum(xs) -> num {
 
 #: the average of xs (0 for an empty list)
 mem mean(xs) -> num {
+    kut_ten(xs, "mean's value")
     n := len(xs)
     on n == 0 { ^ 0 }
     ^ sum(xs) / n
@@ -132,6 +147,7 @@ mem mean(xs) -> num {
 
 #: how far xs spreads from its average: the mean of the squared distances
 mem var(xs) -> num {
+    kut_ten(xs, "var's value")
     n := len(xs)
     on n == 0 { ^ 0 }
     m := mean(xs)
@@ -142,11 +158,13 @@ mem var(xs) -> num {
 
 #: the square root of var
 mem std(xs) -> num {
+    kut_ten(xs, "std's value")
     ^ sqrt(var(xs))
 }
 
 #: the length of xs as an arrow: the square root of the sum of squares
 mem norm(xs) -> num {
+    kut_ten(xs, "norm's value")
     s := 0
     rep x in xs { s <- s + x * x }
     ^ sqrt(s)
@@ -154,6 +172,7 @@ mem norm(xs) -> num {
 
 #: where the biggest value of xs first is
 mem argmax(xs) -> num {
+    kut_ten(xs, "argmax's value")
     bi := 0
     rep i in 0..len(xs) {
         on xs[i] > xs[bi] { bi <- i }
@@ -163,6 +182,8 @@ mem argmax(xs) -> num {
 
 #: the sum of a[i] * b[i]
 mem dot(a, b) -> num {
+    kut_ten(a, "dot's first value")
+    kut_ten(b, "dot's second value")
     s := 0
     rep i in 0..len(a) { s <- s + a[i] * b[i] }
     ^ s
@@ -190,6 +211,7 @@ mem mm(a, b, n) {
 
 #: xs turned into shares that add up to 1 (the biggest value is taken off first, so exp never overflows)
 mem softmax(xs) {
+    kut_ten(xs, "softmax's value")
     out := []
     n := len(xs)
     on n == 0 { ^ out }
@@ -207,6 +229,8 @@ mem softmax(xs) {
 
 #: the mean squared difference of a and b
 mem mse(a, b) -> num {
+    kut_ten(a, "mse's first value")
+    kut_ten(b, "mse's second value")
     s := 0
     rep i in 0..len(a) {
         d := a[i] - b[i]
@@ -217,6 +241,8 @@ mem mse(a, b) -> num {
 
 #: the biggest difference between a[i] and b[i]
 mem maxerr(a, b) -> num {
+    kut_ten(a, "maxerr's first value")
+    kut_ten(b, "maxerr's second value")
     mx := 0
     rep i in 0..len(a) { mx <- max(mx, abs(a[i] - b[i])) }
     ^ mx
@@ -224,6 +250,8 @@ mem maxerr(a, b) -> num {
 
 #: KL(p || q): how much q loses when it stands in for p (both shares that add up to 1)
 mem kl(p, q) -> num {
+    kut_ten(p, "kl's first value")
+    kut_ten(q, "kl's second value")
     s := 0
     rep i in 0..len(p) {
         on p[i] > 0 { s <- s + p[i] * ln(p[i] / max(q[i], 1e-300)) }
@@ -267,6 +295,7 @@ mem kut_one_kind(xs) -> bool {
 #: xs in order, smallest first (numbers by size, texts by their bytes, numbers before texts);
 #: equal items keep their order
 mem sort(xs) {
+    kut_lst(xs, "sort")
     n := len(xs)
     on n < 2 { ^ xs }
     one := kut_one_kind(xs)
@@ -835,12 +864,32 @@ mem kut_m1(x: num, op: num) -> num {
     ^ sigmoid(x)
 }
 
+pro "tensor words stop in run's words" {
+    bach { sum("ab") } or e { ok e.msg == "sum's value should be a tensor but is str" }
+    bach { dot([1], {a: 1}) } or e { ok e.msg == "dot's second value should be a tensor but is kosh" }
+    bach { sort({a: 1}) } or e { ok e.msg == "sort needs a list or tensor, not kosh" }
+    bach { glue("ab", ",") } or e { ok e.msg == "glue needs a list or tensor, not str" }
+    ok sum([1, 2]) == 3 && glue(["a", 1], "-") == "a-1" && sort([2, 1]) == [1, 2]
+}
+
 pro "kut_map1 maps math words over tensors" {
     ok kut_map1([1, -2.5], 2) == [1, 2.5]
     ok kut_map1([4, 9], 1) == [2, 3]
     ok kut_map1(-2.5, 4) == -3
     ok len(kut_map1([], 3)) == 0
     ok kind(kut_map1([], 3)) == "tensor"
+}
+
+#: c[k] <- v when c is known only while running: a kosh's key, a list's or tensor's part, else a
+#: stop in xampl run's words
+mem kut_pput(c, k, v) {
+    kc := kind(c)
+    on kc == "kosh" { ^ kosh_put(c, "" + k, v) }
+    on kc != "tensor" && kc != "list" { dosh("cannot change a part of " + kc + " (only lists, tensors and koshes have parts)") }
+    on kc == "tensor" && kind(v) != "num" { dosh("a tensor's number should be a number but is " + kind(v)) }
+    xs := kut_list(c)
+    xs[k] <- v
+    ^ xs
 }
 
 #: a op b when one side is a tensor known only while running (op 1..5 is + - * / %): as in
