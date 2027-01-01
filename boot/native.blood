@@ -95,6 +95,8 @@ pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
         "num" => TN,
         "bool" => TB,
         "str" => TS,
+        // a tensor is a list of numbers (a list made as mixed is not one, in xampl run too)
+        "tensor" => TL + TN,
         _ => fail err(line, "type '$ty' is not available in native builds yet (use xampl run)"),
     }
 }
@@ -628,7 +630,7 @@ pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
     let ann: Vec<u8> = []
     for i in 0..ts.len() {
         let p = g.nodes[node.kids[i]].clone()
-        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, _ => TU }
+        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, "tensor" => TL + TN, _ => TU }
         ann.push(a)
         if refine(pts[i], ts[i]) == TCLASH {
             fits = false
@@ -3356,6 +3358,9 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         // box parameter is boxed
         let conv: Vec<bool> = []
         for i in 0..nargs {
+            // a list of mixed values for a tensor parameter: xampl run tells a tensor from a list
+            // made as mixed by how it was made, which a native build does not keep
+            if ts[i] == TL + TA && newp[i] == TL + TN { fail err(line, "a list of mixed values given for a tensor parameter is not native yet (use xampl run)") }
             let r = refine(newp[i], ts[i])
             conv.push(false)
             if r == TCLASH {

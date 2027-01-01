@@ -1,0 +1,20 @@
+# 89: the written type tensor in a native build: a list of numbers, however it was made (written,
+# pushed, zeros, randn, a memory's answer); a wrong kind stops in xampl run's words
+#! native
+#! out 6 3 0 5
+#! out [2, 4, 6] 12
+#! stop X0300
+mem total(t: tensor) -> num {
+    ^ sum(t)
+}
+mem twice(t: tensor) -> tensor {
+    out := []
+    rep x in t { out <- push(out, x * 2) }
+    ^ out
+}
+a := [1, 2, 3]
+b := []
+rep i in 0..3 { b <- push(b, i) }
+say(total(a), total(b), total(zeros(3)), len(randn(5, 1)))
+say(twice(a), total(twice(a)))
+say(total(val("3")))
