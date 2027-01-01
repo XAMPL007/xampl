@@ -1,0 +1,94 @@
+# std/path: file paths as text, written in Xampl itself (mend 5). `rem "std/path"`.
+# मार्ग (mārga): a path. Both / and \ are read as a folder mark; results use /.
+
+#: the position of the last / or \ in p, or -1
+mem path_last_mark(p: str) -> num {
+    i := len(p) - 1
+    rep i >= 0 {
+        c := ank(p, i)
+        on c == 47 || c == 92 { ^ i }
+        i <- i - 1
+    }
+    ^ -1
+}
+
+#: does p start at the root: /x, \x or a drive C:
+mem path_abs(p: str) -> bool {
+    on len(p) == 0 { ^ false }
+    c := ank(p, 0)
+    on c == 47 || c == 92 { ^ true }
+    ^ len(p) > 1 && ank(p, 1) == 58
+}
+
+#: b inside folder a (b itself when b starts at the root)
+mem path_join(a: str, b: str) -> str {
+    on a == "" || path_abs(b) { ^ b }
+    on b == "" { ^ a }
+    c := ank(a, len(a) - 1)
+    on c == 47 || c == 92 { ^ a + b }
+    ^ a + "/" + b
+}
+
+#: the last part of p: the file's name
+mem path_base(p: str) -> str {
+    ^ cut(p, path_last_mark(p) + 1, len(p))
+}
+
+#: everything before the last part: the folder ("" when there is none)
+mem path_dir(p: str) -> str {
+    k := path_last_mark(p)
+    on k < 0 { ^ "" }
+    on k == 0 { ^ cut(p, 0, 1) }
+    ^ cut(p, 0, k)
+}
+
+#: the ending of the file's name with its dot (".txt"), "" when there is none; a name that
+#: starts with its only dot (".gitignore") has no ending
+mem path_ext(p: str) -> str {
+    b := path_base(p)
+    i := len(b) - 1
+    rep i > 0 {
+        on ank(b, i) == 46 { ^ cut(b, i, len(b)) }
+        i <- i - 1
+    }
+    ^ ""
+}
+
+#: p with / for \, no empty or . parts, and each .. taking away the part before it (a .. at
+#: the start of a relative path stays)
+mem path_clean(p: str) -> str {
+    t := ""
+    rep i in 0..len(p) {
+        c := cut(p, i, i + 1)
+        on c == "\\" { t <- t + "/" } el { t <- t + c }
+    }
+    lead := ""
+    on starts(t, "/") { lead <- "/" }
+    out := []
+    rep part in split(t, "/") {
+        on part == "" || part == "." { } or part == ".." {
+            on len(out) > 0 && out[len(out) - 1] != ".." {
+                keep := []
+                rep j in 0..len(out) - 1 { keep <- push(keep, out[j]) }
+                out <- keep
+            } or lead == "" { out <- push(out, "..") }
+        } el { out <- push(out, part) }
+    }
+    r := lead + glue(out, "/")
+    on r == "" { ^ "." }
+    ^ r
+}
+
+pro "path words" {
+    ok path_join("a", "b.txt") == "a/b.txt"
+    ok path_join("a/", "b") == "a/b"
+    ok path_join("a", "/x") == "/x"
+    ok path_join("a", "C:/x") == "C:/x"
+    ok path_base("a/b/c.txt") == "c.txt" && path_base("c.txt") == "c.txt" && path_base("a\\d.md") == "d.md"
+    ok path_dir("a/b/c.txt") == "a/b" && path_dir("c.txt") == "" && path_dir("/c") == "/"
+    ok path_ext("a/b.tar.gz") == ".gz" && path_ext("a/.gitignore") == "" && path_ext("a/b") == ""
+    ok path_clean("a\\b/./c/../d") == "a/b/d"
+    ok path_clean("/a/../../b") == "/b"
+    ok path_clean("../x/./") == "../x"
+    ok path_clean("a/..") == "."
+}
