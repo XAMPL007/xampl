@@ -359,7 +359,7 @@ Measured on 65,536 heavy-tailed weights at 4.5 bits: chatur 19.5 dB, chatur~ 19.
 | `rep x in xs { }` | once for each item of a list, number of a tensor or character of a text |
 | `split lines trim find cut starts ends val` | text words (every file); `cut` never splits a letter (a cut point inside one moves back to its start) |
 | `ank(t, i)` | the byte at i as a number, -1 outside the text: the primitive the text words in `std/kut.xa` are written on |
-| `push sort glue seed rand` | list words (every file); `xs <- push(xs, v)` adds in place |
+| `push jod sort glue seed rand` | list words (every file); `xs <- push(xs, v)` adds in place; `jod(a, b)` (जोड़, join) a new list: the items of a, then of b |
 | `.rite` | a script file: the only kind that may use system words |
 | `cmd cmdin cmds` | run a program, run it in a folder, run many at once |
 | `xcheck xrun xtest` | check, run or test a file inside the script: no program start |

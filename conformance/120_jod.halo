@@ -1,0 +1,37 @@
+# 120: jod (जोड़, join) gives the items of a, then those of b, as a new list: numbers onto a tensor
+# stay a tensor, anything else makes a list; a value that is no list or tensor stops
+#! native
+#! out [1, 2, 3] [] ["a", 1, nil] [1, "b"] tensor list
+#! out [1, 2] [9, 2, 1, 2] 4
+#! out X0300 jod needs a list or tensor, not num
+#! out X0300 jod needs a list or tensor, not nil
+#! out [1, 1]
+#! out X0300 jod needs a list or tensor, not str
+#! out X0300 jod needs a list or tensor, not kosh
+#! out [0, 0, 1, 1, 2, 4, 3, 9, ... (10 values)] 40
+#! out [[1], {a: 1}, [2]]
+#! out [1, 2, 3, 5, 5, 7, 9]
+say(jod([1, 2], [3]), jod([], []), jod(["a"], [1, nil]), jod([1], ["b"]), kind(jod([1], [2])), kind(jod([1], ["x"])))
+xs := [1, 2]
+ys := jod(xs, xs)
+ys[0] <- 9
+say(xs, ys, len(ys))
+bach { say(jod(1, [2])) } or e { say(e.code, e.msg) }
+m := [nil, [1], "a", {k: 1}]
+rep i in 0..4 {
+    bach { say(jod(m[1], m[i])) } or e { say(e.code, e.msg) }
+}
+k := []
+rep i in 0..5 { k <- jod(k, [i, i * i]) }
+say(k, sum(k))
+say(jod([[1], {a: 1}], [[2]]))
+mem qs(xs) {
+    on len(xs) <= 1 { ^ xs }
+    lo := []
+    hi := []
+    rep i in 1..len(xs) {
+        on xs[i] < xs[0] { lo <- push(lo, xs[i]) } el { hi <- push(hi, xs[i]) }
+    }
+    ^ jod(jod(qs(lo), [xs[0]]), qs(hi))
+}
+say(qs([5, 3, 9, 1, 5, 7, 2]))

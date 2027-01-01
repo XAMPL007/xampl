@@ -118,7 +118,7 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                     "starts(M, \"a\")", "split(\"a,b\", M)", "has({k: 1}, M)", "drop(M, \"k\")",
                     "zeros(M)", "rand(M)", "M == [2, 1]", "M < 2", "-M", "M * M", "ank(M, 0)",
                     "str(M) + M", "json(M)", "val(M)", "unjson(M)", "uf(M)", "ug(M, 3)", "ug(M, M)",
-                    "uf(uf(M))", "ug(uf(M), [M])", "uf(3) + uf(M)", "len(str(M))"]
+                    "uf(uf(M))", "ug(uf(M), [M])", "uf(3) + uf(M)", "len(str(M))", "jod(M, [1])", "jod([1], M)", "jod(M, M)"]
                 w := glue(split(pick(ws), "M"), m)
                 out <- push(out, pad + "bach { say(" + w + ") } or e { say(e.code, e.msg) }")
             }

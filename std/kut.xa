@@ -1388,3 +1388,12 @@ mem kut_w32_err(k: num, x: num) -> num {
     dosh(ns[k] + "'s value should be a whole number, not " + x)
     ^ 0
 }
+
+#: jod (जोड़, join): the items of a, then those of b (all numbers onto a tensor stay a tensor)
+mem jod(a, b) {
+    kut_lst(a, "jod")
+    kut_lst(b, "jod")
+    xs := a
+    rep y in b { xs <- push(xs, y) }
+    ^ xs
+}

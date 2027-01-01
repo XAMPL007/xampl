@@ -371,6 +371,48 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
                 other => fail err(line, "push needs a list or tensor, not ${type_name(other)}"),
             }
         },
+        "jod" => {
+            // jod (जोड़, join): the items of a, then those of b, pushed one by one (so the kind
+            // is what those pushes give: all numbers onto a tensor stay a tensor)
+            need(args, 2, name, line)?
+            let acc = args[0].clone()
+            match acc.clone() {
+                .List(_) => {},
+                .Ten(_) => {},
+                other => fail err(line, "jod needs a list or tensor, not ${type_name(other)}"),
+            }
+            let items: Vec<Val> = match args[1].clone() {
+                .List(xs) => xs,
+                .Ten(t) => {
+                    let v: Vec<Val> = []
+                    for x in t.data { v.push(Val.Num(x)) }
+                    v
+                },
+                other => fail err(line, "jod needs a list or tensor, not ${type_name(other)}"),
+            }
+            match acc {
+                .Ten(t) => {
+                    let all = true
+                    for it in items { if !(it is .Num(_)) { all = false } }
+                    if all {
+                        let d = t.data.clone()
+                        for it in items { if it is .Num(x) { d.push(x) } }
+                        Val.Ten(Tensor { data: d, fmt: t.fmt.clone() })
+                    } else {
+                        let v: Vec<Val> = []
+                        for x in t.data { v.push(Val.Num(x)) }
+                        for it in items { v.push(it.clone()) }
+                        Val.List(v)
+                    }
+                },
+                .List(xs) => {
+                    let v = xs.clone()
+                    for it in items { v.push(it.clone()) }
+                    Val.List(v)
+                },
+                _ => Val.Nil,
+            }
+        },
         "sort" => {
             need(args, 1, name, line)?
             match args[0].clone() {
@@ -730,7 +772,7 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
 pub fn is_rite_word(name: str) -> bool {
     if is_sys_word(name) { return true }
     match name {
-        "split" | "lines" | "trim" | "find" | "cut" | "ank" | "starts" | "ends" | "val" | "push" | "sort" | "glue" | "seed" | "rand" | "guptbytes" | "keys" | "has" | "drop" | "dosh" | "json" | "unjson" | "low" | "mudra" => true,
+        "split" | "lines" | "trim" | "find" | "cut" | "ank" | "starts" | "ends" | "val" | "push" | "jod" | "sort" | "glue" | "seed" | "rand" | "guptbytes" | "keys" | "has" | "drop" | "dosh" | "json" | "unjson" | "low" | "mudra" => true,
         _ => false,
     }
 }
