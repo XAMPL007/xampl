@@ -69,6 +69,9 @@ pub fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Proce
     if a[0] == "speed" && a.len() >= 2 {
         return speed_cmd(a[1])?
     }
+    if a[0] == "pe" && a.len() >= 2 {
+        return pe_cmd(a[1])?
+    }
     if a[0] == "mudra" && a.len() >= 2 {
         return mudra_cmd(a)?
     }
@@ -347,6 +350,56 @@ pub fn mudra_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     }
     std.sys.Stdio.write_out(std.bytes.of_str("$seal does not match ${a[2]} ($want)\n"))?
     1
+}
+
+// xampl pe EXE: the armour of a Windows program (kavach S7): random addresses (ASLR, high entropy),
+// no running of data (NX), and no section that is both written and run. Prints one line each and
+// the sections; exit 1 when any is missing.
+pub fn pe_cmd(path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rb: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    let b: Vec<u8> = rb ?? []
+    if b.len() < 0x200 || b[0] != 0x4D || b[1] != 0x5A {
+        std.sys.Stdio.eprintln("pe: $path is not a Windows program")
+        return 2
+    }
+    let pe = le_at(b, 0x3C, 4)
+    if pe + 24 + 240 > b.len() || b[pe] != 0x50 || b[pe + 1] != 0x45 || le_at(b, pe + 24, 2) != 0x20B {
+        std.sys.Stdio.eprintln("pe: $path is not a 64-bit Windows program")
+        return 2
+    }
+    let nsec = le_at(b, pe + 6, 2)
+    let opt = le_at(b, pe + 20, 2)
+    let dll = le_at(b, pe + 24 + 70, 2)
+    let aslr = (dll & 0x40) != 0
+    let high = (dll & 0x20) != 0
+    let nx = (dll & 0x100) != 0
+    let out = "aslr ${yes_no(aslr)}\nhigh-entropy ${yes_no(high)}\nnx ${yes_no(nx)}\n"
+    let wx: u64 = 0
+    let sec = pe + 24 + opt
+    for i in 0..nsec {
+        let o = sec + 40 * i
+        if o + 40 > b.len() { break }
+        let name = ""
+        for j in 0..8 { if b[o + j] >= 33 && b[o + j] < 127 { name.push("${std.bytes.to_str([b[o + j]]) ?? ""}") } }
+        let ch = le_at(b, o + 36, 4)
+        let r = (ch & 0x40000000) != 0
+        let w = (ch & 0x80000000) != 0
+        let x = (ch & 0x20000000) != 0
+        if w && x { wx += 1 }
+        out.push("section $name ${if r { "r" } else { "-" }}${if w { "w" } else { "-" }}${if x { "x" } else { "-" }}\n")
+    }
+    out.push("written-and-run sections $wx\n")
+    std.sys.Stdio.write_out(std.bytes.of_str(out))?
+    if aslr && high && nx && wx == 0 { 0 } else { 1 }
+}
+
+pub fn yes_no(v: bool) -> str { if v { "yes" } else { "NO" } }
+
+// n bytes at i, little-endian
+pub fn le_at(b: Vec<u8>, i: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..n { if i + k < b.len() { v = v | (b[i + k].to_u64() << (8 * k)) } }
+    v
 }
 
 // xampl stack EXE MB: set how much stack a Windows program may grow to (the PE header's stack
