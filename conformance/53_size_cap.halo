@@ -1,0 +1,7 @@
+# 53: a tensor word asked for more than 100000000 values stops at once, natively too (kavach S1)
+#! native
+#! out 3
+#! stop X0700
+say(len(zeros(3)))
+n := 1e12
+say(len(zeros(n)))

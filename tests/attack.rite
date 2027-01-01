@@ -126,5 +126,9 @@ fwrite(g, "say(gupt(\"ab\"))\n")
 r <- cmd([x, g])
 check("gupt refuses texts under 4 bytes", "at least 4" in r[2])
 
-say("tests: " + (32 - fails) + " passed, " + fails + " failed")
+fwrite(f, "mem grow(n) {\n    out := []\n    rep i in 0..n { out <- push(out, \"abcdefgh\" + i) }\n    ^ out\n}\nsay(len(grow(3)))\n")
+r <- cmd([x, "build", f, "-o", "attack-out/grow.exe"])
+check("native: growing lists build (the malloc / realloc null checks are in)", r[0] == 0 && cmd(["attack-out/grow.exe"])[1] == "3\n")
+
+say("tests: " + (33 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
