@@ -4,6 +4,8 @@
 #   powmod  200 powmod on the secp256k1 prime             mem     peak MB of a native program making
 #                                                                 2M text values (a leak grows it)
 #   suite   the whole tools/test.rite run: what every junction's friction adds up to
+# Before any of it, every check of tests/attack.rite must pass (kavach): a faster engine that lets
+# an attack through fails the gate.
 # and compares with tools/gate.base. More than 15% slower (or bigger) than the base fails the gate:
 # slower code is not merged. `bin/xampl tools/gate.rite --save` writes the current numbers as the
 # new base. Times are measured by xampl itself around each program, without shell overhead.
@@ -56,6 +58,18 @@ on first[0] != 0 {
     say("gate: the 1M-line file has errors")
     bye(1)
 }
+
+# kavach (plan S9): a faster engine that lets an attack through is not merged. Every check of
+# tests/attack.rite must pass before any time is measured.
+ka := cmd([x, "tests/attack.rite"])
+kl := lines(trim(ka[1]))
+on ka[0] != 0 || len(kl) == 0 || !starts(kl[len(kl) - 1], "tests: ") || !ends(kl[len(kl) - 1], " 0 failed") {
+    say("gate: FAIL (kavach: tests/attack.rite does not pass)")
+    rep l in kl { on starts(l, "  FAIL") { say(l) } }
+    say(trim(ka[2]))
+    bye(1)
+}
+say("kavach   " + cut(kl[len(kl) - 1], 7, len(kl[len(kl) - 1])))
 
 #: the smallest of three numbers
 mem least(a: num, b: num, c: num) -> num { ^ min(a, min(b, c)) }
