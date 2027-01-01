@@ -247,6 +247,9 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
     }
+    if nd.kind == "bin" || nd.kind == "un" {
+        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar"] { out.insert(w.clone(), true) }
+    }
     if nd.kind == "bin" && nd.text == "in" {
         for w in ["kut_in", "kut_inr", "kut_intext", "kosh_has"] { out.insert(w.clone(), true) }
     }
@@ -2186,6 +2189,19 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
                 }
                 return TB
             }
+            if t == TL + TN {
+                // -xs: 0 - each item (as xampl run works it out)
+                let sx = new_slot(mut g)
+                movsd_store(mut g.a, 0, sx)
+                let sz = new_slot(mut g)
+                movsd_rd(mut g.a, 0, g.c_zero)
+                movsd_store(mut g.a, 0, sz)
+                let so = new_slot(mut g)
+                let off = rd_f64(mut g.a, 2.0)
+                movsd_rd(mut g.a, 0, off)
+                movsd_store(mut g.a, 0, so)
+                return call_mem(mut g, "kut_tnl", [TN, t, TN], [sz, sx, so], nd.line)?
+            }
             want(g, t, TN, "the value after -", nd.line)?
             movsd_rd(mut g.a, 1, g.c_sign)
             bs(mut g.a, [0x66, 0x0F, 0x57, 0xC1])
@@ -2347,6 +2363,19 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         drop_slot(mut g, TS, sa)
         drop_slot(mut g, TS, sb)
         return TS
+    }
+    // tensor math: number lists with numbers or with number lists of one size (std/kut.xa)
+    let tnum = TL + TN
+    let opc: f64 = if op == "+" { 1.0 } else if op == "-" { 2.0 } else if op == "*" { 3.0 } else if op == "/" { 4.0 } else if op == "%" { 5.0 } else { 0.0 }
+    if opc > 0.0 && (ta == tnum || tb == tnum) && (ta == tnum || ta == TN) && (tb == tnum || tb == TN) {
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        let so = new_slot(mut g)
+        let off = rd_f64(mut g.a, opc)
+        movsd_rd(mut g.a, 0, off)
+        movsd_store(mut g.a, 0, so)
+        let w = if ta == tnum && tb == tnum { "kut_tll" } else if ta == tnum { "kut_tln" } else { "kut_tnl" }
+        return call_mem(mut g, w, [ta, tb, TN], [sa, sb, so], line)?
     }
     if is_list(ta) || is_list(tb) {
         if g.last { fail err(line, "'$op' on lists (tensor math, comparing lists) is not native yet: use xampl run") }
