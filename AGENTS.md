@@ -99,6 +99,7 @@ pro "area works" {
 - No semicolons needed. No classes.
 - Seals: every native exe carries a seal (`mudra`) of its source; `xampl mudra EXE` prints it,
   `xampl mudra EXE FILE` says whether FILE (and its modules) is what it was built from.
+  `xampl pe EXE` shows its armour: ASLR, high-entropy addresses, NX, no written-and-run section.
 - Modules: `rem "std/nn"` at the top loads `std/nn.xampl` (searched next to the file, in parent
   folders, in `XAMPL_HOME`, then the current folder). Only its memories and top-level values come in.
   The path stays inside the project: no `..`, drive letter, leading `/` or `\` (else X0007).
