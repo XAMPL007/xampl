@@ -98,6 +98,24 @@ pub fn junction_of(name: str) -> str {
     }
 }
 
+// sun: read what is there now from the keyboard or pipe into e.inbuf (the end is marked)
+pub fn sun_fill(mut e: Env) needs { std.sys.Stdio } {
+    let b = std.bytes.Bytes.new()
+    let got = std.sys.Stdio.read_in(mut b) catch { _ => 0 }
+    if got == 0 { e.ineof = true; return }
+    for i in 0..got { e.inbuf.push(b.byte(i)) }
+}
+
+// sun: the first k bytes of e.inbuf as text; they and skip more bytes leave the buffer
+pub fn sun_take(mut e: Env, k: u64, skip: u64) -> str {
+    let head: Vec<u8> = []
+    for i in 0..k { head.push(e.inbuf[i]) }
+    let rest: Vec<u8> = []
+    for i in k + skip..e.inbuf.len() { rest.push(e.inbuf[i]) }
+    e.inbuf = rest
+    std.bytes.to_str(head) ?? ""
+}
+
 // ---------------------------------------------------------------- kavach guard
 // guard(dirs, progs, net): from here on the script's file words reach only inside dirs, cmd runs
 // only progs (by name, like "git", or a full path) and the network words work only when net is
@@ -508,7 +526,12 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             let t0 = std.perf.now_ns()
             let run = cached_check(p, true)
             let errs = ""
-            for x in run.errs { errs.push("error ${x.code}: ${err_text(x, run.files)}\n") }
+            for x in run.errs {
+                // the column, as xampl check prints it (where the quoted name stands)
+                let y = x.clone()
+                y.line = with_col(x.line, x.msg, run.files)
+                errs.push("error ${y.code}: ${err_text(y, run.files)}\n")
+            }
             let code = if run.errs.len() == 0 { 0.0 } else { 1.0 }
             Val.List([Val.Num(code), Val.Text(""), Val.Text(errs), ms_since(t0)])
         },
@@ -633,17 +656,27 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             Val.List([Val.Num(w.ns.to_f64() / 1000000000.0), Val.Num(z.to_f64())])
         },
         "sun" => {
-            // सुन: one line from the keyboard or a pipe (without its line break), nil at the end
-            need(args, 0, name, line)?
-            while !e.inbuf.contains("\n") && !e.ineof {
-                let b = std.bytes.Bytes.new()
-                let n = std.sys.Stdio.read_in(mut b) catch { _ => 0 }
-                if n == 0 { e.ineof = true } else { e.inbuf.push(b.to_str() catch { _ => "" }) }
+            // सुन: one line from the keyboard or a pipe (without its line break), nil at the end;
+            // sun(n): exactly the next n bytes (fewer only at the end), for framed messages. The
+            // bytes wait whole, so a letter split between two reads is never lost.
+            if args.len() == 1 {
+                let want = as_num(args[0].clone(), "sun's byte count", line)?
+                if want < 0.0 || want > 67108864.0 { fail err(line, "sun: the byte count must be 0..67108864") }
+                let n = want.to_u64()
+                while e.inbuf.len() < n && !e.ineof { sun_fill(mut e) }
+                let k = std.num.min(n, e.inbuf.len())
+                return Val.Text(sun_take(mut e, k, 0))
             }
-            if e.inbuf == "" && e.ineof { return Val.Nil }
-            let k: u64 = std.text.find(e.inbuf, "\n") catch { _ => e.inbuf.len() }
-            let l = e.inbuf[0..k].clone()
-            e.inbuf = if k < e.inbuf.len() { e.inbuf[k + 1..e.inbuf.len()].clone() } else { "" }
+            need(args, 0, name, line)?
+            let at: u64 = 0
+            loop {
+                while at < e.inbuf.len() && e.inbuf[at] != 10u8 { at += 1 }
+                if at < e.inbuf.len() || e.ineof { break }
+                sun_fill(mut e)
+            }
+            if e.inbuf.len() == 0 && e.ineof { return Val.Nil }
+            let skip: u64 = if at < e.inbuf.len() { 1 } else { 0 }
+            let l = sun_take(mut e, at, skip)
             let t = std.text.strip_suffix(l, "\r") catch { _ => l.clone() }
             Val.Text(t)
         },
