@@ -148,13 +148,15 @@ pub struct Front {
     sut_guard: u64,
     line0: u64,
     nlines: u64,
+    // how deep the reader is inside expressions and blocks (kavach: a hostile file can't overflow the stack)
+    deep: u64,
 }
 
 pub fn new_front(move src: Vec<u8>, file: u64) -> Front {
     let f = Front { src, file, tk: [], ts: [], te: [], tline: [], tid: [],
                     arena: [], noff: [], nlen: [], htab: Vec.filled(4096, 0u64),
                     nk: [], na: [], nb: [], nc: [], nx: [], nl: [], note_node: [], note_tok: [], kids: [], nums: [],
-                    pos: 0, errs: [], top: [], top_off: [], off0: 0, sut_guard: NO, stack: [], line0: 0, nlines: 0 }
+                    pos: 0, errs: [], top: [], top_off: [], off0: 0, sut_guard: NO, stack: [], line0: 0, nlines: 0, deep: 0 }
     // built-in names get the first ids, in this order (see builtin_arity in fcheck.blood)
     for nm in builtin_names() {
         let b = std.bytes.of_str(nm)
@@ -630,6 +632,14 @@ pub fn sut_only(f: Front) -> u64 fails { XErr } {
 }
 
 pub fn block_f(mut f: Front) -> u64 fails { XErr } {
+    if f.deep >= DEEP_MAX { fail err(cpos(f), "nested too deep (more than $DEEP_MAX levels)") }
+    f.deep += 1
+    let r = try block_in(mut f)
+    f.deep -= 1
+    r?
+}
+
+pub fn block_in(mut f: Front) -> u64 fails { XErr } {
     let line = cline(f)
     expect_k(mut f, K_LB)?
     let mark = f.stack.len()
@@ -865,13 +875,30 @@ pub fn prec_k(k: u8) -> u64 {
     0
 }
 
+// the reader goes at most this deep into expressions and blocks
+pub const DEEP_MAX: u64 = 400
+// a chain a + b + c ... makes a tree as deep as it is long: every walker (check, run, build) goes
+// down it, so it is held under what they can take (they take 3000)
+pub const CHAIN_MAX: u64 = 2500
+
 pub fn expr_f(mut f: Front, min: u64) -> u64 fails { XErr } {
+    if f.deep >= DEEP_MAX { fail err(cpos(f), "nested too deep (more than $DEEP_MAX levels)") }
+    f.deep += 1
+    let r = try expr_in(mut f, min)
+    f.deep -= 1
+    r?
+}
+
+pub fn expr_in(mut f: Front, min: u64) -> u64 fails { XErr } {
     let left = unary_f(mut f)?
+    let chain = f.deep
     loop (left: u64 = left) {
         let k = cur(f)
         let pr = prec_k(k)
         if pr == 0 || pr <= min { break left }
         let line = cline(f)
+        chain += 1
+        if chain > CHAIN_MAX { fail err(cpos(f), "an expression nested too deep (more than $CHAIN_MAX levels): split it") }
         f.pos += 1
         let right = if k == K_IN { range_f(mut f)? } else { expr_f(mut f, pr)? }
         continue(node2(mut f, N_BIN, k.to_u64(), 0, left, right, line))
@@ -893,8 +920,11 @@ pub fn unary_f(mut f: Front) -> u64 fails { XErr } {
     if k == K_MINUS || k == K_NOT {
         let line = cline(f)
         f.pos += 1
-        let v = unary_f(mut f)?
-        return node1(mut f, N_UN, k.to_u64(), 0, v, line)
+        if f.deep >= DEEP_MAX { fail err(cpos(f), "nested too deep (more than $DEEP_MAX levels)") }
+        f.deep += 1
+        let v = try unary_f(mut f)
+        f.deep -= 1
+        return node1(mut f, N_UN, k.to_u64(), 0, v?, line)
     }
     let base = primary_f(mut f)?
     loop (base: u64 = base) {

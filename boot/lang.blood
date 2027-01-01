@@ -56,6 +56,7 @@ pub fn code_for(msg: str) -> str {
     if msg.contains("cannot read") { return "X0005" }
     if msg.contains("cannot find module") { return "X0006" }
     if msg.contains("block never closed") { return "X0102" }
+    if msg.contains("nested too deep (more than") { return "X0107" }
     if msg.contains("needs a name in quotes") || msg.contains("needs a module path") { return "X0103" }
     if msg.contains("must be defined at the top level, not inside") { return "X0104" }
     if msg.contains("can be changed with <-") { return "X0106" }
