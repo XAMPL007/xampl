@@ -813,6 +813,36 @@ pro "kut_neg negates each item" {
     ok len(kut_neg([])) == 0
 }
 
+#: a one-value math word (op 1..11: sqrt abs floor round exp ln log2 sin cos tanh sigmoid) on a
+#: number or on each number of a tensor, as xampl run; anything else stops in run's words
+mem kut_map1(v, op: num) {
+    k := kind(v)
+    on k == "num" { ^ kut_m1(v, op) }
+    on k != "tensor" {
+        nm := ["sqrt", "abs", "floor", "round", "exp", "ln", "log2", "sin", "cos", "tanh", "sigmoid"]
+        dosh(nm[op - 1] + " needs a number or tensor, not " + k)
+    }
+    out := []
+    rep x in v { out <- push(out, kut_m1(x, op)) }
+    ^ out
+}
+
+#: one number by math word op (as kut_map1)
+mem kut_m1(x: num, op: num) -> num {
+    on op == 1 { ^ sqrt(x) } or op == 2 { ^ abs(x) } or op == 3 { ^ floor(x) } or op == 4 { ^ round(x) }
+    or op == 5 { ^ exp(x) } or op == 6 { ^ ln(x) } or op == 7 { ^ log2(x) } or op == 8 { ^ sin(x) }
+    or op == 9 { ^ cos(x) } or op == 10 { ^ tanh(x) }
+    ^ sigmoid(x)
+}
+
+pro "kut_map1 maps math words over tensors" {
+    ok kut_map1([1, -2.5], 2) == [1, 2.5]
+    ok kut_map1([4, 9], 1) == [2, 3]
+    ok kut_map1(-2.5, 4) == -3
+    ok len(kut_map1([], 3)) == 0
+    ok kind(kut_map1([], 3)) == "tensor"
+}
+
 #: a op b when one side is a tensor known only while running (op 1..5 is + - * / %): as in
 #: xampl run, numbers and tensors mix; anything else stops, the left side looked at first
 mem kut_bar(a, b, op: num) {
@@ -820,10 +850,21 @@ mem kut_bar(a, b, op: num) {
     kb := kind(b)
     on ka != "num" && ka != "tensor" { dosh("cannot use " + cut("+-*/%", op - 1, op) + " on " + ka) }
     on kb != "num" && kb != "tensor" { dosh("cannot use " + cut("+-*/%", op - 1, op) + " on " + ka + " and " + kb) }
-    on ka == "tensor" && kb == "tensor" { ^ kut_tll(kut_list(a), kut_list(b), op) }
-    on ka == "tensor" { ^ kut_tln(kut_list(a), b * 1, op) }
-    ^ kut_tnl(a * 1, kut_list(b), op)
+    on ka == "tensor" && kb == "tensor" { ^ kut_tll(kut_nums(a), kut_nums(b), op) }
+    on ka == "tensor" { ^ kut_tln(kut_nums(a), b * 1, op) }
+    ^ kut_tnl(a * 1, kut_nums(b), op)
 }
+
+#: a tensor known only while running as a number list (so the tensor words get one kind of list
+#: from every caller)
+mem kut_nums(v) {
+    out := []
+    rep x in v { out <- push(out, kut_numv(x)) }
+    ^ out
+}
+
+#: a number held in a box, as a plain number
+mem kut_numv(x: num) -> num { ^ x }
 
 pro "kut_bar mixes numbers and tensors" {
     ok kut_bar([1, 2], 1, 1) == [2, 3]

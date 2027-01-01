@@ -303,12 +303,13 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     if nd.kind == "bach" { out.insert("kut_code", true) }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     if nd.kind == "var" && (nd.text == "and32" || nd.text == "or32" || nd.text == "xor32" || nd.text == "shl32" || nd.text == "shr32" || nd.text == "rotr32" || nd.text == "not32") { out.insert("kut_w32_err", true) }
+    if nd.kind == "var" && math1_code(nd.text) > 0.0 { out.insert("kut_map1", true); out.insert("kut_m1", true) }
     if nd.kind == "index" {
         out.insert("kut_part", true)
         out.insert("kosh_get", true)
     }
     if nd.kind == "bin" || nd.kind == "un" {
-        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar", "kut_neg", "kut_bar"] { out.insert(w.clone(), true) }
+        for w in ["kut_tln", "kut_tnl", "kut_tll", "kut_ar", "kut_neg", "kut_bar", "kut_nums", "kut_numv"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "bin" && nd.text == "in" {
         for w in ["kut_in", "kut_inr", "kut_intext", "kosh_has"] { out.insert(w.clone(), true) }
@@ -2468,9 +2469,36 @@ pub fn lead_words(g: Gen, n: u64) -> str {
 // the value in xmm0 of kind t made a number for word what, as xampl run says it: a box is opened
 // (or stops "what should be a number but is K"), a sure other kind stops there when run
 pub fn num_arg_run(mut g: Gen, t: u8, what: str, line: u64) {
-    if t == TN || t == TU { return }
-    if t == TA { coerce_words(mut g, TN, "$what should be a number but is %s", 1024, line); return }
-    emit_fail(mut g, line, rd_str(mut g.a, "$what should be a number but is ${run_kind(t)}"), "X0300")
+    arg_run(mut g, t, TN, what, line)
+}
+
+// the same for a number (TN) or a text (TS): "what should be text but is K"
+pub fn arg_run(mut g: Gen, t: u8, need: u8, what: str, line: u64) {
+    if t == need || t == TU { return }
+    let fmt = if need == TS { "$what should be text but is %s" } else { "$what should be a number but is %s" }
+    if t == TA { coerce_words(mut g, need, fmt, 1024, line); return }
+    emit_fail(mut g, line, rd_str(mut g.a, fmt.replace("%s", run_kind(t))), "X0300")
+}
+
+// the op number of a one-value math word for std/kut.xa kut_map1 (0: not one)
+pub fn map1_call(mut g: Gen, t0: u8, name: str, sv: i64, line: u64) -> u8 fails { XErr } {
+    let so = new_slot(mut g)
+    movsd_rd(mut g.a, 0, rd_f64(mut g.a, math1_code(name)))
+    movsd_store(mut g.a, 0, so)
+    let tr = call_mem(mut g, "kut_map1", [t0, TN], [sv, so], line)?
+    if t0 == TL + TN {
+        coerce(mut g, tr, TL + TN, "", line)
+        return TL + TN
+    }
+    coerce(mut g, tr, TA, "", line)
+    TA
+}
+
+pub fn math1_code(n: str) -> f64 {
+    match n {
+        "sqrt" => 1.0, "abs" => 2.0, "floor" => 3.0, "round" => 4.0, "exp" => 5.0, "ln" => 6.0,
+        "log2" => 7.0, "sin" => 8.0, "cos" => 9.0, "tanh" => 10.0, "sigmoid" => 11.0, _ => 0.0,
+    }
 }
 
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64, code: str) {
@@ -3780,6 +3808,10 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_store(mut g.a, 0, s)
             slots.push(s)
         }
+        // a one-value math word from std/kut.xa (exp ln ...) on a tensor or a box: kut_map1
+        if nargs == 1 && math1_code(name) > 0.0 && ts[0] != TN && ts[0] != TU && g.kut_file != 0 && file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line) == g.kut_file {
+            return map1_call(mut g, ts[0], name, slots[0], line)?
+        }
         // pow from std/kut.xa: its values are looked at in xampl run's words first
         if name == "pow" && nargs == 2 && g.kut_file != 0 && file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line) == g.kut_file {
             for i in 0..2 {
@@ -4147,12 +4179,17 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                 }
             }
             let tt = gen_expr(mut g, nd.kids[1])?
-            want(g, tt, TS, "ank's text", line)?
             let st = new_slot(mut g)
             movsd_store(mut g.a, 0, st)
             let ti = gen_expr(mut g, nd.kids[2])?
-            want(g, ti, TN, "ank's index", line)?
             let si = new_slot(mut g)
+            // both worked out, then looked at in order in run's words (a box is opened)
+            movsd_store(mut g.a, 0, si)
+            movsd_load(mut g.a, 0, st)
+            arg_run(mut g, tt, TS, "ank's text", line)
+            movsd_store(mut g.a, 0, st)
+            movsd_load(mut g.a, 0, si)
+            arg_run(mut g, ti, TN, "ank's index", line)
             let l_bad = new_label(mut g.a)
             let l_done = new_label(mut g.a)
             bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
@@ -4176,12 +4213,19 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         "cut" => {
             need_n(nargs, 3, name, line)?
             let slots: Vec<i64> = []
+            let cts: Vec<u8> = []
             for i in 0..3 {
                 let t = gen_expr(mut g, nd.kids[i + 1])?
-                want(g, t, if i == 0 { TS } else { TN }, if i == 0 { "cut's text" } else if i == 1 { "cut's start" } else { "cut's end" }, line)?
                 let sl = new_slot(mut g)
                 movsd_store(mut g.a, 0, sl)
                 slots.push(sl)
+                cts.push(t)
+            }
+            // all three worked out, then looked at in order in run's words (a box is opened)
+            for i in 0..3 {
+                movsd_load(mut g.a, 0, slots[i])
+                arg_run(mut g, cts[i], if i == 0 { TS } else { TN }, if i == 0 { "cut's text" } else if i == 1 { "cut's start" } else { "cut's end" }, line)
+                movsd_store(mut g.a, 0, slots[i])
             }
             for i in 0..3 {
                 movsd_load(mut g.a, 0, slots[i])
@@ -4375,9 +4419,14 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
         "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh" | "sigmoid" => {
             need_n(nargs, 1, name, line)?
             let t0 = gen_expr(mut g, nd.kids[1])?
-            // a box: its number, or xampl run's words ("floor needs a number or tensor, not str")
-            if t0 == TA { coerce_words(mut g, TN, "$name needs a number or tensor, not %s", 1024, line) }
-            let t = if t0 == TA { TN } else { t0 }
+            // a tensor, a box or another kind: std/kut.xa kut_map1 (each number; a box gives a
+            // box; else xampl run's words, "floor needs a number or tensor, not str")
+            if t0 != TN && t0 != TU {
+                let sv = new_slot(mut g)
+                movsd_store(mut g.a, 0, sv)
+                return map1_call(mut g, t0, name, sv, line)?
+            }
+            let t = t0
             want(g, t, TN, "$name's value", line)?
             match name {
                 "sqrt" => sse_rr(mut g.a, 0xF2, 0x51, 0, 0),

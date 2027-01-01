@@ -1,0 +1,25 @@
+# 111: the one-value math words take a tensor natively (each number, std/kut.xa kut_map1), a box
+# too; cut and ank open a box; every stop in xampl run's words; a boxed tensor with a number
+# builds beside sure tensor math (kut_bar hands the tensor words number lists)
+#! native
+#! out [1, 2] [1, -2] [3, -3, 1] [2, 1.4142135623730951]
+#! out [1, 2.718281828459045] [3, 1.584962500721156] [0] [0.46211715726000974] [0.5]
+#! out [2, 3] [3, 4] [0.22313016014842982, 1.2840254166877414] 1 -3 tensor
+#! out a 98
+#! out X0300 abs needs a number or tensor, not str
+#! out X0300 exp needs a number or tensor, not nil
+#! out X0300 cut's text should be text but is num
+#! out X0300 cut's start should be a number but is str
+#! out X0300 ank's text should be text but is bool
+#! out [2, 4] [4, 6] [1, 0] [3, 4]
+xs := [1, "ab", true, nil, [2, 3], -2.5, [-1.5, 0.25]]
+say(abs([1, -2]), floor([1.5, -1.5]), round([2.5, -2.5, 0.5]), sqrt([4, 2]))
+say(exp([0, 1]), log2([8, 3]), sin([0]), tanh([0.5]), sigmoid([0]))
+say(abs(xs[4]), floor(xs[4] * 1.5), exp(xs[6]), abs(xs[0]), floor(xs[5]), kind(abs([])))
+say(cut(xs[1], 0, 1), ank(xs[1], xs[0]))
+bach { say(abs(xs[1])) } or e { say(e.code, e.msg) }
+bach { say(exp(xs[3])) } or e { say(e.code, e.msg) }
+bach { say(cut(xs[0], 0, 1)) } or e { say(e.code, e.msg) }
+bach { say(cut("abc", xs[1], 1)) } or e { say(e.code, e.msg) }
+bach { say(ank(xs[2], 0)) } or e { say(e.code, e.msg) }
+say([1, 2] * 2, xs[4] * 2, 3 - xs[4], [1, 1] + xs[4])

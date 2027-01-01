@@ -181,7 +181,7 @@ digits as `xampl run`) and the kosh words. They stand on a few primitives: `ank(
 i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kosh_raw kosh_mk kut_kind kut_list
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` (and `s <- s + a + b + ...`) adds onto s in place when no other name shares it.
-Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`; so is `xs == ys`. Not yet native (use
+Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`, the one-value math words on a tensor (`abs(xs)`, `exp(xs)`); so is `xs == ys`. Not yet native (use
 `xampl run`): ordering lists (`<`), quantization, `u256`, `kot`, `mudra`, and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
 
