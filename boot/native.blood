@@ -756,7 +756,8 @@ pub fn collect_locals(g: Gen, n: u64, mut out: Map<str, bool>) {
 pub fn is_pure_builtin(name: str) -> bool {
     match name {
         "sqrt" | "abs" | "floor" | "round" | "exp" | "ln" | "log2" | "sin" | "cos" | "tanh"
-        | "sigmoid" | "pow" | "min" | "max" => true,
+        | "sigmoid" | "pow" | "min" | "max" | "and32" | "or32" | "xor32" | "not32" | "shl32" | "shr32"
+        | "rotr32" => true,
         _ => false,
     }
 }
@@ -2141,6 +2142,25 @@ pub fn text_of_cstr(mut g: Gen, d: i64) {
     rbp_op(mut g.a, [0x48, 0x8B], 2, d)
     call_imp(mut g.a, I_STRCPY)
     movsd_load(mut g.a, 0, st)
+}
+
+// the number in xmm0 as a 32-bit word in eax (rax's top half 0): a whole number up to 2^53 is
+// taken mod 2^32 (its low 32 bits); anything else stops as xampl run does
+pub fn to_word32(mut g: Gen, name: str, line: u64) {
+    let l_bad = new_label(mut g.a)
+    let l_ok = new_label(mut g.a)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l_bad)
+    jcc(mut g.a, 5, l_bad)
+    bs(mut g.a, [0x48, 0xB9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0x00, 0x48, 0x39, 0xC8])
+    jcc(mut g.a, 0xF, l_bad)
+    bs(mut g.a, [0x48, 0xF7, 0xD9, 0x48, 0x39, 0xC8])
+    jcc(mut g.a, 0xC, l_bad)
+    jmp(mut g.a, l_ok)
+    place(mut g.a, l_bad)
+    emit_fail(mut g, line, rd_str(mut g.a, "$name's value should be a whole number"), "X0300")
+    place(mut g.a, l_ok)
+    bs(mut g.a, [0x89, 0xC0])
 }
 
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64, code: str) {
@@ -3545,6 +3565,52 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                     sse_rr(mut g.a, 0xF2, 0x5E, 0, 1)
                 },
             }
+            TN
+        },
+        "and32" | "or32" | "xor32" | "shl32" | "shr32" | "rotr32" | "not32" => {
+            // 32-bit words: both values worked out first, then each checked, as xampl run does
+            let two = name != "not32"
+            need_n(nargs, if two { 2 } else { 1 }, name, line)?
+            let ta = gen_expr(mut g, nd.kids[1])?
+            want(g, ta, TN, "$name's value", line)?
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            if !two {
+                to_word32(mut g, name, line)
+                bs(mut g.a, [0x35, 0xFF, 0xFF, 0xFF, 0xFF, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+                return TN
+            }
+            let tb = gen_expr(mut g, nd.kids[2])?
+            want(g, tb, TN, "$name's second value", line)?
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            movsd_load(mut g.a, 0, sa)
+            to_word32(mut g, name, line)
+            rbp_op(mut g.a, [0x48, 0x89], 0, sa)
+            movsd_load(mut g.a, 0, sb)
+            if name == "and32" || name == "or32" || name == "xor32" {
+                to_word32(mut g, name, line)
+                bs(mut g.a, [0x48, 0x89, 0xC1])
+                rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+                bs(mut g.a, [0x48, if name == "and32" { 0x21 } else if name == "or32" { 0x09 } else { 0x31 }, 0xC8])
+            } else {
+                // the bit count: a whole number 0..32
+                let l_bad = new_label(mut g.a)
+                let l_ok = new_label(mut g.a)
+                bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8, 0xF2, 0x48, 0x0F, 0x2A, 0xC9, 0x66, 0x0F, 0x2E, 0xC1])
+                jcc(mut g.a, 0xA, l_bad)
+                jcc(mut g.a, 5, l_bad)
+                bs(mut g.a, [0x48, 0x83, 0xF9, 0x20])
+                jcc(mut g.a, 7, l_bad)
+                jmp(mut g.a, l_ok)
+                place(mut g.a, l_bad)
+                emit_fail(mut g, line, rd_str(mut g.a, "$name's bit count should be a whole number 0..32"), "X0300")
+                place(mut g.a, l_ok)
+                rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+                bs(mut g.a, if name == "shl32" { [0x48, 0xD3, 0xE0] } else if name == "shr32" { [0x48, 0xD3, 0xE8] } else { [0x90, 0xD3, 0xC8] })
+            }
+            // keep the low 32 bits, as a number
+            bs(mut g.a, [0x89, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
             TN
         },
         "pow" | "min" | "max" => {

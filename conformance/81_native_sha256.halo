@@ -1,0 +1,15 @@
+# 81: std/sha256 gives the standard answers in a native build too (the 32-bit words are native)
+#! native
+#! out e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+#! out ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+#! out 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
+#! out b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a
+#! out 4294967294 2147483648 15
+rem "std/sha256"
+say(sha256(""))
+say(sha256("abc"))
+say(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+a := ""
+rep i in 0..56 { a <- a + "a" }
+say(sha256(a))
+say(not32(1), rotr32(1, 1), shr32(-1, 28))
