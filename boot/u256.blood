@@ -164,6 +164,14 @@ pub fn udivmod(x: U256, m: U256) -> (U256, U256) {
         return (ufrom(q), u64_to(rem))
     }
     if ucmp(x, m) < 0 { return (uz(), x.clone()) }
+    // a word of quotient at a time (the bit loop below stays as the reference the tests check)
+    let (qw, r) = udiv_words([x.a, x.b, x.c, x.d, 0, 0, 0, 0], m)
+    (ufrom(qw), r)
+}
+
+// x / m a bit at a time: the reference udiv_words is tested against
+pub fn udivmod_slow(x: U256, m: U256) -> (U256, U256) {
+    if ucmp(x, m) < 0 { return (uz(), x.clone()) }
     let shift = ublen(x) - ublen(m)
     let d = ushl(m, shift)
     let q = uz()
@@ -273,22 +281,30 @@ pub fn ureduce(p: Vec<u64>, m: U256) -> U256 {
 // the 512-bit number p mod m, a word (64 bits) of quotient at a time: long division as on paper,
 // each quotient word guessed from the top two words of what is left over the top word of m and
 // put right at most twice (Knuth's D); m > 0. ureduce_slow did one bit at a time, 512 steps
-@overflow(wrap)
 pub fn ureduce_words(p: Vec<u64>, m: U256) -> U256 {
+    let (_, r) = udiv_words(p, m)
+    r
+}
+
+// p (8 words) / m: the quotient's low 8 words and the remainder; m > 0
+@overflow(wrap)
+pub fn udiv_words(p: Vec<u64>, m: U256) -> (Vec<u64>, U256) {
+    let qw: Vec<u64> = Vec.filled(8, 0u64)
     let mw = uwords(m)
     let n: u64 = 4
     while n > 0 && mw[n - 1] == 0 { n -= 1 }
-    if n == 0 { return uz() }
+    if n == 0 { return (qw, uz()) }
     if n == 1 {
         let rem: u64 = 0
         let i: u64 = 8
         while i > 0 {
             i -= 1
             let r: Option<(u64, u64)> = try std.u64.div_rem_wide(std.u64.Wide { hi: rem, lo: p[i] }, mw[0])
-            let (_, rr) = r ?? (0u64, 0u64)
+            let (qq, rr) = r ?? (0u64, 0u64)
+            qw[i] = qq
             rem = rr
         }
-        return u64_to(rem)
+        return (qw, u64_to(rem))
     }
     // put m's top bit at the top of its word; p moves the same (9 words)
     let s = std.u64.leading_zeros(mw[n - 1])
@@ -361,14 +377,16 @@ pub fn ureduce_words(p: Vec<u64>, m: U256) -> U256 {
                 c2 = k3
             }
             u[j + n] = u[j + n] + c2
+            qh -= 1
         }
+        if j < 8 { qw[j] = qh }
     }
     // the remainder is u[0..n], moved back down by s
     let r: Vec<u64> = Vec.filled(4, 0u64)
     for i in 0..n {
         r[i] = if s == 0 { u[i] } else { (u[i] >> s) | (u[i + 1] << (64 - s)) }
     }
-    ufrom(r)
+    (qw, ufrom(r))
 }
 
 // (x * y) % m, exact
@@ -672,5 +690,10 @@ test "ureduce_words gives ureduce_slow's remainder: 1- to 4-word moduli, hard wo
         if mw[n - 1] == 0 { mw[n - 1] = 1 + (c % 5) }
         let m = ufrom(mw)
         assert ucmp(ureduce_words(p, m), ureduce_slow(p, m)) == 0
+        // and 256-bit division: quotient and remainder as the bit loop gives them
+        let x = ufrom([p[0], p[1], p[2], p[3]])
+        let (q1, r1) = udivmod(x, m)
+        let (q2, r2) = udivmod_slow(x, m)
+        assert ucmp(q1, q2) == 0 && ucmp(r1, r2) == 0
     }
 }
