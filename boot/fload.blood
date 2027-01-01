@@ -137,6 +137,9 @@ pub fn conv(f: Front, b: [u8], n: u64, mut out: Vec<Node>) -> u64 {
     for i in 0..f.nb[n].to_u64() { ks.push(conv(f, b, kid(f, n, i), mut out)) }
     let k = f.nk[n]
     let line = (f.nl[n].to_u64() | (f.file << 32)) + f.line0
+    // an operator or sign keeps its column, so a stop on it (1 / 0, nil + 1) points there
+    let k0 = f.nk[n]
+    if k0 == N_BIN || k0 == N_UN { line = line | (f.nx[n].to_u64() << 48) }
     let nd = Node { kind: "", text: "", ty: "", num: 0.0, kids: ks, line }
     if k == N_BLOCK { nd.kind = "block" }
     else if k == N_KEEP { nd.kind = "let"; nd.text = name_of(f, f.nc[n].to_u64()); nd.ty = type_text(f, f.nx[n].to_u64()) }

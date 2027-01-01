@@ -20,7 +20,7 @@ r <- cmd([x, "run", "--interp", f])
 check("run: a stop has its column", "line 5, col 9:" in r[2])
 fwrite(f, "say(1 / 0)\n")
 r <- cmd([x, "run", "--interp", f])
-check("no quoted name: no column", "line 1: division" in r[2])
+check("run: a stop on an operator has the operator's column", "line 1, col 7: division" in r[2])
 fwrite(f, "mem k() {\n    y := nil\n    say(1 + 2 + y * 3, \"é\" - 1)\n}\nk()\n")
 r <- cmd([x, "check", "--json", f])
 e <- unjson(r[1]).errors

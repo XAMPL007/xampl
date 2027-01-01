@@ -1,0 +1,14 @@
+# 101: + - * / % on a value that is not a number stop natively with xampl run's words and code:
+# the left side is looked at first ("cannot use % on nil"), then the right ("... on num and nil");
+# the stop points at the operator's column
+#! native
+#! out 7
+#! out X0302 cannot use % on nil
+#! stop X0302
+mem pick(k) {
+    on k == 0 { ^ nil }
+    ^ k
+}
+say(pick(3) + pick(4))
+bach { say(pick(0) % pick(0)) } or e { say(e.code, e.msg) }
+say(2 - pick(0))
