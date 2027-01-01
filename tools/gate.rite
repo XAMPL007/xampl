@@ -47,6 +47,8 @@ fwrite(w + "/mem.xa", "mem tag(s: str, i: num) -> str {\n    t := s + i\n    on 
 fwrite(w + "/calls.xa", "mem down(n) {\n    on n == 0 { ^ 0 }\n    ^ down(n - 1) + 1\n}\nt := 0\nrep i in 0..1500 { t <- t + down(200) }\nsay(t)\n")
 # cases: a memory with fixed-value cases, chosen on every call (run with --interp)
 fwrite(w + "/cases.xa", "mem fib(0) {\n    ^ 0\n}\nmem fib(1) {\n    ^ 1\n}\nmem fib(n) {\n    ^ fib(n - 1) + fib(n - 2)\n}\nsay(fib(25))\n")
+# index: reading name[key] from a kosh and a list of 5000 (the value is read where it lies)
+fwrite(w + "/index.xa", "k := {}\nxs := []\nrep i in 0..5000 {\n    k[\"key\" + i] <- i\n    xs <- push(xs, i)\n}\ns := 0\nrep i in 0..5000 { s <- s + k[\"key\" + i] + xs[i] }\nsay(s)\n")
 cmd([x, "build", w + "/fib.xa", "-o", w + "/fib.exe"])
 cmd([x, "build", w + "/mem.xa", "-o", w + "/mem.exe"])
 first := cmd([x, "check", big])
@@ -104,6 +106,7 @@ mem ab_ms(k: str, e: str, t: str, dir: str) -> num {
     on k == "powmod" { ^ cmd([e, "run", w + "/pm.xa", "--interp"])[3] }
     on k == "calls" { ^ cmd([e, "run", w + "/calls.xa", "--interp"])[3] }
     on k == "cases" { ^ cmd([e, "run", w + "/cases.xa", "--interp"])[3] }
+    on k == "index" { ^ cmd([e, "run", w + "/index.xa", "--interp"])[3] }
     cmd(["cmd", "/c", "copy", "/y", win(e), win(dir + "/bin/xampl.exe")])
     ^ cmdin(dir, [dir + "/bin/xampl.exe", "tools/test.rite"])[3]
 }
@@ -144,7 +147,7 @@ on "--ab" in args() {
     cmd([old, "check", big])
     cmd([newx, "check", big])
     fail := false
-    rep k in ["read", "same", "fib", "powmod", "calls", "cases", "suite"] {
+    rep k in ["read", "same", "fib", "powmod", "calls", "cases", "index", "suite"] {
         bo := 1000000
         bn := 1000000
         rep j in 0..3 {
@@ -167,7 +170,7 @@ on "--ab" in args() {
     bye(0)
 }
 
-names := ["read", "same", "edit", "fib", "powmod", "calls", "cases", "mem", "suite"]
+names := ["read", "same", "edit", "fib", "powmod", "calls", "cases", "index", "mem", "suite"]
 got := []
 got <- push(got, least(read_ms(), read_ms(), read_ms()))
 got <- push(got, least(run_ms([x, "check", big]), run_ms([x, "check", big]), run_ms([x, "check", big])))
@@ -177,6 +180,7 @@ got <- push(got, least(run_ms([w + "/fib.exe"]), run_ms([w + "/fib.exe"]), run_m
 got <- push(got, least(run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, "run", w + "/pm.xa", "--interp"])))
 got <- push(got, least(run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"])))
 got <- push(got, least(run_ms([x, "run", w + "/cases.xa", "--interp"]), run_ms([x, "run", w + "/cases.xa", "--interp"]), run_ms([x, "run", w + "/cases.xa", "--interp"])))
+got <- push(got, least(run_ms([x, "run", w + "/index.xa", "--interp"]), run_ms([x, "run", w + "/index.xa", "--interp"]), run_ms([x, "run", w + "/index.xa", "--interp"])))
 pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
 got <- push(got, val(pm[1]))
 # suite: the whole test run, the sum of every junction's friction (grip, f = μN)
