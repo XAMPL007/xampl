@@ -1,0 +1,7 @@
+# 43: check knows the kinds of values it is sure of and reports an operator xampl run would stop on
+#! err X0302 5
+mem f(t: str) {
+    n := 3
+    ^ t - n
+}
+say(f("a"))
