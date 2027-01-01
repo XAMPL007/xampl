@@ -15,38 +15,39 @@ namespace xampl
 // built-in names get the first ids in every name table, in this order:
 // say (any number of values), then 1-value, 2-value and 3-value built-ins, constants, type names
 // the place of dot in builtin_names (conformance 66 fails when it is wrong)
-pub const ID_DOT: u64 = 65
+pub const ID_DOT: u64 = 66
 // the place of mm (conformance 71 fails when it is wrong)
-pub const ID_MM: u64 = 105
+pub const ID_MM: u64 = 112
 
 pub fn builtin_names() -> Vec<str> {
-    ["say",
-     "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh", "sigmoid",
-     "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits", "fmt", "u256",
-     "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim", "low", "mudra",
-     "keys", "dosh", "shut", "port", "recv", "wait", "unjson", "json", "val", "sort", "cmd", "cmds",
-     "fread", "exists", "finfo", "fdel", "env", "bye", "nest", "xtest", "xrun", "xcheck", "seed", "rand", "gupt", "pow", "min",
-     "max", "dot", "mse", "maxerr", "kl", "randn", "quant", "at", "band", "bor", "bxor", "shl",
-     "shr", "join", "meet", "inv", "gcd", "ncr", "split", "find", "starts", "ends", "push", "glue",
-     "has", "drop", "send", "link", "serve", "fwrite", "fmove", "files", "cmdin", "ank", "mulmod", "powmod", "kut", "pat",
-     "cut", "rasa", "guard", "mm", "now", "kal", "sun", "args", "PI", "E", "EPS", "both", "none", "num", "bool", "tensor"]
+    ["say", "str", "sqrt", "abs", "exp", "ln", "log2", "floor", "round", "sin", "cos", "tanh",
+     "sigmoid", "len", "sum", "mean", "var", "std", "norm", "argmax", "softmax", "zeros", "bits",
+     "fmt", "u256", "bnot", "pnext", "ones", "tz", "blen", "hex", "kot", "idx", "lines", "trim",
+     "low", "mudra", "keys", "dosh", "shut", "port", "recv", "wait", "unjson", "json", "val",
+     "sort", "cmd", "cmds", "fread", "exists", "finfo", "fdel", "env", "bye", "nest", "xtest",
+     "xrun", "xcheck", "seed", "rand", "gupt", "not32", "pow", "min", "max", "dot", "mse",
+     "maxerr", "kl", "randn", "quant", "at", "band", "bor", "bxor", "shl", "shr", "join", "meet",
+     "inv", "gcd", "ncr", "split", "find", "starts", "ends", "push", "glue", "has", "drop", "send",
+     "link", "serve", "fwrite", "fmove", "files", "cmdin", "ank", "and32", "or32", "xor32",
+     "shl32", "shr32", "rotr32", "mulmod", "powmod", "kut", "pat", "cut", "rasa", "guard", "mm",
+     "now", "kal", "sun", "args", "PI", "E", "EPS", "both", "none", "num", "bool", "tensor"]
 }
-pub const N_ARITY1_END: u64 = 62
-pub const N_ARITY2_END: u64 = 98
-pub const N_ARITY3_END: u64 = 106
-pub const N_BUILTIN_FNS: u64 = 110
-pub const ID_PI: u64 = 110
-pub const ID_E: u64 = 111
-pub const ID_EPS: u64 = 112
-pub const ID_BOTH: u64 = 113
-pub const ID_NONE: u64 = 114
+pub const N_ARITY1_END: u64 = 63
+pub const N_ARITY2_END: u64 = 105
+pub const N_ARITY3_END: u64 = 113
+pub const N_BUILTIN_FNS: u64 = 117
+pub const ID_PI: u64 = 117
+pub const ID_E: u64 = 118
+pub const ID_EPS: u64 = 119
+pub const ID_BOTH: u64 = 120
+pub const ID_NONE: u64 = 121
 pub const N_CONSTS: u64 = 5
 pub const ID_STR: u64 = 1
 pub const ID_U256: u64 = 24
 pub const ID_KOT: u64 = 31
-pub const ID_NUM: u64 = 115
-pub const ID_BOOL: u64 = 116
-pub const ID_TENSOR: u64 = 117
+pub const ID_NUM: u64 = 122
+pub const ID_BOOL: u64 = 123
+pub const ID_TENSOR: u64 = 124
 
 // number of values a built-in takes (255 = any number, 100 = none, 0 = not a built-in function)
 pub fn builtin_arity_id(id: u64) -> u64 {
@@ -62,7 +63,7 @@ pub fn builtin_arity_id(id: u64) -> u64 {
 // SHARDS), so every core fills one table at the same time. Global id of a name:
 // built-ins keep their ids (0..N_NAMES_BI-1); any other name = G0 + local * SHARDS + shard.
 pub const SHARDS: u64 = 16
-pub const N_NAMES_BI: u64 = 118
+pub const N_NAMES_BI: u64 = 125
 pub const G0: u64 = 129
 
 pub struct Sym {

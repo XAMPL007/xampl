@@ -1,0 +1,10 @@
+# 80: 32-bit words on plain numbers: a whole number is taken mod 2^32, answers are 0..2^32-1;
+# a count past 32 or a number with a fraction stops
+#! out 1 7 6 4294967294
+#! out 2 2147483648 0 0 2147483648 1
+#! out 4294967295 0 15 3484270334
+#! stop X0300
+say(and32(5, 3), or32(5, 3), xor32(5, 3), not32(1))
+say(shl32(1, 1), shl32(1, 31), shl32(1, 32), shr32(1, 1), rotr32(1, 1), rotr32(1, 32))
+say(and32(-1, 4294967295), xor32(4294967296, 0), shr32(4294967295, 28), xor32(3735928559, 285212689))
+say(xor32(1.5, 1))

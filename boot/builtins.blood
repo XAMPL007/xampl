@@ -295,6 +295,31 @@ pub fn builtin(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { 
                 v => fail err(line, "u256 needs a number or text, not ${type_name(v)}"),
             }
         },
+        // 32-bit words on plain numbers (hashes, checksums): a whole number is taken mod 2^32,
+        // the answer is a number 0..2^32-1
+        "and32" | "or32" | "xor32" => {
+            need(args, 2, name, line)?
+            let x = word32(args[0].clone(), name, line)?
+            let y = word32(args[1].clone(), name, line)?
+            let r = if name == "and32" { x & y } else if name == "or32" { x | y } else { x ^ y }
+            Val.Num(r.to_f64())
+        },
+        "shl32" | "shr32" | "rotr32" => {
+            need(args, 2, name, line)?
+            let x = word32(args[0].clone(), name, line)?
+            let n = as_num(args[1].clone(), "$name's bit count", line)?
+            if n < 0.0 || n != floor(n) || n > 32.0 { fail err(line, "$name's bit count should be a whole number 0..32") }
+            let k = n.to_u64()
+            let r = if name == "shl32" { if k == 32 { 0u64 } else { (x << k) & 4294967295 } }
+                else if name == "shr32" { if k == 32 { 0u64 } else { x >> k } }
+                else if k == 0 || k == 32 { x } else { ((x >> k) | (x << (32 - k))) & 4294967295 }
+            Val.Num(r.to_f64())
+        },
+        "not32" => {
+            need(args, 1, name, line)?
+            let x = word32(args[0].clone(), name, line)?
+            Val.Num((x ^ 4294967295).to_f64())
+        },
         "band" | "bor" | "bxor" => {
             need(args, 2, name, line)?
             let x = as_big(args[0].clone(), "$name's first value", line)?
@@ -441,4 +466,12 @@ pub fn mm_rows(a: Vec<f64>, b: Vec<f64>, r0: u64, r1: u64, k: u64, n: u64) -> Ve
         for x in row { out.push(x) }
     }
     out
+}
+
+// a whole number as a 32-bit word (taken mod 2^32, so -1 is 0xffffffff)
+pub fn word32(v: Val, name: str, line: u64) -> u64 fails { XErr } {
+    let x = as_num(v, "$name's value", line)?
+    if x != floor(x) || x > 9007199254740991.0 || x < -9007199254740991.0 { fail err(line, "$name's value should be a whole number, not ${num_text(x)}") }
+    let m = x - floor(x / 4294967296.0) * 4294967296.0
+    m.to_u64()
 }
