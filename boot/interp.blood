@@ -188,6 +188,11 @@ pub struct Env {
     promises: Map<str, Vec<u64>>,
     pro_on: bool,
     in_pro: bool,
+    // invent 10, krama (run --krama): remembered results kept on disk between runs, keyed by
+    // [fingerprint of the memory and all it can call, argument bits...] -> the result as json
+    krama_on: bool,
+    kdisk: Map<Vec<u64>, str>,
+    kfp: Vec<u64>,
 }
 
 // a number as text: the shortest digits that read back as the same number, laid out as %g lays
@@ -347,7 +352,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, krama_on: false, kdisk: Map.new(), kfp: [] }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -1173,6 +1178,50 @@ pub fn remembers(mut e: Env, f: u64) -> bool {
     ok
 }
 
+// krama: the fingerprint of memory f: its own tree and the trees of every memory it can reach
+// through calls (by name, all cases), so a change anywhere it depends on gives a new one
+pub fn krama_fp(mut e: Env, f: u64) -> u64 {
+    while e.kfp.len() < e.nodes.len() { e.kfp.push(0) }
+    if e.kfp[f] != 0 { return e.kfp[f] }
+    let todo: Vec<u64> = [f]
+    let seen: Vec<u64> = [f]
+    let b: Vec<u8> = []
+    let i: u64 = 0
+    while i < todo.len() {
+        krama_tree(mut e, todo[i], mut b, mut todo, mut seen)
+        i += 1
+    }
+    let h = mudra_of(b)
+    if h == 0 { h = 1 }
+    e.kfp[f] = h
+    h
+}
+
+pub fn krama_tree(mut e: Env, n: u64, mut b: Vec<u8>, mut todo: Vec<u64>, mut seen: Vec<u64>) {
+    let nd = e.nodes[n].clone()
+    for c in std.bytes.of_str(nd.kind) { b.push(c) }
+    b.push(1)
+    for c in std.bytes.of_str(nd.text) { b.push(c) }
+    b.push(2)
+    for c in std.bytes.of_str(nd.ty) { b.push(c) }
+    b.push(3)
+    b.push_u64_le(nd.num.to_bits())
+    b.push_u64_le(nd.kids.len())
+    if nd.kind == "call" && e.nodes[nd.kids[0]].kind == "var" {
+        let nm = e.nodes[nd.kids[0]].text.clone()
+        let all: Vec<u64> = e.cases.lookup(nm) ?? []
+        let fo: Option<u64> = e.fns.lookup(nm)
+        if fo is .Some(g) { if !all.contains(g) { all.push(g) } }
+        for g in all {
+            if !seen.contains(g) {
+                seen.push(g)
+                todo.push(g)
+            }
+        }
+    }
+    for k in nd.kids { krama_tree(mut e, k, mut b, mut todo, mut seen) }
+}
+
 pub fn memo_locals(e: Env, n: u64, mut out: Vec<u64>) {
     let k = e.nodes[n].kind
     if k == "let" || k == "for" { out.push(nid_at(e, n)) }
@@ -1302,6 +1351,22 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
                 return .Some(v)
             }
             saved = e.mkey.clone()
+            // krama: an answer a run before this one worked out, for this very code
+            if e.krama_on {
+                let kk: Vec<u64> = [krama_fp(mut e, first)]
+                for q in 1..saved.len() { kk.push(saved[q]) }
+                let kt: Option<str> = e.kdisk.lookup(kk)
+                if kt is .Some(js) {
+                    let got = try from_json(js, line)
+                    if got is .Ok(v) {
+                        e.memo.insert(saved.clone(), v.clone())
+                        e.depth -= 1
+                        e.vn.truncate(start)
+                        e.vv.truncate(start)
+                        return .Some(v)
+                    }
+                }
+            }
         }
     }
     e.marks.push(start)

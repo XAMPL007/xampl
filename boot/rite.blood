@@ -743,6 +743,82 @@ pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { std.sys.Clock, std
     .None
 }
 
+// invent 10, krama: where a program's remembered results are kept (one file per program path)
+pub fn krama_file(main: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = std.os.env("XAMPL_CACHE") ?? ""
+    if dir == "" {
+        let la = std.os.env("LOCALAPPDATA") ?? ""
+        dir = if la != "" { "$la/xampl/cache" } else { ".xampl-cache" }
+    }
+    let full: Option<str> = try std.sys.Fs.resolve(main)
+    "$dir/krama/${hex16(mudra_of(std.bytes.of_str(full ?? main.clone())))}.txt"
+}
+
+// read the kept results ("fp bits...<tab>json" lines) into e.kdisk
+pub fn krama_load(mut e: Env, main: str) needs { std.sys.Fs, std.sys.Env } {
+    e.krama_on = true
+    let r: Option<Vec<u8>> = try std.sys.Fs.read(krama_file(main))
+    let b = r ?? { return }
+    let t = std.bytes.to_str(b) ?? ""
+    for l in t.split("\n") {
+        let tab = std.text.find(l, "\t") catch { _ => continue }
+        let key: Vec<u64> = []
+        for w in l[0..tab].clone().split(" ") { key.push(std.text.parse_u64(w) ?? 0) }
+        if key.len() < 2 || key[0] == 0 { continue }
+        e.kdisk.insert(key, l[tab + 1..l.len()].clone())
+    }
+}
+
+// write back what is still good: kept results of memories whose code is unchanged, and every
+// result remembered in this run that reads back as the very same value (at most 100000)
+pub fn krama_save(mut e: Env, main: str) needs { std.sys.Fs, std.sys.Env } {
+    let fps: Vec<u64> = []
+    for f in e.fns.values() {
+        if remembers(mut e, f) { fps.push(krama_fp(mut e, f)) }
+    }
+    let out = ""
+    let n: u64 = 0
+    let done: Map<Vec<u64>, bool> = Map.new()
+    let ks = e.memo.keys()
+    let vs = e.memo.values()
+    for i in 0..ks.len() {
+        if n >= 100000 { break }
+        let k = ks[i].clone()
+        let kk: Vec<u64> = [krama_fp(mut e, k[0])]
+        for q in 1..k.len() { kk.push(k[q]) }
+        let js = to_json(vs[i].clone())
+        let back = try from_json(js, 0)
+        let good = if back is .Ok(bv) { show(bv) == show(vs[i].clone()) } else { false }
+        if !good { continue }
+        let line = ""
+        for q in 0..kk.len() {
+            if q > 0 { line.push(" ") }
+            line.push("${kk[q]}")
+        }
+        out.push("$line\t$js\n")
+        done.insert(kk, true)
+        n += 1
+    }
+    let dk = e.kdisk.keys()
+    let dv = e.kdisk.values()
+    for i in 0..dk.len() {
+        if n >= 100000 { break }
+        if done.contains(dk[i]) || !fps.contains(dk[i][0]) { continue }
+        let line = ""
+        for q in 0..dk[i].len() {
+            if q > 0 { line.push(" ") }
+            line.push("${dk[i][q]}")
+        }
+        out.push("$line\t${dv[i]}\n")
+        n += 1
+    }
+    let path = krama_file(main)
+    let dir = path[0..path.len() - 21].clone()
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let _ = try std.sys.Fs.write("$path.part", std.bytes.of_str(out))
+    let _ = try std.sys.Fs.rename("$path.part", path)
+}
+
 pub fn ms_since(t0: u64) -> Val { Val.Num(((std.perf.now_ns() - t0) / 1000).to_f64() / 1000.0) }
 
 @overflow(wrap)

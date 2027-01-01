@@ -1,0 +1,52 @@
+# tests/krama.rite: krama (invent 10, `xampl run --krama FILE`): remembered results of pure
+# memories are kept on disk between runs, keyed by a fingerprint of the memory and everything it
+# can call, so a second run gives the same answer at once, and any change to that code (the memory
+# itself or a memory it calls) never gives back an old answer
+fails := 0
+mem check(name: str, good: bool) {
+    on good { say("  pass  " + name) } el {
+        say("  FAIL  " + name)
+        fails <- fails + 1
+    }
+}
+
+x := env("XAMPL_EXE")
+on x == "" { x <- "bin/xampl.exe" }
+d := "krama-out"
+on !exists(d) { nest(d) }
+p := d + "/w.xa"
+# a constant of this run: a new fingerprint, so what earlier test runs kept never matches
+k := "" + round(now())
+
+mem prog(step: str, extra: str) -> str {
+    ^ "mem step(i) {\n    ^ sqrt(i) " + step + "\n}\nmem work(n) {\n    on n < 1 { ^ " + k + " }\n    s := 0\n    rep i in 0..150000 { s <- s + step(i) }\n    ^ s " + extra + " + work(n - 1) + 0 * work(n - 1)\n}\nsay(work(12))\n"
+}
+mem go() {
+    r := cmd([x, "run", "--krama", p])
+    ^ [trim(r[1]), r[3], r[0]]
+}
+
+fwrite(p, prog("", ""))
+plain := cmd([x, "run", p])
+a := go()
+b := go()
+check("the first run works and prints what a plain run prints", a[2] == 0 && a[0] == trim(plain[1]))
+check("the second run gives the same answer", b[2] == 0 && b[0] == a[0])
+check("the second run is at least 3x faster (" + round(a[1]) + " ms, then " + round(b[1]) + " ms)", b[1] * 3 < a[1])
+
+fwrite(p, prog("", "+ 1"))
+c := go()
+want := trim(cmd([x, "run", p])[1])
+check("a change in the memory itself gives the new answer", c[0] == want && c[0] != a[0])
+
+fwrite(p, prog("+ 1", "+ 1"))
+e := go()
+want2 := trim(cmd([x, "run", p])[1])
+check("a change only in a memory it calls gives the new answer", e[0] == want2 && e[0] != c[0])
+
+fwrite(p, prog("+ 1", "+ 1") + "say(\"more\")\n")
+f := go()
+check("a change elsewhere keeps what was kept (" + round(f[1]) + " ms)", f[0] == e[0] + "\nmore" && f[1] * 3 < a[1])
+
+say("tests: " + (6 - fails) + " passed, " + fails + " failed")
+on fails > 0 { bye(1) }
