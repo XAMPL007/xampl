@@ -1,0 +1,107 @@
+# std/sha256.xa: SHA-256 (FIPS 180-4), written in Xampl.
+#   sha256(t)        the 64 hex letters of the hash of text t (its bytes, as ank reads them)
+#   sha256_bytes(bs) the same for a list of byte values 0..255
+# Words of 32 bits are plain numbers (and32 or32 xor32 not32 shr32 rotr32); sums wrap mod 2^32.
+# Proven on the standard values in tests/sha256.rite (empty, "abc", the 448-bit text, a million a's).
+
+SHA_W := 4294967296
+
+SHA_K := [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993,
+    2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987,
+    1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774,
+    264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711,
+    113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291,
+    1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411,
+    3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218,
+    1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424,
+    2428436474, 2756734187, 3204031479, 3329325298]
+
+SHA_H0 := [
+    1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924,
+    528734635, 1541459225]
+
+#: x (0..2^32-1) as 8 hex letters
+mem sha_hex8(x: num) -> str {
+    ds := "0123456789abcdef"
+    h := ""
+    v := x
+    rep i in 0..8 {
+        d := v % 16
+        h <- cut(ds, d, d + 1) + h
+        v <- floor(v / 16)
+    }
+    ^ h
+}
+
+#: the SHA-256 of the bytes bs (a list of numbers 0..255), as 64 hex letters
+mem sha256_bytes(bs) -> str {
+    n := len(bs)
+    m := []
+    rep b in bs { m <- push(m, b) }
+    m <- push(m, 128)
+    rep len(m) % 64 != 56 { m <- push(m, 0) }
+    # the length in bits, 8 bytes high first (the top 3 bytes of a text under 2^53 bits are 0)
+    bits := n * 8
+    tail := []
+    rep i in 0..8 {
+        tail <- push(tail, bits % 256)
+        bits <- floor(bits / 256)
+    }
+    rep i in 0..8 { m <- push(m, tail[7 - i]) }
+    h := []
+    rep x in SHA_H0 { h <- push(h, x) }
+    k := SHA_K
+    rep at in 0..len(m) / 64 {
+        w := []
+        rep i in 0..16 {
+            j := at * 64 + i * 4
+            w <- push(w, m[j] * 16777216 + m[j + 1] * 65536 + m[j + 2] * 256 + m[j + 3])
+        }
+        rep i in 16..64 {
+            a15 := w[i - 15]
+            a2 := w[i - 2]
+            s0 := xor32(xor32(rotr32(a15, 7), rotr32(a15, 18)), shr32(a15, 3))
+            s1 := xor32(xor32(rotr32(a2, 17), rotr32(a2, 19)), shr32(a2, 10))
+            w <- push(w, (w[i - 16] + s0 + w[i - 7] + s1) % SHA_W)
+        }
+        a := h[0]
+        b := h[1]
+        c := h[2]
+        d := h[3]
+        e := h[4]
+        f := h[5]
+        g := h[6]
+        hh := h[7]
+        rep i in 0..64 {
+            e1 := xor32(xor32(rotr32(e, 6), rotr32(e, 11)), rotr32(e, 25))
+            ch := xor32(and32(e, f), and32(not32(e), g))
+            t1 := (hh + e1 + ch + k[i] + w[i]) % SHA_W
+            e0 := xor32(xor32(rotr32(a, 2), rotr32(a, 13)), rotr32(a, 22))
+            mj := xor32(xor32(and32(a, b), and32(a, c)), and32(b, c))
+            t2 := (e0 + mj) % SHA_W
+            hh <- g
+            g <- f
+            f <- e
+            e <- (d + t1) % SHA_W
+            d <- c
+            c <- b
+            b <- a
+            a <- (t1 + t2) % SHA_W
+        }
+        h <- [(h[0] + a) % SHA_W, (h[1] + b) % SHA_W, (h[2] + c) % SHA_W, (h[3] + d) % SHA_W,
+            (h[4] + e) % SHA_W, (h[5] + f) % SHA_W, (h[6] + g) % SHA_W, (h[7] + hh) % SHA_W]
+    }
+    out := ""
+    rep x in h { out <- out + sha_hex8(x) }
+    ^ out
+}
+
+#: the SHA-256 of the text t (its bytes), as 64 hex letters
+mem sha256(t: str) -> str {
+    bs := []
+    rep i in 0..len(t) { bs <- push(bs, ank(t, i)) }
+    ^ sha256_bytes(bs)
+}
