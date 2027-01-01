@@ -1716,6 +1716,8 @@ pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
         bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
         d32(mut g.a, (from - TL).to_i64())
         call_label(mut g.a, g.l_lbox)
+        // a list of numbers is a tensor: its boxes keep that (bit 1), as xampl run's tensor does
+        if from == TN + TL { bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x80, 0x48, 0xF8, 0x02]) }
     }
 }
 
@@ -2070,8 +2072,15 @@ pub fn emit_list_helpers(mut g: Gen) {
     place(mut g.a, s_nosep)
     // a list of numbers is a tensor (as in xampl run, however it was made): it shows its first
     // 8 values, then ", ... (n values)"
+    // a list of boxes shows so too when it is one (bit 1, kept as xampl run keeps a tensor)
+    let s_cap = new_label(mut g.a)
     bs(mut g.a, [0x48, 0x83, 0x7D, 0x18, 0x01])
+    jcc(mut g.a, 4, s_cap)
+    bs(mut g.a, [0x48, 0x83, 0x7D, 0x18, 0x05])
     jcc(mut g.a, 5, s_nocap)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0xF6, 0x41, 0xF8, 0x02])
+    jcc(mut g.a, 4, s_nocap)
+    place(mut g.a, s_cap)
     bs(mut g.a, [0x48, 0x83, 0x7D, 0xF0, 0x08])
     jcc(mut g.a, 5, s_nocap)
     l2s_static(mut g, g.s_dots)
@@ -3913,11 +3922,14 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             }
             coerce(mut g, tv, r - TL, "the item", line)
             let tv = if r - TL == TA { TA } else { tv }
+            let sbx = new_slot(mut g)
+            if r == TA + TL { movsd_store(mut g.a, 0, sbx) }
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
             rbp_op(mut g.a, [0x48, 0x8B], 1, sl)
             bs(mut g.a, [0x41, 0xB8])
             d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
             call_label(mut g.a, g.l_lpush)
+            if r == TA + TL { box_push_flag(mut g, sbx) }
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
             return r
         },
@@ -4145,6 +4157,19 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     d32(mut g.a, n.to_i64())
     if is_rc(et) { bs(mut g.a, [0x80, 0x48, 0xF8, 0x01]) }
     if n > 0 && et == TN { bs(mut g.a, [0x80, 0x48, 0xF8, 0x02]) }
+    if n > 0 && et == TA {
+        // boxes that all hold numbers: a tensor, as xampl run makes [x, y] of numbers (bit 1)
+        let l_no = new_label(mut g.a)
+        let l_lp = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x8B, 0x08])
+        place(mut g.a, l_lp)
+        bs(mut g.a, [0x48, 0x8B, 0x54, 0xC8, 0x08, 0x48, 0x83, 0x3A, 0x01])
+        jcc(mut g.a, 5, l_no)
+        bs(mut g.a, [0x48, 0xFF, 0xC9])
+        jcc(mut g.a, 5, l_lp)
+        bs(mut g.a, [0x80, 0x48, 0xF8, 0x02])
+        place(mut g.a, l_no)
+    }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
     et + TL
 }
@@ -4872,6 +4897,28 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
             return
         }
     }
+    if t == TA && r == TA {
+        // a list of boxes that is a tensor (bit 1) takes only numbers: else xampl run's stop
+        // "a tensor's number should be a number but is str" (unbox says it and does not return)
+        let l_ok = new_label(mut g.a)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sp)
+        bs(mut g.a, [0xF6, 0x41, 0xF8, 0x02])
+        jcc(mut g.a, 4, l_ok)
+        rbp_op(mut g.a, [0x48, 0x8B], 0, sv)
+        bs(mut g.a, [0x48, 0x83, 0x38, 0x01])
+        jcc(mut g.a, 4, l_ok)
+        g.max_out = std.num.max(g.max_out, 32)
+        movsd_load(mut g.a, 0, sv)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x08])
+        d32(mut g.a, TN.to_i64())
+        bs(mut g.a, [0x48, 0xC7, 0x44, 0x24, 0x10])
+        d32(mut g.a, err_line(g, nd.line))
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "a tensor's number"))
+        bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x18])
+        call_label(mut g.a, g.l_unbox)
+        place(mut g.a, l_ok)
+    }
     if is_rc(r) {
         rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
         bs(mut g.a, [0x48, 0x8B, 0x08])
@@ -4978,6 +5025,24 @@ pub fn self_push(g: Gen, nd: Node) -> bool {
     f.kind == "var" && f.text == "push" && !g.fn_node.contains("push") && a.kind == "var" && a.text == nd.text
 }
 
+// after lpush put the box in slot sbx onto the list in rax, as in xampl run: a number onto an empty
+// list makes a tensor (bit 1), anything but a number makes it a plain list, a number onto a
+// list keeps what it is
+pub fn box_push_flag(mut g: Gen, sbx: i64) {
+    let l_clr = new_label(mut g.a)
+    let l_dn = new_label(mut g.a)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sbx)
+    bs(mut g.a, [0x48, 0x83, 0x39, 0x01])
+    jcc(mut g.a, 5, l_clr)
+    bs(mut g.a, [0x48, 0x83, 0x38, 0x01])
+    jcc(mut g.a, 5, l_dn)
+    bs(mut g.a, [0x80, 0x48, 0xF8, 0x02])
+    jmp(mut g.a, l_dn)
+    place(mut g.a, l_clr)
+    bs(mut g.a, [0x80, 0x60, 0xF8, 0xFD])
+    place(mut g.a, l_dn)
+}
+
 // xs <- push(xs, v) adds in place: the name hands its list to push and takes the result back
 // (no extra owner, so nothing is copied unless another name shares the list)
 pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
@@ -4998,6 +5063,8 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     }
     coerce(mut g, tv0, r - TL, "the item", nd.line)
     let tv = if r - TL == TA { TA } else { tv0 }
+    let sbx = new_slot(mut g)
+    if r == TA + TL { movsd_store(mut g.a, 0, sbx) }
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2])
     let l_done = new_label(mut g.a)
     // (a top-level list too: its cell keeps the same list, so nothing is stored back)
@@ -5022,6 +5089,7 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     bs(mut g.a, [0x41, 0xB8])
     d32(mut g.a, if is_rc(tv) { 1 } else { 0 })
     call_label(mut g.a, g.l_lpush)
+    if r == TA + TL { box_push_flag(mut g, sbx) }
     if gl {
         rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
         place(mut g.a, l_done)

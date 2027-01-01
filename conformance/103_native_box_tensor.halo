@@ -1,0 +1,39 @@
+# 103: lists of values known only while running are tensors exactly when xampl run says so (made of
+# numbers, a number pushed onto an empty list, a number list given a boxed number; a non-number
+# makes a plain list) and show so; a non-number set into a tensor stops, and a bach around that
+# stop keeps the name and its list as they were (run lost the name)
+#! native
+#! out [1, 2, 3, 4, 5, 6, 7, 8, ... (10 values)]
+#! out a tensor's number should be a number but is str
+#! out [3, 2, 3, 4, 5, 6, 7, 8, ... (9 values)]
+#! out [3, 3, 3, 4, 5, 6, 7, 8, ... (9 values)]
+#! out [3, 4, 5, 6, 7, 8, 9, 10, ... (9 values)]
+#! out ["a", 3, 3, 3, 3, 3, 3, 3, 3, 3]
+#! out ["a", 3, 3, 3, 3, 3, 3, 3, 3, 3]
+#! out 10 4
+#! out a tensor's number should be a number but is str
+#! out [3, 2]
+mem m(k) { ^ [nil, "a", true, 3][k] }
+d := [1, 2, 3, 4, 5, 6, 7, 8, 9]
+d <- push(d, m(3))
+say(d)
+e := [m(3), 2, 3, 4, 5, 6, 7, 8, 9]
+bach { e[1] <- "t" } or x { say(x.msg) }
+say(e)
+f := [m(3), 2, 3, 4, 5, 6, 7, 8, 9]
+f[1] <- m(3)
+say(f)
+g := []
+rep x in [m(3), 4, 5, 6, 7, 8, 9, 10, 11] { g <- push(g, 0 + x) }
+say(g)
+h := [m(1)]
+rep i in 0..9 { h <- push(h, m(3)) }
+say(h)
+k := []
+k <- push(k, m(1))
+rep i in 0..9 { k <- push(k, m(3)) }
+say(k)
+say(len(d), d[9] + 1)
+q := [m(3), 2]
+bach { q[1] <- "t" } or x { say(x.msg) }
+say(q)
