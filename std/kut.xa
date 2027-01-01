@@ -774,10 +774,18 @@ mem kut_list(x) {
     ^ x
 }
 
+#: a kosh key as its text: a text or a number (a bool too, as xampl run); anything else stops in
+#: run's words
+mem kut_kkey(k) -> str {
+    kk := kind(k)
+    on kk == "nil" || kk == "list" || kk == "tensor" || kk == "kosh" { dosh("a kosh key is a text or a number, not " + kk) }
+    ^ "" + k
+}
+
 #: the part of c at place or key k (a number), for a c whose kind is known only while running
 #: (a text key goes to kosh_get)
 mem kut_part(c, k) {
-    on kut_kind(c) == 6 { ^ kosh_get(c, "" + k) }
+    on kut_kind(c) == 6 { ^ kosh_get(c, kut_kkey(k)) }
     ^ kut_list(c)[k]
 }
 
@@ -884,7 +892,7 @@ pro "kut_map1 maps math words over tensors" {
 #: stop in xampl run's words
 mem kut_pput(c, k, v) {
     kc := kind(c)
-    on kc == "kosh" { ^ kosh_put(c, "" + k, v) }
+    on kc == "kosh" { ^ kosh_put(c, kut_kkey(k), v) }
     on kc != "tensor" && kc != "list" { dosh("cannot change a part of " + kc + " (only lists, tensors and koshes have parts)") }
     on kc == "tensor" && kind(v) != "num" { dosh("a tensor's number should be a number but is " + kind(v)) }
     xs := kut_list(c)

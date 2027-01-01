@@ -340,7 +340,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
 
 // the std/kut.xa memories a program with koshes may need (the compiler calls them itself)
 pub fn kosh_words() -> Vec<str> {
-    ["kosh_get", "kosh_put", "kosh_has", "kosh_len", "kosh_keys", "kosh_drop", "kosh_eq", "kosh_show",
+    ["kut_kkey", "kosh_get", "kosh_put", "kosh_has", "kosh_len", "kosh_keys", "kosh_drop", "kosh_eq", "kosh_show",
      "kosh_lget", "kosh_lput"]
 }
 
@@ -613,6 +613,21 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
 }
 
 // after a call into Xampl code: the kept parameters' registers read back from their slots
+// a call from a shared runtime helper into a std/kut.xa memory, whose code uses xmm8..15 for its
+// own numbers: the helper cannot know which of them its caller keeps numbers in (loop counters),
+// so all eight are kept across the call. The nargs values already at [rsp] are moved down
+pub fn call_keep_hi(mut g: Gen, l: u64, nargs: u64) {
+    bs(mut g.a, [0x48, 0x83, 0xEC, 112])
+    for i in 0..nargs {
+        // mov r10, [rsp+112+8i]; mov [rsp+8i], r10
+        bs(mut g.a, [0x4C, 0x8B, 0x54, 0x24, 112 + 8 * i, 0x4C, 0x89, 0x54, 0x24, 8 * i])
+    }
+    for j in 0..8 { bs(mut g.a, [0xF2, 0x44, 0x0F, 0x11, 0x44 | (j << 3), 0x24, 40 + 8 * j]) }
+    call_label(mut g.a, l)
+    for j in 0..8 { bs(mut g.a, [0xF2, 0x44, 0x0F, 0x10, 0x44 | (j << 3), 0x24, 40 + 8 * j]) }
+    bs(mut g.a, [0x48, 0x83, 0xC4, 112])
+}
+
 pub fn mir_reload(mut g: Gen) {
     for j in 0..g.a.mir_d.len() { mir_load(mut g, j) }
 }
@@ -1514,8 +1529,7 @@ pub fn emit_any_helpers(mut g: Gen) {
         bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
-        call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
-        mir_reload(mut g)
+        call_keep_hi(mut g, g.fn_label.lookup("kosh_show") ?? 0, 1)
         bs(mut g.a, [0xC9, 0xC3])
         place(mut g.a, a_nk)
     }
@@ -1597,8 +1611,7 @@ pub fn emit_any_helpers(mut g: Gen) {
         bs(mut g.a, [0x48, 0x89, 0x0C, 0x24, 0x48, 0x8B, 0x55, 0x18, 0x48, 0x8B, 0x4A, 0x08])
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x4C, 0x24, 0x08])
-        call_label(mut g.a, g.fn_label.lookup("kosh_eq") ?? 0)
-        mir_reload(mut g)
+        call_keep_hi(mut g, g.fn_label.lookup("kosh_eq") ?? 0, 2)
         bs(mut g.a, [0xC9, 0xC3])
         place(mut g.a, e_nk)
     }
@@ -2208,8 +2221,7 @@ pub fn emit_list_helpers(mut g: Gen) {
         bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC1])
         call_label(mut g.a, g.l_inc)
         bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
-        call_label(mut g.a, g.fn_label.lookup("kosh_show") ?? 0)
-        mir_reload(mut g)
+        call_keep_hi(mut g, g.fn_label.lookup("kosh_show") ?? 0, 1)
         jmp(mut g.a, s_piece)
         place(mut g.a, s_nk)
     }
@@ -2581,6 +2593,22 @@ pub fn u64_sat_rax(mut g: Gen) {
     sse_rip(mut g.a, 0xF2, 0x5C, 0, SEC_RDATA, rd_f64(mut g.a, 9223372036854775808.0))
     bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x0F, 0xBA, 0xF8, 0x3F])
     place(mut g.a, l_done)
+}
+
+// the key in xmm0 (kind tk) as a kosh key's text, as xampl run: a text or a number (a bool too);
+// nil, a list or a kosh stops while running ("a kosh key is a text or a number, not nil"); a box
+// is looked at by std/kut.xa kut_kkey
+pub fn nkosh_key(mut g: Gen, tk: u8, line: u64) fails { XErr } {
+    if tk == TS || tk == TU { return }
+    if tk == TN || tk == TB { to_text(mut g, tk); return }
+    if tk == TA && g.fn_node.contains("kut_kkey") {
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        let _ = call_mem(mut g, "kut_kkey", [TA], [sk], line)?
+        return
+    }
+    if tk == TA { to_text(mut g, tk); return }
+    emit_fail(mut g, line, rd_str(mut g.a, "a kosh key is a text or a number, not ${run_kind(tk)}"), "X0100")
 }
 
 pub fn math1_code(n: str) -> f64 {
@@ -4107,7 +4135,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let a0 = g.nodes[nd.kids[1]].clone()
             if nd.text == "move" && a0.kind == "var" && kind_of_var(g, a0.text) == TK {
                 let tk = gen_expr(mut g, nd.kids[2])?
-                if tk != TS { to_text(mut g, tk) }
+                nkosh_key(mut g, tk, line)?
                 let sk = new_slot(mut g)
                 movsd_store(mut g.a, 0, sk)
                 let tv = gen_expr(mut g, nd.kids[3])?
@@ -4125,7 +4153,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let lst = is_list(tc)
             // a box: std/kut.xa kut_pput picks kosh or list while running (the key as it is)
             let boxp = name == "part_put" && tc == TA && g.fn_node.contains("kut_pput")
-            if !lst && !boxp && tk != TS { to_text(mut g, tk) }
+            if !lst && !boxp { nkosh_key(mut g, tk, line)? }
             let sk = new_slot(mut g)
             movsd_store(mut g.a, 0, sk)
             let ts: Vec<u8> = [tc, if lst || boxp { tk } else { TS }]
@@ -4165,7 +4193,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             return TU
         }
         let tk = gen_expr(mut g, nd.kids[2])?
-        to_text(mut g, tk)
+        nkosh_key(mut g, tk, line)?
         let s1 = new_slot(mut g)
         movsd_store(mut g.a, 0, s1)
         return call_mem(mut g, if name == "has" { "kosh_has" } else { "kosh_drop" }, [t, TS], [s0, s1], line)?
@@ -4949,7 +4977,7 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let sb = new_slot(mut g)
         movsd_store(mut g.a, 0, sb)
         let tk = gen_expr(mut g, nd.kids[1])?
-        to_text(mut g, tk)
+        nkosh_key(mut g, tk, nd.line)?
         let sk = new_slot(mut g)
         movsd_store(mut g.a, 0, sk)
         return call_mem(mut g, "kosh_get", [TK, TS], [sb, sk], nd.line)?

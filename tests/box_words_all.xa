@@ -1,0 +1,67 @@
+# every form of a built-in word the fuzzer uses (tools/fuzz.rite), given each kind of value
+# known only while running: run and native must print the same lines (tools/sweep.rite)
+mem nv() { z := 1 }
+mem uf(a) {
+    on kind(a) == "num" { ^ a * 2 }
+    ^ [a, kind(a)]
+}
+mem ug(a, b) {
+    on a == b { ^ str(a) + "=" }
+    ^ [b, a]
+}
+xs := [nil, "ab", true, 3, [2, 1], {k: 1}, -2.5]
+rep i in 0..7 {
+    bach { say(abs(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(floor(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(exp(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(sqrt(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(len(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(sum(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(mean(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(sort(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(keys(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(kind(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(str(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(trim(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(low(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(glue(xs[i], ",")) } or e { say(e.code, e.msg) }
+    bach { say(has(xs[i], "k")) } or e { say(e.code, e.msg) }
+    bach { say(cut(xs[i], 0, 1)) } or e { say(e.code, e.msg) }
+    bach { say(find(xs[i], "b")) } or e { say(e.code, e.msg) }
+    bach { say(max(xs[i], 1)) } or e { say(e.code, e.msg) }
+    bach { say(pow(xs[i], 2)) } or e { say(e.code, e.msg) }
+    bach { say(push(xs[i], 1)) } or e { say(e.code, e.msg) }
+    bach { say(xs[i][0]) } or e { say(e.code, e.msg) }
+    bach { say(split(xs[i], "")) } or e { say(e.code, e.msg) }
+    bach { say(dot(xs[i], [1, 1])) } or e { say(e.code, e.msg) }
+    bach { say(xs[i] + 1) } or e { say(e.code, e.msg) }
+    bach { say(cut("abc", xs[i], 2)) } or e { say(e.code, e.msg) }
+    bach { say(find("ab", xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(glue([1, 2], xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(max(1, xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(pow(2, xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(push([1], xs[i])) } or e { say(e.code, e.msg) }
+    bach { say([5, 6][xs[i]]) } or e { say(e.code, e.msg) }
+    bach { say(starts(xs[i], "a")) } or e { say(e.code, e.msg) }
+    bach { say(split("a,b", xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(has({k: 1}, xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(drop(xs[i], "k")) } or e { say(e.code, e.msg) }
+    bach { say(zeros(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(rand(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(xs[i] == [2, 1]) } or e { say(e.code, e.msg) }
+    bach { say(xs[i] < 2) } or e { say(e.code, e.msg) }
+    bach { say(-xs[i]) } or e { say(e.code, e.msg) }
+    bach { say(xs[i] * xs[i]) } or e { say(e.code, e.msg) }
+    bach { say(ank(xs[i], 0)) } or e { say(e.code, e.msg) }
+    bach { say(str(xs[i]) + xs[i]) } or e { say(e.code, e.msg) }
+    bach { say(json(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(val(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(unjson(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(uf(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(ug(xs[i], 3)) } or e { say(e.code, e.msg) }
+    bach { say(ug(xs[i], xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(uf(uf(xs[i]))) } or e { say(e.code, e.msg) }
+    bach { say(ug(uf(xs[i]), [xs[i]])) } or e { say(e.code, e.msg) }
+    bach { say(uf(3) + uf(xs[i])) } or e { say(e.code, e.msg) }
+    bach { say(len(str(xs[i]))) } or e { say(e.code, e.msg) }
+}
