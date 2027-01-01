@@ -1,0 +1,130 @@
+# std/date: the calendar, written in Xampl itself (mend 5). `rem "std/date"`.
+# तिथि (tithi): a day. A day is a count from 1970-01-01 (day 0); a moment is seconds from
+# 1970-01-01 00:00 UTC. In a .rite script kal() gives [moment now, this place's offset in
+# seconds], so the local moment is kal()[0] + kal()[1].
+
+#: a whole number m kept inside 0..n (also for m below 0)
+mem date_wrap(m: num, n: num) -> num {
+    ^ m - floor(m / n) * n
+}
+
+#: is y a leap year (every 4th, not every 100th, yes every 400th)
+mem date_leap(y: num) -> bool {
+    ^ date_wrap(y, 4) == 0 && (date_wrap(y, 100) != 0 || date_wrap(y, 400) == 0)
+}
+
+#: how many days month m (1..12) of year y has
+mem date_month_days(y: num, m: num) -> num {
+    on m == 2 {
+        on date_leap(y) { ^ 29 }
+        ^ 28
+    }
+    on m == 4 || m == 6 || m == 9 || m == 11 { ^ 30 }
+    ^ 31
+}
+
+# The year is counted from March, so the leap day falls last; a 400-year round always has
+# 146097 days, so any year is a whole number of rounds plus a year inside one.
+
+#: the day of year y, month m, day d
+mem date_days(y: num, m: num, d: num) -> num {
+    yy := y
+    on m <= 2 { yy <- y - 1 }
+    round := floor(yy / 400)
+    yr := yy - round * 400
+    mm := m - 3
+    on m <= 2 { mm <- m + 9 }
+    in_year := floor((153 * mm + 2) / 5) + d - 1
+    in_round := yr * 365 + floor(yr / 4) - floor(yr / 100) + in_year
+    ^ round * 146097 + in_round - 719468
+}
+
+#: [year, month, day] of day n
+mem date_of(n: num) {
+    z := n + 719468
+    round := floor(z / 146097)
+    dr := z - round * 146097
+    yr := floor((dr - floor(dr / 1460) + floor(dr / 36524) - floor(dr / 146096)) / 365)
+    in_year := dr - (365 * yr + floor(yr / 4) - floor(yr / 100))
+    mm := floor((5 * in_year + 2) / 153)
+    d := in_year - floor((153 * mm + 2) / 5) + 1
+    m := mm + 3
+    on mm >= 10 { m <- mm - 9 }
+    y := yr + round * 400
+    on m <= 2 { y <- y + 1 }
+    ^ [y, m, d]
+}
+
+#: the day of the week of day n: 0 Monday .. 6 Sunday (day 0 was a Thursday)
+mem date_week(n: num) -> num {
+    ^ date_wrap(n + 3, 7)
+}
+
+#: a number as text with at least w digits
+mem date_pad(v: num, w: num) -> str {
+    s := str(v)
+    rep len(s) < w { s <- "0" + s }
+    ^ s
+}
+
+#: moment t (seconds) as "YYYY-MM-DD hh:mm:ss"
+mem date_text(t: num) -> str {
+    s := floor(t)
+    n := floor(s / 86400)
+    r := s - n * 86400
+    ymd := date_of(n)
+    ^ date_pad(ymd[0], 4) + "-" + date_pad(ymd[1], 2) + "-" + date_pad(ymd[2], 2) + " " + date_pad(floor(r / 3600), 2) + ":" + date_pad(floor(date_wrap(r, 3600) / 60), 2) + ":" + date_pad(date_wrap(r, 60), 2)
+}
+
+#: the digits of t from i to j as a number, or -1 when one is not a digit
+mem date_digits(t: str, i: num, j: num) -> num {
+    v := 0
+    rep k in i..j {
+        c := ank(t, k)
+        on c < 48 || c > 57 { ^ -1 }
+        v <- v * 10 + c - 48
+    }
+    ^ v
+}
+
+#: the moment of "YYYY-MM-DD" or "YYYY-MM-DD hh:mm:ss" (a T in place of the space too), or
+#: nil when t is not such a date or names a day that does not exist
+mem date_read(t: str) {
+    on len(t) != 10 && len(t) != 19 { ^ nil }
+    on ank(t, 4) != 45 || ank(t, 7) != 45 { ^ nil }
+    y := date_digits(t, 0, 4)
+    m := date_digits(t, 5, 7)
+    d := date_digits(t, 8, 10)
+    on y < 0 || m < 1 || m > 12 || d < 1 || d > date_month_days(y, m) { ^ nil }
+    secs := 0
+    on len(t) == 19 {
+        sep := ank(t, 10)
+        on sep != 32 && sep != 84 || ank(t, 13) != 58 || ank(t, 16) != 58 { ^ nil }
+        hh := date_digits(t, 11, 13)
+        mi := date_digits(t, 14, 16)
+        ss := date_digits(t, 17, 19)
+        on hh < 0 || hh > 23 || mi < 0 || mi > 59 || ss < 0 || ss > 59 { ^ nil }
+        secs <- hh * 3600 + mi * 60 + ss
+    }
+    ^ date_days(y, m, d) * 86400 + secs
+}
+
+pro "date words" {
+    ok date_days(1970, 1, 1) == 0 && date_days(2000, 3, 1) == 11017 && date_days(1969, 12, 31) == -1
+    ok date_of(0) == [1970, 1, 1] && date_of(11016) == [2000, 2, 29] && date_of(-1) == [1969, 12, 31]
+    ok date_leap(2000) && date_leap(2024) && !date_leap(1900) && !date_leap(2027)
+    ok date_week(0) == 3 && date_week(date_days(2027, 1, 1)) == 4
+    ok date_text(0) == "1970-01-01 00:00:00" && date_text(1798790474) == "2027-01-01 08:01:14"
+    ok date_read("2027-01-01 08:01:14") == 1798790474 && date_read("2027-01-01T08:01:14") == 1798790474
+    ok date_read("2027-02-29") == nil && date_read("2028-02-29") == date_days(2028, 2, 29) * 86400 && date_read("20x7-01-01") == nil
+    # every day from 1600 to 2400 goes to its date and back
+    good := true
+    n := date_days(1600, 1, 1)
+    last := date_days(2400, 12, 31)
+    rep n <= last {
+        ymd := date_of(n)
+        on date_days(ymd[0], ymd[1], ymd[2]) != n || ymd[2] > date_month_days(ymd[0], ymd[1]) { good <- false }
+        n <- n + 997
+    }
+    ok good
+}
