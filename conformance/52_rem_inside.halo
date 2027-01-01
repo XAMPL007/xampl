@@ -1,0 +1,4 @@
+# 52: rem takes only a path inside the project (kavach: no .., drive, leading / or backslash)
+#! err X0007 3
+rem "../outside/mod"
+say(1)

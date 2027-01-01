@@ -79,5 +79,10 @@ t0 := now()
 r <- cmd([x, "run", "--interp", f])
 check("a 100000-key kosh written and read back in under 5 s (no copy per read)", r[0] == 0 && r[1] == "4999950000\n" && now() - t0 < 5000)
 
-say("tests: " + (16 - fails) + " passed, " + fails + " failed")
+rep w in ["../x/y", "C:/Windows/win", "/etc/passwd", "std/../../x"] {
+    fwrite(f, "rem \"" + w + "\"\nsay(1)\n")
+    check("rem \"" + w + "\" is refused (X0007) by run, check and build", safe("X0007"))
+}
+
+say("tests: " + (20 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
