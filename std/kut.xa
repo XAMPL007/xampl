@@ -1094,7 +1094,7 @@ mem kut_jval(t: str, i: num, depth: num) {
                 # all numbers: a tensor, as [1, 2] is in Xampl
                 on nums {
                     ns := []
-                    rep x in xs { ns <- push(ns, 0 + x) }
+                    rep x in xs { ns <- push(ns, x * 1) }
                     ^ [ns, j + 1]
                 }
                 ^ [xs, j + 1]

@@ -3015,6 +3015,59 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             movsd_load(mut g.a, 0, sr)
             return TB
         }
+        let pa = ta == TA || ta == TN || ta == TB
+        let pb = tb == TA || tb == TN || tb == TB
+        if op == "+" && (ta == TA || tb == TA) && pa && pb {
+            // + with a box: which way is known only while running. As in xampl run, text on
+            // either side joins the two as shown; else both must be numbers (run's words)
+            coerce(mut g, tb, TA, "", line)
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            movsd_load(mut g.a, 0, sa)
+            coerce(mut g, ta, TA, "", line)
+            movsd_store(mut g.a, 0, sa)
+            let l_text = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            let sr = new_slot(mut g)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sa)
+            bs(mut g.a, [0x48, 0x83, 0x38, 0x03])
+            jcc(mut g.a, 4, l_text)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sb)
+            bs(mut g.a, [0x48, 0x83, 0x38, 0x03])
+            jcc(mut g.a, 4, l_text)
+            movsd_load(mut g.a, 0, sa)
+            coerce_op(mut g, "cannot use + on %s", line)
+            let sx = new_slot(mut g)
+            movsd_store(mut g.a, 0, sx)
+            movsd_load(mut g.a, 0, sb)
+            coerce_op(mut g, "cannot use + on num and %s", line)
+            sse_rbp(mut g.a, 0xF2, 0x58, 0, sx)
+            coerce(mut g, TN, TA, "", line)
+            movsd_store(mut g.a, 0, sr)
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_text)
+            movsd_load(mut g.a, 0, sb)
+            to_text(mut g, TA)
+            let st_b = new_slot(mut g)
+            movsd_store(mut g.a, 0, st_b)
+            movsd_load(mut g.a, 0, sa)
+            to_text(mut g, TA)
+            let st_a = new_slot(mut g)
+            movsd_store(mut g.a, 0, st_a)
+            g.max_out = std.num.max(g.max_out, 16)
+            sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+            movsd_load(mut g.a, 0, st_b)
+            sse_rsp(mut g.a, 0xF2, 0x11, 0, 8)
+            call_label(mut g.a, g.l_cat)
+            coerce(mut g, TS, TA, "", line)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TS, st_a)
+            drop_slot(mut g, TS, st_b)
+            // both ways have let the two boxes go already (unbox and to_text take them over)
+            place(mut g.a, l_done)
+            movsd_load(mut g.a, 0, sr)
+            return TA
+        }
         let arith = op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
         if arith && !(op == "+" && (ta == TS || tb == TS)) {
             // arithmetic: the boxes must hold numbers; as in xampl run the left side is looked

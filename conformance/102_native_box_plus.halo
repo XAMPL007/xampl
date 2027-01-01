@@ -1,0 +1,10 @@
+# 102: + with a value whose kind is known only while running: text on either side joins the two
+# as shown (nil, true, numbers), two numbers add, and anything else stops with xampl run's words
+#! native
+#! out 2a a2 nila truea 1.5ab 6
+#! out X0302 cannot use + on nil
+#! stop X0302
+mem m(k) { ^ [nil, "a", true, 3][k] }
+say(2 + m(1), m(1) + 2, m(0) + m(1), true + m(1), 1.5 + m(1) + "b", m(3) + m(3))
+bach { say(m(0) + 1) } or e { say(e.code, e.msg) }
+say(1 + m(2))
