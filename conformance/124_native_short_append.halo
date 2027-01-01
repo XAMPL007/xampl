@@ -1,0 +1,49 @@
+# 124: s <- s + a short fixed text (1..7 bytes) is written in place by the native code when nothing
+# else owns s and its block has room (no call); a copy kept before, block edges, letters of
+# several bytes: the same text and length as xampl run
+#! native
+#! out 4 2 ab
+#! out 80 78 ab
+#! out 156 154 ab
+#! out 232 230 ab
+#! out 308 306 ab
+#! out 384 382 ab
+#! out 460 458 ab
+#! out 536 534 ab
+#! out 612 610 ab
+#! out 618 abéaba true
+#! out 0 1 x
+#! out 1 9 x1234567z
+#! out 2 17 z1234567z
+#! out 3 25 z1234567z
+#! out 15 121 z1234567z
+#! out 16 129 z1234567z
+#! out 17 137 z1234567z
+#! out 100 801 z1234567z
+#! out qxy qxyxyxyxy 81 true
+t := ""
+rep i in 0..300 {
+    t <- t + "ab"
+    on i % 37 == 0 {
+        u := t
+        t <- t + "é"
+        say(len(t), len(u), cut(u, len(u) - 2, len(u)))
+    }
+}
+say(len(t), cut(t, 0, 7), ends(t, "ab"))
+mem build(n) {
+    s := "x"
+    rep i in 0..n { s <- s + "1234567" + "z" }
+    ^ s
+}
+rep n in [0, 1, 2, 3, 15, 16, 17, 100] {
+    b := build(n)
+    say(n, len(b), cut(b, len(b) - 9, len(b)))
+}
+s := "q"
+keep := []
+rep i in 0..40 {
+    s <- s + "xy"
+    keep <- push(keep, s)
+}
+say(keep[0], keep[3], len(keep[39]), keep[39] == s)

@@ -5915,8 +5915,41 @@ pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
     }
     for j in 0..k {
         let se = ses[j]
+        let l_done = new_label(mut g.a)
         if fixed[j] {
-            let off = rd_rcstr(mut g.a, g.nodes[pieces[k - 1 - j]].text)
+            let ft = g.nodes[pieces[k - 1 - j]].text.clone()
+            let fb = std.bytes.of_str(ft)
+            let fl = fb.len()
+            let nz = true
+            for q in 0..fl { if fb[q] == 0 { nz = false } }
+            if fl >= 1 && fl <= 7 && nz {
+                // a short fixed text onto an s nothing else owns, in a block this code grew (bit
+                // 1 of the length word) with 8 bytes of room past its end: written in place here
+                // (the bytes, the 0 after them, the length word), no call; else app below
+                let l_slow = new_label(mut g.a)
+                if gl {
+                    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
+                } else {
+                    rbp_op(mut g.a, [0x48, 0x8B], 1, d)
+                }
+                bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x83, 0xF8, 0x01])
+                jcc(mut g.a, 5, l_slow)
+                bs(mut g.a, [0x48, 0x8B, 0x41, 0xF8, 0xA8, 0x02])
+                jcc(mut g.a, 4, l_slow)
+                bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x02])
+                jcc(mut g.a, 4, l_slow)
+                bs(mut g.a, [0x48, 0xFF, 0xCA, 0x4C, 0x8D, 0x42, 0x10, 0x4D, 0x0F, 0xBD, 0xC0,
+                             0x4C, 0x8D, 0x4A, 0x17, 0x4D, 0x0F, 0xBD, 0xC9, 0x4D, 0x39, 0xC8])
+                jcc(mut g.a, 5, l_slow)
+                let imm: u64 = 0
+                for q in 0..fl { imm = imm | (fb[q].to_u64() << (8 * q)) }
+                bs(mut g.a, [0x49, 0xB8])
+                d64(mut g.a, imm)
+                bs(mut g.a, [0x4C, 0x89, 0x04, 0x11, 0x48, 0x83, 0x41, 0xF8, fl * 4, 0x48, 0x89, 0xC8])
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_slow)
+            }
+            let off = rd_rcstr(mut g.a, ft)
             rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, off)
         } else {
             rbp_op(mut g.a, [0x48, 0x8B], 2, se)
@@ -5927,6 +5960,7 @@ pub fn gen_self_app(mut g: Gen, nd: Node) -> bool fails { XErr } {
             rbp_op(mut g.a, [0x48, 0x8B], 1, d)
         }
         call_label(mut g.a, g.l_app)
+        place(mut g.a, l_done)
         if gl {
             rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, g.g_off.lookup(nd.text) ?? 0)
         } else {
