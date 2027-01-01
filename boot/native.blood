@@ -2023,11 +2023,13 @@ pub fn emit_list_helpers(mut g: Gen) {
     jcc(mut g.a, 3, p_cap1)
     bs(mut g.a, [0xBA, 0x04, 0, 0, 0])
     place(mut g.a, p_cap1)
-    bs(mut g.a, [0x45, 0x31, 0xC0])
-    call_label(mut g.a, g.l_clone)
-    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
-    call_imp(mut g.a, I_FREE)
-    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xE0])
+    // realloc: the block grows where it lies when it can (large blocks take more pages in place,
+    // no copy), else it moves; the cells move as they are, so no owner changes
+    bs(mut g.a, [0x48, 0x89, 0x55, 0xE0, 0x48, 0x8D, 0x14, 0xD5, 0x20, 0, 0, 0,
+                 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
+    call_imp(mut g.a, I_REALLOC)
+    oom_check(mut g)
+    bs(mut g.a, [0x48, 0x8D, 0x48, 0x10, 0x48, 0x8B, 0x55, 0xE0, 0x48, 0x89, 0x51, 0x08])
     jmp(mut g.a, p_add)
     // shared: our own copy, one owner less on the old one
     // (sized from its length: from its room, a list pushed while shared doubled every time)
