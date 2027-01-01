@@ -158,6 +158,7 @@ pub struct Gen {
     f_g: u64,
     f_fail: u64,
     f_err: u64,
+    f_errc: u64,
     f_pass: u64,
     f_sum: u64,
     m_divz: u64,
@@ -202,7 +203,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -347,6 +348,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.f_g = rd_str(mut g.a, "%.*g")
     g.f_fail = rd_str(mut g.a, "  FAIL  %s: line %I64d: %s\n")
     g.f_err = rd_str(mut g.a, "error: line %I64d: %s\n")
+    g.f_errc = rd_str(mut g.a, "error %s: line %I64d: %s\n")
     g.f_pass = rd_str(mut g.a, "  pass  %s\n")
     g.f_sum = rd_str(mut g.a, "tests: %I64d passed, %I64d failed\n")
     g.m_divz = rd_str(mut g.a, "division by zero")
@@ -1178,6 +1180,7 @@ pub fn emit_helpers(mut g: Gen) {
     jcc(mut g.a, 3, l_own)
     rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_ULINE)
     place(mut g.a, l_own)
+    rbp_op(mut g.a, [0x4C, 0x89], 0, -32)
     rbp_op(mut g.a, [0x48, 0x89], 1, -8)
     rbp_op(mut g.a, [0x48, 0x89], 2, -16)
     // inside a bach: keep what stopped and go back to its handler, in the frame that ran it
@@ -1219,10 +1222,24 @@ pub fn emit_helpers(mut g: Gen) {
     call_imp(mut g.a, I_MALLOC)
     rbp_op(mut g.a, [0x48, 0x89], 0, -24)
     bs(mut g.a, [0x48, 0x89, 0xC1])
+    // with its code, as xampl run shows it ("error X0300: line 5: ..."), when the site gave one
+    let l_noc = new_label(mut g.a)
+    let l_fmt = new_label(mut g.a)
+    rbp_op(mut g.a, [0x4C, 0x8B], 0, -32)
+    bs(mut g.a, [0x4D, 0x85, 0xC0])
+    jcc(mut g.a, 4, l_noc)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_errc)
+    rbp_op(mut g.a, [0x4C, 0x8B], 1, -8)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, -16)
+    bs(mut g.a, [0x48, 0x89, 0x44, 0x24, 0x20])
+    call_imp(mut g.a, I_SPRINTF)
+    jmp(mut g.a, l_fmt)
+    place(mut g.a, l_noc)
     rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, g.f_err)
     rbp_op(mut g.a, [0x4C, 0x8B], 0, -8)
     rbp_op(mut g.a, [0x4C, 0x8B], 1, -16)
     call_imp(mut g.a, I_SPRINTF)
+    place(mut g.a, l_fmt)
     bs(mut g.a, [0x4C, 0x63, 0xC0])
     rbp_op(mut g.a, [0x48, 0x8B], 2, -24)
     bs(mut g.a, [0xB9, 2, 0, 0, 0])
@@ -2206,6 +2223,14 @@ pub fn to_word32(mut g: Gen, name: str, line: u64) {
 pub fn err_line(g: Gen, line: u64) -> i64 {
     if g.kut_file != 0 && file_of(line) == g.kut_file { return (line_of(line) | 2147483648).to_i64() }
     line_of(line).to_i64()
+}
+
+// the written text a message starts with ("mm: sizes differ: " + ...), or ""
+pub fn lead_text(g: Gen, n: u64) -> str {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "str" { return nd.text.clone() }
+    if nd.kind == "bin" && nd.text == "+" { return lead_text(g, nd.kids[0]) }
+    ""
 }
 
 pub fn emit_fail(mut g: Gen, line: u64, msg: u64, code: str) {
@@ -3236,9 +3261,16 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2, 0xB9])
             d32(mut g.a, err_line(g, line))
             // a program's own dosh is X0700; one inside a std/kut.xa word has the code xampl run's
-            // word gives for that message (0 here: worked out from the message when asked)
+            // word gives for that message: from its written start when it has one (code_for looks
+            // for words that start the message), else 0 (worked out from the message when asked)
             if file_of(line) == g.kut_file && g.kut_file != 0 {
-                bs(mut g.a, [0x4D, 0x31, 0xC0])
+                let lead = lead_text(g, nd.kids[1])
+                let c = if lead == "" { "" } else { code_for(lead) }
+                if c == "" || c == "X0999" {
+                    bs(mut g.a, [0x4D, 0x31, 0xC0])
+                } else {
+                    rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, c))
+                }
             } else {
                 rip_op(mut g.a, [0x4C, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "X0700"))
             }
