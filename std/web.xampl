@@ -6,6 +6,13 @@
 #   answer(c, 200, "text/html", page)  send the reply and close
 #   r := fetch("example.com", 80, "/") a GET as a client: {status, head, body}
 
+# kavach: a visitor cannot make a server wait or grow without end. A message's head may be at most
+# WEB_HEAD_MAX bytes and its body WEB_BODY_MAX; each wait for more bytes lasts at most WEB_WAIT_MS.
+# Past any of them the message comes back with ok false and why.
+WEB_HEAD_MAX := 16384
+WEB_BODY_MAX := 8388608
+WEB_WAIT_MS := 10000
+
 #: the words for an HTTP status number
 mem status_text(n: num) -> str {
     on n == 200 { ^ "OK" }
@@ -16,6 +23,9 @@ mem status_text(n: num) -> str {
     on n == 400 { ^ "Bad Request" }
     on n == 404 { ^ "Not Found" }
     on n == 405 { ^ "Method Not Allowed" }
+    on n == 408 { ^ "Request Timeout" }
+    on n == 413 { ^ "Content Too Large" }
+    on n == 431 { ^ "Request Header Fields Too Large" }
     ^ "Internal Server Error"
 }
 
@@ -41,34 +51,56 @@ mem query_of(t: str) {
     ^ q
 }
 
-#: read one whole HTTP message from c: head, then as many body bytes as content-length says
+#: read one whole HTTP message from c: head, then as many body bytes as content-length says.
+#: ok is false when the visitor stopped, waited too long or sent too much; why says which
+#: ("closed", "slow" 408, "head" 431, "length" 400, "body" 413)
 mem read_msg(c) {
     t := ""
     rep find(t, "\r\n\r\n") < 0 {
-        got := recv(c)
-        on got == "" { ^ {head: t, body: "", ok: false} }
+        on len(t) > WEB_HEAD_MAX { ^ {head: "", body: "", ok: false, why: "head"} }
+        got := recv(c, WEB_WAIT_MS)
+        on got == nil { ^ {head: t, body: "", ok: false, why: "slow"} }
+        on got == "" { ^ {head: t, body: "", ok: false, why: "closed"} }
         t <- t + got
     }
     k := find(t, "\r\n\r\n")
+    on k > WEB_HEAD_MAX { ^ {head: "", body: "", ok: false, why: "head"} }
     head := cut(t, 0, k)
     body := cut(t, k + 4, len(t))
     h := head_of(lines(head))
     want := 0
-    on has(h, "content-length") { want <- val(h["content-length"]) }
-    rep len(body) < want {
-        got := recv(c)
-        on got == "" { ^ {head: head, body: body, ok: false} }
-        body <- body + got
+    on has(h, "content-length") {
+        want <- val(h["content-length"])
+        on want == nil || want < 0 || floor(want) != want { ^ {head: head, body: "", ok: false, why: "length"} }
+        on want > WEB_BODY_MAX { ^ {head: head, body: "", ok: false, why: "body"} }
     }
-    ^ {head: head, body: body, ok: true}
+    rep len(body) < want {
+        got := recv(c, WEB_WAIT_MS)
+        on got == nil { ^ {head: head, body: body, ok: false, why: "slow"} }
+        on got == "" { ^ {head: head, body: body, ok: false, why: "closed"} }
+        body <- body + got
+        on len(body) > WEB_BODY_MAX { ^ {head: head, body: "", ok: false, why: "body"} }
+    }
+    ^ {head: head, body: body, ok: true, why: ""}
+}
+
+#: the status to answer a message that was not ok with (0 when there is nothing to answer)
+mem why_status(why: str) -> num {
+    on why == "slow" { ^ 408 }
+    on why == "head" { ^ 431 }
+    on why == "length" { ^ 400 }
+    on why == "body" { ^ 413 }
+    ^ 0
 }
 
 #: the request a visitor sent on connection c
 mem ask(c) {
     m := read_msg(c)
+    on !m.ok { ^ {method: "", path: "", query: {}, head: {}, body: "", ok: false, why: m.why} }
     ls := lines(m.head)
+    on len(ls) == 0 { ^ {method: "", path: "", query: {}, head: {}, body: "", ok: false, why: "length"} }
     first := split(ls[0], " ")
-    on len(first) < 2 { ^ {method: "", path: "", query: {}, head: {}, body: "", ok: false} }
+    on len(first) < 2 { ^ {method: "", path: "", query: {}, head: {}, body: "", ok: false, why: m.why} }
     target := first[1]
     k := find(target, "?")
     path := target
@@ -77,7 +109,7 @@ mem ask(c) {
         path <- cut(target, 0, k)
         qs <- cut(target, k + 1, len(target))
     }
-    ^ {method: first[0], path: path, query: query_of(qs), head: head_of(ls), body: m.body, ok: m.ok}
+    ^ {method: first[0], path: path, query: query_of(qs), head: head_of(ls), body: m.body, ok: true, why: ""}
 }
 
 #: send status, content type and body on c, then close it
