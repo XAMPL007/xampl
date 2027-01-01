@@ -280,7 +280,8 @@ pub fn ck_stmt(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
             c.errs.push(x)
         }
     } else if k == N_MEM {
-        let saved = c.locals.clone()
+        // a memory at the top sees no outer names: nothing to save then (no copy per memory)
+        let saved: Vec<u64> = if c.locals.len() == 0 { [] } else { c.locals.clone() }
         c.locals.clear()
         c.in_mem = true
         learn_kinds(f, r, s, mut c, n)
@@ -666,7 +667,7 @@ pub fn learn_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, m: u64) {
         // a second round reads this round's kinds; when every name is mixed it would read the same
         // nothing as round one did and learn the same, so it is skipped
         let known = false
-        for t in c.mk { if t != KMIX { known = true } }
+        for i in 0..c.mk.len() { if c.mk[i] != KMIX { known = true } }
         if !known { break }
     }
 }
@@ -749,29 +750,35 @@ pub fn ck_kinds(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
         return
     }
     let op = f.nc[n].to_u64()
-    // the operator first: && || == != never stop on kinds, so their sides are not looked at
-    let sym = if op == K_PLUS.to_u64() { "+" } else if op == K_MINUS.to_u64() { "-" } else if op == K_STAR.to_u64() { "*" }
-        else if op == K_SLASH.to_u64() { "/" } else if op == K_PCT.to_u64() { "%" } else if op == K_LT.to_u64() { "<" }
-        else if op == K_GT.to_u64() { ">" } else if op == K_LE.to_u64() { "<=" } else if op == K_GE.to_u64() { ">=" } else { "" }
-    if sym == "" { return }
+    // the operator first, as numbers (no text per node): && || == != never stop on kinds, so
+    // their sides are not looked at; the operator's name is made only for a mistake
+    let cmp = op == K_LT.to_u64() || op == K_GT.to_u64() || op == K_LE.to_u64() || op == K_GE.to_u64()
+    if !cmp && op != K_PLUS.to_u64() && op != K_MINUS.to_u64() && op != K_STAR.to_u64() && op != K_SLASH.to_u64() && op != K_PCT.to_u64() { return }
     let a = kind_of(f, r, c, kid(f, n, 0), false)
     if a == KU { return }
     let b = kind_of(f, r, c, kid(f, n, 1), false)
     if b == KU { return }
-    if sym == "<" || sym == ">" || sym == "<=" || sym == ">=" {
+    if cmp {
         if a == KS && b == KS { return }
         if a != KN {
-            c.errs.push(err(line, "left side of $sym should be a number but is ${kind_name(a)}"))
+            c.errs.push(err(line, "left side of ${op_sym(op)} should be a number but is ${kind_name(a)}"))
         } else if b != KN {
-            c.errs.push(err(line, "right side of $sym should be a number but is ${kind_name(b)}"))
+            c.errs.push(err(line, "right side of ${op_sym(op)} should be a number but is ${kind_name(b)}"))
         }
         return
     }
-    if sym == "+" && (a == KS || b == KS) { return }
+    if op == K_PLUS.to_u64() && (a == KS || b == KS) { return }
     if a == KN || a == KT {
         if b == KN || b == KT { return }
-        c.errs.push(err(line, "cannot use $sym on ${kind_name(a)} and ${kind_name(b)}"))
+        c.errs.push(err(line, "cannot use ${op_sym(op)} on ${kind_name(a)} and ${kind_name(b)}"))
         return
     }
-    c.errs.push(err(line, "cannot use $sym on ${kind_name(a)}"))
+    c.errs.push(err(line, "cannot use ${op_sym(op)} on ${kind_name(a)}"))
+}
+
+// the written form of a kinds-checked operator
+pub fn op_sym(op: u64) -> str {
+    if op == K_PLUS.to_u64() { "+" } else if op == K_MINUS.to_u64() { "-" } else if op == K_STAR.to_u64() { "*" }
+        else if op == K_SLASH.to_u64() { "/" } else if op == K_PCT.to_u64() { "%" } else if op == K_LT.to_u64() { "<" }
+        else if op == K_GT.to_u64() { ">" } else if op == K_LE.to_u64() { "<=" } else { ">=" }
 }
