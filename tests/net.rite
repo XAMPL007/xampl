@@ -30,6 +30,41 @@ m := read_msg(c)
 shut(c)
 check("reply", starts(m.head, "HTTP/1.1 200 OK") && unjson(m.body).sum == 5)
 
+# kavach: a slow visitor, a huge head, a bad length and a huge body are turned away, not waited on
+WEB_WAIT_MS <- 300
+c <- link("127.0.0.1", p)
+s <- wait(l)
+send(c, "GET / HTTP/1.1\r\nHost: x\r\n")
+q <- ask(s)
+check("a visitor who stops mid-head: slow (408) after the wait", !q.ok && q.why == "slow" && why_status(q.why) == 408)
+shut(s)
+shut(c)
+c <- link("127.0.0.1", p)
+s <- wait(l)
+pad := []
+rep i in 0..20000 { pad <- push(pad, "a") }
+big := "X-Pad: " + glue(pad, "") + "\r\n"
+send(c, "GET / HTTP/1.1\r\n" + big + big)
+q <- ask(s)
+check("a head past WEB_HEAD_MAX: head (431)", !q.ok && q.why == "head")
+shut(s)
+shut(c)
+c <- link("127.0.0.1", p)
+s <- wait(l)
+send(c, "POST / HTTP/1.1\r\nContent-Length: -5\r\n\r\n")
+q <- ask(s)
+check("a negative content-length: length (400)", !q.ok && q.why == "length")
+shut(s)
+shut(c)
+c <- link("127.0.0.1", p)
+s <- wait(l)
+send(c, "POST / HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n")
+q <- ask(s)
+check("a content-length past WEB_BODY_MAX: body (413), nothing read", !q.ok && q.why == "body")
+shut(s)
+shut(c)
+WEB_WAIT_MS <- 10000
+
 # errors are caught like any other
 shut(l)
 bad := false
@@ -37,5 +72,5 @@ bach { wait(l) } or e { bad <- e.code == "X0800" }
 check("a closed listener is X0800", bad)
 
 check("json both ways", unjson(json({a: [1, "x", true], b: {c: nil}})) == {a: [1, "x", true], b: {c: nil}})
-say("tests: " + (8 - fails) + " passed, " + fails + " failed")
+say("tests: " + (12 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
