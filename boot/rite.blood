@@ -429,7 +429,24 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
                 .None => Val.List([Val.Num(127.0), Val.Text(""), Val.Text("cannot start the program"), Val.Num(0.0)]),
             }
         },
-        "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" => net_word(name, args, line)?,
+        "serve" | "wait" | "link" => {
+            // kavach S3: at most NET_OPEN_MAX handles open at once, so a script that forgets to
+            // shut (or a flood of visitors it keeps) stops with a clear error, not a starved PC
+            if e.nopen >= NET_OPEN_MAX {
+                let x = err(line, "$name: at most $NET_OPEN_MAX network handles open at once (shut the ones you are done with)")
+                x.code = "X0700"
+                fail x
+            }
+            let v = net_word(name, args, line)?
+            e.nopen += 1
+            v
+        },
+        "shut" => {
+            let v = net_word(name, args, line)?
+            if e.nopen > 0 { e.nopen -= 1 }
+            v
+        },
+        "send" | "recv" | "port" => net_word(name, args, line)?,
         "mudra" => {
             // मुद्रा, a seal: a 64-bit fingerprint (FNV-1a) of the text, as 16 hex digits
             need(args, 1, name, line)?
@@ -731,6 +748,9 @@ pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Clock, std.sys.
 }
 
 // run a loaded program's top level in e; the error that stopped it, if any
+// kavach S3: the most network handles one run may hold open
+pub const NET_OPEN_MAX: u64 = 512
+
 pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } {
     let top = e.nodes[root].kids.clone()
     for k in top {

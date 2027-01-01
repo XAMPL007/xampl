@@ -192,6 +192,8 @@ pub struct Env {
     // [fingerprint of the memory and all it can call, argument bits...] -> the result as json
     // per node: 0 not looked at, 1 `s <- s + ...` that may append in place, 2 never
     appst: Vec<u8>,
+    // kavach S3: network handles this run holds open (serve, wait, link; shut gives one back)
+    nopen: u64,
     krama_on: bool,
     kdisk: Map<Vec<u64>, str>,
     kfp: Vec<u64>,
@@ -354,7 +356,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], krama_on: false, kdisk: Map.new(), kfp: [] }
+    Env { nodes, glob: g, vn: [], vv: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [] }
 }
 
 // s with every secret text of the run replaced by [gupt]

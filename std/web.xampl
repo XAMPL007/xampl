@@ -127,3 +127,54 @@ mem fetch(host: str, port: num, path: str) {
     first := split(lines(m.head)[0], " ")
     ^ {status: val(first[1]), head: head_of(lines(m.head)), body: m.body}
 }
+
+#: the file under root that the request path p names, or nil when p could reach outside root:
+#: the query (from ?) is dropped, "/" and "" mean index.html, and a path with "..", ".", "\",
+#: ":", "%" (encoded bytes), a byte under 32 or an empty part is refused, never cleaned up
+mem web_path(root: str, p: str) {
+    q := find(p, "?")
+    on q >= 0 { p <- cut(p, 0, q) }
+    on !starts(p, "/") { ^ nil }
+    p <- cut(p, 1, len(p))
+    on p == "" { ^ root + "/index.html" }
+    rep i in 0..len(p) {
+        b := ank(p, i)
+        on b < 32 || b == 92 || b == 58 || b == 37 || b == 127 { ^ nil }
+    }
+    rep part in split(p, "/") {
+        on part == "" || part == "." || part == ".." { ^ nil }
+    }
+    ^ root + "/" + p
+}
+
+#: answer connection c with the file under root that path p names: 200 with it, 403 for a path
+#: that could reach outside root, 404 when there is no such file (a folder counts as none);
+#: c is closed after, as answer does
+mem web_file(c, root: str, p: str, kind: str) {
+    f := web_path(root, p)
+    on f == nil {
+        answer(c, 403, "text/plain", "forbidden")
+        ^ 403
+    }
+    i := finfo(f)
+    on i == nil || i[0] != "file" {
+        answer(c, 404, "text/plain", "not found")
+        ^ 404
+    }
+    answer(c, 200, kind, fread(f))
+    ^ 200
+}
+
+pro "web_path keeps to its root" {
+    ok web_path("site", "/") == "site/index.html"
+    ok web_path("site", "/a/b.html?x=1") == "site/a/b.html"
+    ok web_path("site", "/../secret") == nil
+    ok web_path("site", "/a/../../x") == nil
+    ok web_path("site", "/a/./b") == nil
+    ok web_path("site", "/a//b") == nil
+    ok web_path("site", "/..%2fx") == nil
+    ok web_path("site", "/a\\..\\x") == nil
+    ok web_path("site", "/C:/Windows") == nil
+    ok web_path("site", "x") == nil
+    ok web_path("site", "/a\nb") == nil
+}

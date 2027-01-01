@@ -65,6 +65,37 @@ shut(s)
 shut(c)
 WEB_WAIT_MS <- 10000
 
+# kavach S3: files only from under the root; an escape is 403 and reads nothing
+on !exists("net-out/site") { nest("net-out/site") }
+fwrite("net-out/site/index.html", "hello")
+fwrite("net-out/secret.txt", "no")
+mem get_file(path: str) {
+    cc := link("127.0.0.1", p)
+    ss := wait(l)
+    send(cc, "GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n")
+    rq := ask(ss)
+    st := web_file(ss, "net-out/site", rq.path, "text/html")
+    got := recv(cc, 2000)
+    shut(cc)
+    ^ [st, got]
+}
+g := get_file("/")
+check("web_file: / is index.html (200)", g[0] == 200 && ends(g[1], "hello"))
+g <- get_file("/../secret.txt")
+check("web_file: an escape is 403 and reads nothing", g[0] == 403 && ends(g[1], "forbidden"))
+g <- get_file("/nothing.html")
+check("web_file: a missing file is 404", g[0] == 404)
+
+# kavach S3: at most 512 network handles open at once; shut gives them back
+hs := []
+code := ""
+bach { rep i in 0..600 { hs <- push(hs, serve("127.0.0.1", 0)) } } or e { code <- e.code }
+n_open := len(hs)
+rep h in hs { shut(h) }
+h2 := serve("127.0.0.1", 0)
+shut(h2)
+check("past 512 open handles: X0700 (" + n_open + " opened besides the listener), and shut frees them", code == "X0700" && n_open == 511)
+
 # errors are caught like any other
 shut(l)
 bad := false
@@ -76,5 +107,5 @@ check("json both ways", unjson(json({a: [1, "x", true], b: {c: nil}})) == {a: [1
 rem "std/date"
 k := kal()
 check("kal gives now and the zone", len(k) == 2 && k[0] > 1.7e9 && k[1] >= -50400 && k[1] <= 50400 && len(date_text(k[0] + k[1])) == 19)
-say("tests: " + (13 - fails) + " passed, " + fails + " failed")
+say("tests: " + (17 - fails) + " passed, " + fails + " failed")
 on fails > 0 { bye(1) }
