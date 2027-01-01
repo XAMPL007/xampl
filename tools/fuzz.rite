@@ -105,7 +105,29 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
         } or k < 93 {
             # a statement that may stop while running (division by zero, a cell outside a list,
             # a 32-bit word of a fraction): run and native must stop alike
-            r := rand(7)
+            r := rand(10)
+            on r == 7 {
+                # a built-in word given a value whose kind is known only while running: run and
+                # native must give the same answer or stop with the same code and words
+                m := "[nil, \"ab\", true, 3, [2, 1], {k: 1}, -2.5][" + expr(local, 2) + " % 7]"
+                ws := ["abs(M)", "floor(M)", "exp(M)", "sqrt(M)", "len(M)", "sum(M)", "mean(M)", "sort(M)",
+                       "keys(M)", "kind(M)", "str(M)", "trim(M)", "low(M)", "glue(M, \",\")", "has(M, \"k\")",
+                       "cut(M, 0, 1)", "find(M, \"b\")", "max(M, 1)", "pow(M, 2)", "push(M, 1)", "M[0]",
+                       "split(M, \"\")", "dot(M, [1, 1])", "M + 1"]
+                w := glue(split(pick(ws), "M"), m)
+                out <- push(out, pad + "bach { say(" + w + ") } or e { say(e.code, e.msg) }")
+            }
+            on r == 8 {
+                # seed and rand: the same numbers from the same seed
+                out <- push(out, pad + "seed(" + expr(local, 2) + ")")
+                out <- push(out, pad + "bach { say(rand(" + expr(local, 2) + "), rand(1000), rand(7)) } or e { say(e.code, e.msg) }")
+            }
+            on r == 9 {
+                # a call that gives no value, used as a value: nil everywhere
+                n := fresh("n", local)
+                out <- push(out, pad + n + " := nv()")
+                out <- push(out, pad + "say(" + n + ", [nv(), " + expr(local, 2) + "], {k: nv()}, kind(nv()), nv() == nil, \"a\" + nv())")
+            }
             on r >= 5 {
                 # a list built from values whose kind is known only while running: pushed, set
                 # (inside bach, as a set may stop) and shown; run and native must agree
@@ -158,6 +180,8 @@ mem program() -> str {
         mems <- push(mems, "f" + m)
         arity <- push(arity, np)
     }
+    # a memory that gives no value (its calls are nil)
+    out <- push(out, "mem nv() { z := 1 }")
     names := []
     rep g in 0..(rand(3) + 1) {
         out <- push(out, "g" + g + " := " + expr(names, 0))
@@ -216,6 +240,11 @@ on what == "diff" {
                         bad <- bad + 1
                         say("stop differs: " + save("diff", i, p, "run [" + r1[1] + "|" + trim(r1[2]) + "] native [" + r3[1] + "|" + trim(r3[2]) + "]"))
                     }
+                } el {
+                    # every program here is in the native part of the language: a build that
+                    # refuses it is a problem too, stopping or not
+                    bad <- bad + 1
+                    say("build failed (run stops): " + save("diff", i, p, r2[2]))
                 }
             }
         } el {
