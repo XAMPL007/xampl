@@ -1,0 +1,26 @@
+# 72: has(k, key), len(x), ank(t, i), cut(t, a, b), starts/ends and chains like p[1][i] read a
+# kept value where it lies (a loop over a growing kosh or a long text is linear, not quadratic);
+# the answers and the errors are the same as before
+#! out 20000 true false
+#! out 60000 299997
+#! out 101 ello true true
+#! out 7 nil
+#! stop X0302
+k := {}
+rep i in 0..20000 {
+    w := "n" + i
+    on has(k, w) { k[w] <- k[w] + 1 } el { k[w] <- 1 }
+}
+say(len(k), has(k, "n5"), has(k, "zz"))
+p := [[0], [], []]
+rep i in 0..100000 { p[1] <- push(p[1], i * 3) }
+s := 0
+rep i in 0..20000 { s <- s + p[1][i] % 2 }
+t := ""
+rep i in 0..20000 { t <- t + "abc" }
+say(len(t), s + p[1][len(p[1]) - 1] - s)
+h := "hello"
+g := {a: {b: [5, 6, 7]}}
+say(ank(h, 1), cut(h, 1, 5), starts(h, "he"), ends(h, "lo"))
+say(g["a"]["b"][2], g["x"])
+say(has([1, 2], 1))

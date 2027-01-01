@@ -401,11 +401,12 @@ pub const KC_ASSIGN: u8 = 15
 pub const KC_LET: u8 = 16
 pub const KC_PARAM: u8 = 17
 pub const KC_GUARD: u8 = 18
+pub const KC_INDEX: u8 = 19
 
 pub fn kind_code(k: str) -> u8 {
     match k { "num" => KC_NUM, "var" => KC_VAR, "bin" => KC_BIN, "call" => KC_CALL, "block" => KC_BLOCK,
         "expr" => KC_EXPR, "ret" => KC_RET, "if" => KC_IF, "while" => KC_WHILE, "assign" => KC_ASSIGN,
-        "let" => KC_LET, "param" => KC_PARAM, "guard" => KC_GUARD, _ => 0 }
+        "let" => KC_LET, "param" => KC_PARAM, "guard" => KC_GUARD, "index" => KC_INDEX, _ => 0 }
 }
 
 // the kind number of node n (0 for kinds the hot path does not take, and for nodes made later)
@@ -1160,6 +1161,32 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio
                     if e.glob.get_view_str(e.nodes[b0].text) is .Some(gv) { return index_in(gv, kv, nd.line)? }
                 }
             }
+            // name[a][b]...: the chain is walked where it lies too (p[1][i] copied all of p[1]
+            // each read, which made a loop over it quadratic); keys call nothing, so order is free
+            if kc_at(e, b0) == KC_INDEX && no_call(e, nd.kids[1]) {
+                let chain: Vec<u64> = [nd.kids[1]]
+                let q = b0
+                let ok = true
+                while kc_at(e, q) == KC_INDEX {
+                    if !no_call(e, e.nodes[q].kids[1]) { ok = false }
+                    chain.push(e.nodes[q].kids[1])
+                    q = e.nodes[q].kids[0]
+                }
+                if ok && kc_at(e, q) == KC_VAR {
+                    let p = find_at(e, q)
+                    if p != NO {
+                        // keys from the outermost index in (the root's own key first)
+                        let ks: Vec<Val> = []
+                        let c = chain.len()
+                        while c > 0 {
+                            c -= 1
+                            ks.push(eval(mut e, chain[c])?)
+                        }
+                        if p != GLOB { return index_path_in(e.vv[p], ks, 0, nd.line)? }
+                        if e.glob.get_view_str(e.nodes[q].text) is .Some(gv) { return index_path_in(gv, ks, 0, nd.line)? }
+                    }
+                }
+            }
             let base = eval(mut e, nd.kids[0])?
             if base is .Kosh(k) {
                 let key = kosh_key(eval(mut e, nd.kids[1])?, nd.line)?
@@ -1195,6 +1222,29 @@ pub fn no_call(e: Env, n: u64) -> bool {
 }
 
 // base[key] for a value read in place
+// base[ks[i]][ks[i+1]]... read where it lies: each step looks inside the part before, no copies
+pub fn index_path_in(base: Val, ks: [Val], i: u64, line: u64) -> Val fails { XErr } {
+    if i + 1 == ks.len() { return index_in(base, ks[i].clone(), line)? }
+    match base {
+        .List(xs) => {
+            let x = as_num(ks[i].clone(), "index", line)?
+            if x < 0.0 || !is_int(x) || x.to_u64() >= xs.len() {
+                fail err(line, "index ${num_text(x)} is outside 0..${xs.len()}")
+            }
+            index_path_in(xs[x.to_u64()], ks, i + 1, line)?
+        },
+        .Kosh(k) => {
+            let o: Option<u64> = kosh_find(k, kosh_key(ks[i].clone(), line)?)
+            if o is .Some(at) { return index_path_in(k.vals[at], ks, i + 1, line)? }
+            index_path_in(Val.Nil, ks, i + 1, line)?
+        },
+        other => {
+            let v = index_in(other, ks[i].clone(), line)?
+            index_path_in(v, ks, i + 1, line)?
+        },
+    }
+}
+
 pub fn index_in(base: Val, kv: Val, line: u64) -> Val fails { XErr } {
     if base is .Kosh(k) { return kosh_get(k, kosh_key(kv, line)?) }
     let i = as_num(kv, "index", line)?
@@ -1816,12 +1866,84 @@ pub fn open_frame(mut e: Env, names: Vec<u64>, vals: Vec<Val>) {
     e.frames.push(nscopes(e) - 1)
 }
 
+// has(k, key), len(x), ank(t, i), cut(t, a, b) and starts/ends(t, p) when the first value is a
+// kept name and the others call nothing: worked out on the value where it lies; .None: the full way
+pub fn peek_word(mut e: Env, name: str, nd: Node, line: u64) -> Option<Val> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
+    let nk = nd.kids.len()
+    let want: u64 = if name == "len" { 2 } else if name == "has" || name == "ank" || name == "starts" || name == "ends" { 3 } else if name == "cut" { 4 } else { 0 }
+    if want == 0 || nk != want { return .None }
+    let b0 = nd.kids[1]
+    if kc_at(e, b0) != KC_VAR { return .None }
+    for i in 2..nk { if !no_call(e, nd.kids[i]) { return .None } }
+    let p = find_at(e, b0)
+    if p == NO { return .None }
+    let rest: Vec<Val> = []
+    for i in 2..nk { rest.push(eval(mut e, nd.kids[i])?) }
+    if p != GLOB { return peek_on(e.vv[p], name, rest, line)? }
+    if e.glob.get_view_str(e.nodes[b0].text) is .Some(gv) { return peek_on(gv, name, rest, line)? }
+    .None
+}
+
+pub fn peek_on(v: Val, name: str, rest: Vec<Val>, line: u64) -> Option<Val> fails { XErr } {
+    if name == "len" {
+        let q = peek_len(v)
+        if q >= 0.0 { return .Some(Val.Num(q)) }
+        if v is .Text(t) { return .Some(Val.Num(t.len().to_f64())) }
+        return .None
+    }
+    if name == "has" {
+        if v is .Kosh(_) { return .Some(peek_has(v, rest[0].clone(), line)?) }
+        return .None
+    }
+    let .Text(t) = v else { return .None }
+    if name == "ank" {
+        let i = as_num(rest[0].clone(), "ank's index", line)?
+        if i < 0.0 || !is_int(i) || i >= t.len().to_f64() { return .Some(Val.Num(-1.0)) }
+        return .Some(Val.Num(std.bytes.of_str(t)[i.to_u64()].to_f64()))
+    }
+    if name == "cut" {
+        let a = as_num(rest[0].clone(), "cut's start", line)?
+        let b = as_num(rest[1].clone(), "cut's end", line)?
+        let n = t.len().to_f64()
+        let s = std.num.max(0.0, std.num.min(a, n))
+        let f = std.num.max(s, std.num.min(b, n))
+        let si = t.floor_char_boundary(s.to_u64())
+        let fi = t.floor_char_boundary(f.to_u64())
+        return .Some(Val.Text(t[si..fi].clone()))
+    }
+    if rest[0] is .Text(q) { return .Some(Val.Flag(if name == "starts" { t.starts_with(q) } else { t.ends_with(q) })) }
+    .None
+}
+
+// the length of a kosh, list or tensor seen where it lies, or -1 for anything else (the full way)
+pub fn peek_len(v: Val) -> f64 {
+    match v {
+        .Kosh(k) => k.keys.len().to_f64(),
+        .List(xs) => xs.len().to_f64(),
+        .Ten(t) => t.data.len().to_f64(),
+        _ => -1.0,
+    }
+}
+
+// has(k, key) on a kosh seen where it lies
+pub fn peek_has(v: Val, kv: Val, line: u64) -> Val fails { XErr } {
+    if v is .Kosh(k) {
+        let o: Option<u64> = kosh_find(k, kosh_key(kv, line)?)
+        return Val.Flag(o is .Some(_))
+    }
+    Val.Flag(false)
+}
+
 pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns } fails { XErr } {
     let line = nd.line
     let callee = e.nodes[nd.kids[0]].clone()
     let roles = has_roles(e, nd)
     if callee.kind == "var" && !e.fns.contains(callee.text) && !e.glob.contains(callee.text) {
         if roles { fail err(line, "built-in '${callee.text}' takes values by place, not by role") }
+        // a read-only word on a kept name looks at it where it lies (no copy of the whole value
+        // per call: a loop over a growing kosh or a long text was quadratic)
+        let pw = peek_word(mut e, callee.text, nd, line)?
+        if pw is .Some(v) { return v }
         let bargs: Vec<Val> = []
         for i in 1..nd.kids.len() { bargs.push(eval(mut e, nd.kids[i])?) }
         return builtin(mut e, callee.text, bargs, line)?
