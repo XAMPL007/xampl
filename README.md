@@ -49,8 +49,8 @@ its 0.9 ms a job left in). ms, one Windows x64 PC, lower is better; Xampl does n
 
 | | fib | loop | sieve | str | matmul | tree | hash | mandel |
 |---|---|---|---|---|---|---|---|---|
-| **Xampl** | **1.0**\* | **25** | **32** | **3.0** | **4.9** | 44 | 76 | 19 |
-| LuaJIT 2.1 | 10.2 | 30 | 70 | 6.7 | 6.4 | 51 | **72** | **13** |
+| **Xampl** | **1.0**\* | **25** | **32** | **3.0** | **4.9** | 44 | **68** | 19 |
+| LuaJIT 2.1 | 10.2 | 30 | 70 | 6.7 | 6.4 | 51 | 72 | **13** |
 | Node | 17 | 35 | 105 | 42 | 12.5 | **33** | 136 | 20 |
 
 \* `fib(32)`: the native build works the two-call recursion as Pingala's ladder, not call by call.
