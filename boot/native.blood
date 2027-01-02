@@ -106,11 +106,11 @@ priv const D_RNG: u64 = 624
 priv const D_GORSP: u64 = 632
 priv const D_HEAP: u64 = 640
 priv const D_GOCODE: u64 = 648
-// the DLL form's output stream (a FILE), its fd, and its error fd
-priv const D_OUTF: u64 = 656
-priv const D_OUTFD: u64 = 664
-priv const D_ERRFD: u64 = 672
-priv const D_GLOBALS: u64 = 680
+// the DLL form: its caller's block (heap, then the output's address and length and the errors'),
+// then the output buffer and the error buffer (address, length, room)
+priv const D_ARGS: u64 = 656
+priv const D_OB: u64 = 664
+priv const D_GLOBALS: u64 = 712
 
 // a sure type's kind in xampl run's words (nil num bool str list tensor kosh)
 pub fn run_kind(t: u8) -> str {
@@ -452,7 +452,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.a = new_asm()
     g.a.dll = was_dll
     g.a.heap_at = D_HEAP
-    g.a.out_at = D_OUTF
+    g.a.out_at = D_OB
     // the way out is reached from helpers made before xampl_go itself
     if g.a.dll { g.a.quit_l = new_label(mut g.a) }
     g.c_one = rd_f64(mut g.a, 1.0)
@@ -2466,27 +2466,23 @@ pub fn quit(mut g: Gen) {
     if g.a.dll { jmp(mut g.a, q) } else { call_imp(mut g.a, I_EXIT) }
 }
 
-// xampl_go(out handle, err handle, heap) -> exit code: the DLL form's entry. It keeps the
-// caller's registers (rbx rsi rdi rbp r12-r15, xmm6-15), zeroes its own .data past the import
-// table (a DLL kept loaded starts each job as fresh as a new program), takes the heap for every
-// block, points msvcrt's fd 1 and 2 at the two handles (each handle is taken over and closed
-// with its job's fd), then runs the program; every end comes back through the way out, which
-// flushes msvcrt's output, gives the caller its registers back and returns the code.
+// the DLL form's entry (xampl_job). It keeps the caller's registers (rbx rsi rdi rbp r12-r15,
+// xmm6-15), zeroes its own .data past the import table (a DLL kept loaded starts each job as
+// fresh as a new program), takes every block from the caller's heap and writes all its output
+// into memory on that heap (printf and _write go to two buffers: nothing of the host's, no
+// file, no handle), then runs the program; every end comes back through the way out, which puts
+// the buffers' places in the caller's block, gives the caller its registers back and returns the
+// code. The caller copies the output out, then destroys the heap: all of the job goes with it.
 pub fn emit_go(mut g: Gen, entry: u64) -> u64 {
+    // xampl_job(block): a thread's start (its own stack, 8 MB like the exe's); block, made by
+    // the caller on the job's heap, holds the heap; the job writes its output's and errors'
+    // address and length after it, the thread's exit code is the program's
     let go = new_label(mut g.a)
-    // xampl_job(args): a thread's start (its own stack, 8 MB like the exe's) with out, err, heap
-    // at args; the thread's exit code is xampl_go's
-    let job = new_label(mut g.a)
-    g.a.job_l = job
-    place(mut g.a, job)
-    bs(mut g.a, [0x48, 0x89, 0xC8, 0x48, 0x8B, 0x08, 0x48, 0x8B, 0x50, 0x08, 0x4C, 0x8B, 0x40, 0x10])
-    jmp(mut g.a, go)
     place(mut g.a, go)
     bs(mut g.a, [0x53, 0x56, 0x57, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57])
     bs(mut g.a, [0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00])
     for i in 0..10 { xmm_at(mut g.a, 0x7F, 6 + i, 32 + 16 * i) }
-    // r12 out handle, rbx err handle, r13 heap
-    bs(mut g.a, [0x49, 0x89, 0xCC, 0x48, 0x89, 0xD3, 0x4D, 0x89, 0xC5])
+    bs(mut g.a, [0x49, 0x89, 0xCC])
     rip_op(mut g.a, [0x48, 0x8D], 7, SEC_DATA, D_TRSP)
     bs(mut g.a, [0xB9])
     g.a.zpos = g.a.code.len()
@@ -2494,32 +2490,24 @@ pub fn emit_go(mut g: Gen, entry: u64) -> u64 {
     d32(mut g.a, 0)
     bs(mut g.a, [0x31, 0xC0, 0xF3, 0xAA])
     rip_op(mut g.a, [0x48, 0x89], 4, SEC_DATA, D_GORSP)
-    rip_op(mut g.a, [0x4C, 0x89], 5, SEC_DATA, D_HEAP)
-    // the job's output: fd (binary, as the exe sets its stdout) and a "wb" stream on it; its errors: fd
-    let wb = rd_str(mut g.a, "wb")
-    bs(mut g.a, [0x4C, 0x89, 0xE1, 0xBA, 0x00, 0x80, 0x00, 0x00])
-    call_imp(mut g.a, I_OPENOSF)
-    rip_op(mut g.a, [0x89], 0, SEC_DATA, D_OUTFD)
-    bs(mut g.a, [0x89, 0xC1])
-    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_RDATA, wb)
-    call_imp(mut g.a, I_FDOPEN)
-    rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_OUTF)
-    bs(mut g.a, [0x48, 0x89, 0xD9, 0xBA, 0x00, 0x80, 0x00, 0x00])
-    call_imp(mut g.a, I_OPENOSF)
-    rip_op(mut g.a, [0x89], 0, SEC_DATA, D_ERRFD)
+    rip_op(mut g.a, [0x4C, 0x89], 4, SEC_DATA, D_ARGS)
+    bs(mut g.a, [0x49, 0x8B, 0x04, 0x24])
+    rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_HEAP)
     call_label(mut g.a, entry)
-    // the way out (reached by a jump, the code in ecx)
+    // the way out (reached by a jump, the code in ecx): the buffers go in the caller's block
     let q = g.a.quit_l
     place(mut g.a, q)
     rip_op(mut g.a, [0x89], 1, SEC_DATA, D_GOCODE)
     rip_op(mut g.a, [0x48, 0x8B], 4, SEC_DATA, D_GORSP)
-    // close the job's stream (its fd and handle with it) and its error fd: nothing is kept
-    bs(mut g.a, [0x31, 0xC9])
-    call_imp(mut g.a, I_FFLUSH)
-    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_OUTF)
-    call_imp(mut g.a, I_FCLOSE)
-    rip_op(mut g.a, [0x8B], 1, SEC_DATA, D_ERRFD)
-    call_imp(mut g.a, I_CLOSE)
+    rip_op(mut g.a, [0x48, 0x8B], 0, SEC_DATA, D_ARGS)
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_OB)
+    bs(mut g.a, [0x48, 0x89, 0x48, 0x08])
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_OB + 8)
+    bs(mut g.a, [0x48, 0x89, 0x48, 0x10])
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_OB + 24)
+    bs(mut g.a, [0x48, 0x89, 0x48, 0x18])
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, D_OB + 32)
+    bs(mut g.a, [0x48, 0x89, 0x48, 0x20])
     for i in 0..10 { xmm_at(mut g.a, 0x6F, 6 + i, 32 + 16 * i) }
     bs(mut g.a, [0x48, 0x81, 0xC4, 0xC8, 0x00, 0x00, 0x00])
     bs(mut g.a, [0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5F, 0x5E, 0x5B])
@@ -5626,6 +5614,19 @@ pub fn cond_jump_false(mut g: Gen, n: u64, l: u64) -> bool fails { XErr } {
     let nd = g.nodes[n].clone()
     if nd.kind != "bin" { return false }
     let op = nd.text.clone()
+    // a && b: each side jumps to l when false, as && short-circuits (from the flags when it is a
+    // number comparison, else by its truth), never making the 1 / 0 of either side or of the whole
+    if op == "&&" {
+        for k in [nd.kids[0], nd.kids[1]] {
+            if !cond_jump_false(mut g, k, l)? {
+                let t0 = gen_expr(mut g, k)?
+                let t = cond_value(mut g, t0)
+                drop_x0(mut g, t)
+                jfalsy(mut g, t, l)
+            }
+        }
+        return true
+    }
     if !(op == "<" || op == "<=" || op == ">" || op == ">=" || op == "==" || op == "!=") { return false }
     if !simple_num(g, nd.kids[1]) { return false }
     if !num_kind(g, nd.kids[0]) { return false }

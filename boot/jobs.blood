@@ -9,8 +9,8 @@ namespace xampl
 //     does, and the host's own stack is never touched),
 //   - its own private heap, destroyed whole after the job: nothing the job took is left, even
 //     when it stops half way,
-//   - two files of its own for output and errors, made delete-on-close: read back after the job,
-//     then gone. The host's stdout and stderr are never moved.
+//   - its output and errors in memory on that heap, copied out before the heap goes: no file,
+//     no handle. The host's stdout and stderr are never moved.
 // Only Windows' own loader maps the DLL (LoadLibraryW): no memory is written and then run.
 // The DLL is let go after every job (FreeLibrary), so a new build of the file can replace it.
 
@@ -20,14 +20,12 @@ extern service Kernel {
     fn proc_addr(m: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
     fn heap_create(opts: u32, first: u64, most: u64) -> u64 = "HeapCreate"
     fn heap_destroy(h: u64) -> i32 = "HeapDestroy"
-    fn create_file(@ptr name: [u16], access: u32, share: u32, sa: u64, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW"
-    fn this_process() -> u64 = "GetCurrentProcess"
-    fn dup_handle(from_p: u64, h: u64, to_p: u64, mut out: u64, access: u32, inherit: i32, opts: u32) -> i32 = "DuplicateHandle"
+    fn heap_alloc(h: u64, flags: u32, n: u64) -> u64 = "HeapAlloc"
+    // bytes from the job's memory into ours, and ours into the job's
+    fn copy_in(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory"
+    fn copy_out(to: u64, @ptr from: [u8], n: u64) = "RtlMoveMemory"
     fn close_handle(h: u64) -> i32 = "CloseHandle"
-    fn seek(h: u64, dist: i64, at: u64, how: u32) -> i32 = "SetFilePointerEx"
-    fn file_size(h: u64, mut size: i64) -> i32 = "GetFileSizeEx"
-    fn read_file(h: u64, @ptr mut buf: [u8], n: u32, mut got: u32, ov: u64) -> i32 = "ReadFile"
-    fn create_thread(sa: u64, stack: u64, start: u64, @ptr args: [u64], flags: u32, id: u64) -> u64 = "CreateThread"
+    fn create_thread(sa: u64, stack: u64, start: u64, block: u64, flags: u32, id: u64) -> u64 = "CreateThread"
     fn wait_one(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
     fn thread_code(h: u64, mut code: u32) -> i32 = "GetExitCodeThread"
 }
@@ -106,35 +104,18 @@ pub struct JobEnd {
     err: Vec<u8>,
 }
 
-// a delete-on-close file of the job's, open for reading and writing
-fn job_file(p: str) -> u64 needs { Kernel } {
-    let w = utf16z(p) ?? { return 0 }
-    // GENERIC_READ | GENERIC_WRITE, no sharing, CREATE_ALWAYS, TEMPORARY | DELETE_ON_CLOSE
-    let h = Kernel.create_file(w, 0xC0000000, 0, 0, 2, 0x04000100, 0)
-    if h == 0xFFFFFFFFFFFFFFFF { 0 } else { h }
+// n bytes at a in the job's memory
+fn job_bytes(a: u64, n: u64) -> Vec<u8> needs { Kernel } {
+    let b: Vec<u8> = []
+    for _ in 0..n { b.push(0) }
+    if n > 0 { Kernel.copy_in(mut b, a, n) }
+    b
 }
 
-// all a job file holds, then closed (and so deleted)
-fn job_take(h: u64) -> Vec<u8> needs { Kernel } {
-    let size: i64 = 0
-    let _ = Kernel.seek(h, 0, 0, 0)
-    let _ = Kernel.file_size(h, mut size)
-    let buf: Vec<u8> = []
-    for _ in 0..size.to_u64() { buf.push(0) }
-    let at: u64 = 0
-    while at < buf.len() {
-        let got: u32 = 0
-        let part = std.num.min(buf.len() - at, 0x40000000)
-        let tail: Vec<u8> = []
-        for _ in 0..part { tail.push(0) }
-        let ok = Kernel.read_file(h, mut tail, part.to_u32(), mut got, 0)
-        if ok == 0 || got == 0 { break }
-        for j in 0..got.to_u64() { buf[at + j] = tail[j] }
-        at = at + got.to_u64()
-    }
-    let _ = Kernel.close_handle(h)
-    buf.truncate(at)
-    buf
+fn u64_at(b: [u8], at: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..8 { v = v | (b[at + k].to_u64() << (8 * k)) }
+    v
 }
 
 // runs the DLL at dll (a full path) once inside this process; none when it could not be started
@@ -148,42 +129,33 @@ pub fn job_run(dll: str) -> Option<JobEnd> needs { Kernel } {
     nz.push(0)
     let start = Kernel.proc_addr(m, nz)
     if start == 0 { let _ = Kernel.free_lib(m); return .None }
-    let ho = job_file("$dll.out")
-    if ho == 0 { let _ = Kernel.free_lib(m); return .None }
-    let he = job_file("$dll.err")
-    if he == 0 { let _ = Kernel.close_handle(ho); let _ = Kernel.free_lib(m); return .None }
-    // the job takes over (and closes) a copy of each handle; ours stay for reading back
-    let me = Kernel.this_process()
-    let jo: u64 = 0
-    let je: u64 = 0
-    let _ = Kernel.dup_handle(me, ho, me, mut jo, 0, 0, 2)
-    let _ = Kernel.dup_handle(me, he, me, mut je, 0, 0, 2)
     // one thread uses the heap: no locking (HEAP_NO_SERIALIZE)
     let heap = Kernel.heap_create(1, 0, 0)
-    let code: u32 = 0
+    if heap == 0 { let _ = Kernel.free_lib(m); return .None }
+    // the block: the heap, then the job's output address and length and its errors' (zeroed)
+    let block = Kernel.heap_alloc(heap, 8, 40)
     let ran = false
-    if heap != 0 && jo != 0 && je != 0 {
-        let args: Vec<u64> = [jo, je, heap]
+    let code: u32 = 0
+    let out: Vec<u8> = []
+    let err: Vec<u8> = []
+    if block != 0 {
+        let hb: Vec<u8> = []
+        for k in 0..8 { hb.push(((heap >> (8 * k)) & 255).to_u8()) }
+        Kernel.copy_out(block, hb, 8)
         // 8 MB reserved (STACK_SIZE_PARAM_IS_A_RESERVATION)
-        let th = Kernel.create_thread(0, 8388608, start, args, 0x10000, 0)
+        let th = Kernel.create_thread(0, 8388608, start, block, 0x10000, 0)
         if th != 0 {
             let _ = Kernel.wait_one(th, 0xFFFFFFFF)
             let _ = Kernel.thread_code(th, mut code)
             let _ = Kernel.close_handle(th)
             ran = true
+            let bk = job_bytes(block, 40)
+            out = job_bytes(u64_at(bk, 8), u64_at(bk, 16))
+            err = job_bytes(u64_at(bk, 24), u64_at(bk, 32))
         }
-        keep(args)
     }
-    if !ran {
-        if jo != 0 { let _ = Kernel.close_handle(jo) }
-        if je != 0 { let _ = Kernel.close_handle(je) }
-    }
-    if heap != 0 { let _ = Kernel.heap_destroy(heap) }
+    let _ = Kernel.heap_destroy(heap)
     let _ = Kernel.free_lib(m)
-    let out = job_take(ho)
-    let err = job_take(he)
     if !ran { return .None }
     .Some(JobEnd { code: code, out: out, err: err })
 }
-
-fn keep<T>(_v: T) {}

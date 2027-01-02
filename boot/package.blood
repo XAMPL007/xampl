@@ -7,6 +7,6 @@ Package {
     entry: "xampl.main"
     // kernel32 words for running a native build inside this process (jobs.blood)
     ffi: Ffi { symbols: ["LoadLibraryW", "FreeLibrary", "GetProcAddress", "HeapCreate", "HeapDestroy",
-        "CreateFileW", "GetCurrentProcess", "DuplicateHandle", "CloseHandle", "SetFilePointerEx",
-        "GetFileSizeEx", "ReadFile", "CreateThread", "WaitForSingleObject", "GetExitCodeThread"] }
+        "HeapAlloc", "RtlMoveMemory", "CloseHandle", "CreateThread", "WaitForSingleObject",
+        "GetExitCodeThread"] }
 }
