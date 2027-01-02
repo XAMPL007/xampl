@@ -1,0 +1,17 @@
+# 177: a kosh inside a list changed by a key made with + (l[0]["k" + n] <- v): a kosh part, not a
+# list index; a value that calls is worked out before the keys, as xampl run
+#! native
+#! out ["k4"] 5 {v2w: 2, "4x": "y"}
+n := 3
+mem bump() {
+    n <- n + 1
+    ^ 100
+}
+l := [{}, {}]
+l[0]["k" + n] <- bump()
+l[0]["k" + n] <- 5
+l[1]["v" + 2 + "w"] <- 1
+l[1]["v" + 2 + "w"] <- l[1]["v2w"] + 1
+j := 1
+l[j][n + "x"] <- "y"
+say(keys(l[0]), l[0]["k4"], l[1])

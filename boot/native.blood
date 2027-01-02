@@ -4810,7 +4810,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                         // (also a part deeper than one key with a value that calls: xampl run works
                         // the value out before the keys, and the call may change what a key reads)
                         let deep = g.nodes[g.nodes[nd.kids[0]].kids[0]].kind != "var"
-                        if q == NONE && (list_prefix_any(g, nd.kids[0]) != NONE || path_calls(g, nd.kids[0]) || deep && !call_free(g, nd.kids[1])) {
+                        if q == NONE && (list_prefix_any(g, nd.kids[0]) != NONE || path_calls(g, nd.kids[0]) || deep && !call_free(g, nd.kids[1])) || q != NONE && !call_free(g, nd.kids[1]) {
                             // indexes that call memories: worked out once, first (not kept in
                             // kosh_lower: the tree names this pass's slots)
                             gen_setat_keep(mut g, nd)?
@@ -8160,8 +8160,15 @@ pub fn kosh_part(g: Gen, p: u64) -> bool {
     let x = g.nodes[p].clone()
     if x.kind == "field" { return true }
     if x.kind != "index" { return false }
-    let k = g.nodes[x.kids[1]].clone()
-    k.kind == "str" || (k.kind == "var" && kind_of_var(g, k.text) == TS)
+    sure_text(g, x.kids[1])
+}
+
+// surely a text before any code is made: a written text, a text name, or + with a text side
+pub fn sure_text(g: Gen, n: u64) -> bool {
+    let k = g.nodes[n].clone()
+    if k.kind == "str" { return true }
+    if k.kind == "var" { return kind_of_var(g, k.text) == TS }
+    k.kind == "bin" && k.text == "+" && k.kids.len() == 2 && (sure_text(g, k.kids[0]) || sure_text(g, k.kids[1]))
 }
 
 pub fn kosh_setat(g: Gen, nd: Node) -> bool {
