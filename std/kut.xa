@@ -1536,3 +1536,351 @@ mem jod(a, b) {
     rep y in b { xs <- push(xs, y) }
     ^ xs
 }
+
+# ---------------------------------------------------------------- u256 pieces (16 x 16 bits)
+mem wt_num(x, what: str) {
+    on kind(x) != "num" || x < 0 || x != floor(x) || x >= 18446744073709551616 {
+        dosh(what + " should be a whole number from 0 to 2^64 to mix with u256")
+    }
+    t := zeros(16)
+    v := x
+    i := 0
+    rep i < 4 {
+        t[i] <- v % 65536
+        v <- floor(v / 65536)
+        i <- i + 1
+    }
+    ^ t
+}
+
+mem wt_add(a, b) {
+    t := zeros(16)
+    c := 0
+    i := 0
+    rep i < 16 {
+        s := a[i] + b[i] + c
+        on s >= 65536 {
+            t[i] <- s - 65536
+            c <- 1
+        } el {
+            t[i] <- s
+            c <- 0
+        }
+        i <- i + 1
+    }
+    ^ t
+}
+
+mem wt_sub(a, b) {
+    t := zeros(16)
+    c := 0
+    i := 0
+    rep i < 16 {
+        s := a[i] - b[i] - c
+        on s < 0 {
+            t[i] <- s + 65536
+            c <- 1
+        } el {
+            t[i] <- s
+            c <- 0
+        }
+        i <- i + 1
+    }
+    ^ t
+}
+
+mem wt_mul(a, b) {
+    t := zeros(16)
+    c := 0
+    k := 0
+    rep k < 16 {
+        s := c
+        i := 0
+        rep i <= k {
+            s <- s + a[i] * b[k - i]
+            i <- i + 1
+        }
+        lo := s % 65536
+        t[k] <- lo
+        c <- (s - lo) / 65536
+        k <- k + 1
+    }
+    ^ t
+}
+
+#: -1, 0 or 1
+mem wt_cmp(a, b) -> num {
+    i := 15
+    rep i >= 0 {
+        on a[i] < b[i] { ^ -1 }
+        on a[i] > b[i] { ^ 1 }
+        i <- i - 1
+    }
+    ^ 0
+}
+
+mem wt_is0(a) -> bool {
+    i := 0
+    rep i < 16 {
+        on a[i] != 0 { ^ false }
+        i <- i + 1
+    }
+    ^ true
+}
+
+#: how many bits a needs (0 for 0)
+mem wt_blen(a) -> num {
+    i := 15
+    rep i >= 0 {
+        on a[i] != 0 {
+            b := 0
+            v := a[i]
+            rep v >= 1 {
+                v <- floor(v / 2)
+                b <- b + 1
+            }
+            ^ i * 16 + b
+        }
+        i <- i - 1
+    }
+    ^ 0
+}
+
+#: a * m + d for a small m and d (below 65536): [the result, the carry out of 256 bits]
+mem wt_muladd(a, m: num, d: num) {
+    t := zeros(16)
+    c := d
+    i := 0
+    rep i < 16 {
+        s := a[i] * m + c
+        lo := s % 65536
+        t[i] <- lo
+        c <- (s - lo) / 65536
+        i <- i + 1
+    }
+    ^ [t, c]
+}
+
+#: a divided by a small d (1..65535): [quotient, remainder]
+mem wt_divsmall(a, d: num) {
+    q := zeros(16)
+    r := 0
+    i := 15
+    rep i >= 0 {
+        s := r * 65536 + a[i]
+        qi := floor(s / d)
+        q[i] <- qi
+        r <- s - qi * d
+        i <- i - 1
+    }
+    ^ [q, r]
+}
+
+#: a divided by m: [quotient, remainder]; m must not be 0
+mem wt_divmod(a, m) {
+    on wt_is0(m) { dosh("division by zero") }
+    on wt_blen(m) <= 16 {
+        qr := wt_divsmall(a, m[0])
+        ^ [qr[0], wt_num(qr[1], "")]
+    }
+    q := zeros(16)
+    r := zeros(16)
+    j := wt_blen(a) - 1
+    rep j >= 0 {
+        # r <- r * 2 + bit j of a, keeping the bit that leaves the top
+        top := floor(r[15] / 32768)
+        c := floor(a[floor(j / 16)] / wt_pow2(j % 16)) % 2
+        i := 0
+        rep i < 16 {
+            s := r[i] * 2 + c
+            on s >= 65536 {
+                r[i] <- s - 65536
+                c <- 1
+            } el {
+                r[i] <- s
+                c <- 0
+            }
+            i <- i + 1
+        }
+        on top == 1 || wt_cmp(r, m) >= 0 {
+            r <- wt_sub(r, m)
+            q[floor(j / 16)] <- q[floor(j / 16)] + wt_pow2(j % 16)
+        }
+        j <- j - 1
+    }
+    ^ [q, r]
+}
+
+mem wt_pow2(n: num) -> num {
+    p := 1
+    i := 0
+    rep i < n {
+        p <- p * 2
+        i <- i + 1
+    }
+    ^ p
+}
+
+mem wt_dec(a) -> str {
+    on wt_is0(a) { ^ "0" }
+    parts := []
+    v := a
+    rep !wt_is0(v) {
+        qr := wt_divsmall(v, 10000)
+        v <- qr[0]
+        parts <- push(parts, qr[1])
+    }
+    out := str(parts[len(parts) - 1])
+    i := len(parts) - 2
+    rep i >= 0 {
+        p := str(parts[i])
+        rep len(p) < 4 { p <- "0" + p }
+        out <- out + p
+        i <- i - 1
+    }
+    ^ out
+}
+
+mem wt_hex(a) -> str {
+    on wt_is0(a) { ^ "0x0" }
+    digits := "0123456789abcdef"
+    out := "0x"
+    started := false
+    i := 63
+    rep i >= 0 {
+        nib := floor(a[floor(i / 4)] / wt_pow2((i % 4) * 4)) % 16
+        on nib != 0 { started <- true }
+        on started { out <- out + cut(digits, nib, nib + 1) }
+        i <- i - 1
+    }
+    ^ out
+}
+
+#: "123", "0xff" or "0b101" (with _ between digits) -> the value, nil if not a whole number that fits
+mem wt_parse(t: str) {
+    n := len(t)
+    on n == 0 { ^ nil }
+    v := zeros(16)
+    c1 := 0
+    on n > 2 { c1 <- ank(t, 1) }
+    on n > 2 && ank(t, 0) == 48 && (c1 == 120 || c1 == 88 || c1 == 98 || c1 == 66) {
+        bits := 1
+        on c1 == 120 || c1 == 88 { bits <- 4 }
+        i := 2
+        rep i < n {
+            c := ank(t, i)
+            on c != 95 {
+                dg := 99
+                on c >= 48 && c <= 57 { dg <- c - 48 }
+                or c >= 97 && c <= 102 { dg <- c - 87 }
+                or c >= 65 && c <= 70 { dg <- c - 55 }
+                on dg >= wt_pow2(bits) { ^ nil }
+                on wt_blen(v) + bits > 256 { ^ nil }
+                v <- wt_muladd(v, wt_pow2(bits), dg)[0]
+            }
+            i <- i + 1
+        }
+        ^ v
+    }
+    i := 0
+    rep i < n {
+        c := ank(t, i)
+        on c != 95 {
+            on c < 48 || c > 57 { ^ nil }
+            r := wt_muladd(v, 10, c - 48)
+            on r[1] != 0 { ^ nil }
+            v <- r[0]
+        }
+        i <- i + 1
+    }
+    ^ v
+}
+
+# ---------------------------------------------------------------- u256 (native builds)
+# A native u256 is 4 cells of 64 bits; these words work on its 16 pieces of 16 bits (wt_ words
+# above, proven equal to xampl run's u256 by tests/ref/u256_ref.xa), the casts kut_wnum, kut_w16
+# and kut_wmk16 being the native build's own
+
+#: a whole number 0..2^64 -> u256 (xampl run's words when it is anything else)
+mem w_of(x, what: str) -> u256 {
+    on kind(x) != "num" { dosh(what + " should be a whole number from 0 to 2^64 to mix with u256") }
+    on x < 0 || x != floor(x) || x >= 18446744073709551616 { dosh(what + " should be a whole number from 0 to 2^64 to mix with u256") }
+    ^ kut_wnum(x)
+}
+
+#: u256(x): a whole number 0..2^64, or a text (decimal, 0x hex, 0b binary, _ between digits)
+mem w_make(x) -> u256 {
+    on kind(x) == "str" {
+        p := wt_parse(x)
+        on p == nil { dosh("'" + x + "' is not a whole number that fits in 256 bits (decimal, 0x hex or 0b binary)") }
+        ^ kut_wmk16(p)
+    }
+    ^ w_of(x, "u256's value")
+}
+
+#: the 16 pieces of a u256
+mem w_t(a: u256) {
+    t := zeros(16)
+    i := 0
+    rep i < 16 {
+        t[i] <- kut_w16(a, i)
+        i <- i + 1
+    }
+    ^ t
+}
+
+mem w_dec(a: u256) -> str {
+    ^ wt_dec(w_t(a))
+}
+
+mem w_add(a: u256, b: u256) -> u256 {
+    ^ kut_wmk16(wt_add(w_t(a), w_t(b)))
+}
+
+mem w_sub(a: u256, b: u256) -> u256 {
+    ^ kut_wmk16(wt_sub(w_t(a), w_t(b)))
+}
+
+mem w_mul(a: u256, b: u256) -> u256 {
+    ^ kut_wmk16(wt_mul(w_t(a), w_t(b)))
+}
+
+mem w_div(a: u256, b: u256) -> u256 {
+    ^ kut_wmk16(wt_divmod(w_t(a), w_t(b))[0])
+}
+
+mem w_mod(a: u256, b: u256) -> u256 {
+    ^ kut_wmk16(wt_divmod(w_t(a), w_t(b))[1])
+}
+
+mem w_cmp(a: u256, b: u256) -> num {
+    ^ wt_cmp(w_t(a), w_t(b))
+}
+
+# xampl run's bodies of the casts (a native build makes its own)
+mem kut_wnum(x) -> u256 {
+    ^ u256(x)
+}
+
+mem kut_w16(a: u256, i: num) -> num {
+    ^ val(str(band(shr(a, i * 16), 65535)))
+}
+
+mem kut_wmk16(t) -> u256 {
+    v := u256(0)
+    i := 15
+    rep i >= 0 {
+        v <- bor(shl(v, 16), t[i])
+        i <- i - 1
+    }
+    ^ v
+}
+
+pro "u256 pieces" {
+    a := w_make("115792089237316195423570985008687907853269984665640564039457584007908834671663")
+    ok w_dec(a) == "115792089237316195423570985008687907853269984665640564039457584007908834671663"
+    ok w_dec(w_add(a, w_make(977 + 4294967296))) == "0"
+    ok w_dec(w_mul(w_make("0x100000000"), w_make(4294967296))) == "18446744073709551616"
+    ok w_dec(w_mod(w_make("1000000000000000000000000000007"), w_make(1000))) == "7"
+    ok w_cmp(w_make(5), w_make("0x5")) == 0
+}

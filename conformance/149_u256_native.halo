@@ -1,0 +1,24 @@
+# 149: u256 in native builds: made from numbers and texts, shown, + - * / %, orders, mixing with
+# whole numbers, wrapping at 2^256, and xampl run's stops (division by 0, bad numbers and texts)
+#! native
+#! out 115792089237316195423570985008687907853269984665640564039457584007908834671663
+#! out 115792089237316195423570985008687907853269984665640564039457584007908834672640 115792089237316195423570985008687907853269984665640564039457584007908834670686 115792089237316195423570985008687907853269984665640564039457584003716945637215
+#! out 123456789012345678901234567 1
+#! out true true true 12
+#! out 115792089237316195423570985008687907853269984665640564039457584007913129639935 0
+#! out X0400 division by zero
+#! out X0300 u256's value should be a whole number from 0 to 2^64 to mix with u256
+#! out X0407 '12x' is not a whole number that fits in 256 bits (decimal, 0x hex or 0b binary)
+#! out X0300 right side of + should be a whole number from 0 to 2^64 to mix with u256
+a := u256("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f")
+b := u256(977)
+say(a)
+say(a + b, a - b, a * b)
+say(u256("123456789012345678901234567890") / 1000, u256(10) % 3)
+say(a > b, a == a, b < 1000, 5 + u256(7))
+c := u256(0) - 1
+say(c, c + 1)
+bach { say(u256(5) / 0) } or e { say(e.code, e.msg) }
+bach { say(u256(-1)) } or e { say(e.code, e.msg) }
+bach { say(u256("12x")) } or e { say(e.code, e.msg) }
+bach { say(u256(5) + 1.5) } or e { say(e.code, e.msg) }

@@ -37,11 +37,14 @@ priv const TL: u8 = 16
 // a kosh: at run time a list [key, value, key, value, ...] of boxes; its words (kosh_get,
 // kosh_put, kosh_show, ...) are Xampl memories in std/kut.xa
 priv const TK: u8 = 6
+// u256: a list block of 4 cells holding the raw 64-bit pieces, lowest first (owners and freeing as
+// a list of numbers); its own kind so every word and sign knows it
+priv const TW: u8 = 7
 priv const TCLASH: u8 = 255
 
 pub fn is_list(t: u8) -> bool { t >= TL && t != TCLASH }
 // values that live in memory with an owner count: text and lists
-pub fn is_rc(t: u8) -> bool { t == TS || t == TA || t == TK || is_list(t) }
+pub fn is_rc(t: u8) -> bool { t == TS || t == TA || t == TK || t == TW || is_list(t) }
 
 // like refine, but values of different kinds meet in a box (TA) instead of clashing; lists of
 // different items become lists of boxes
@@ -98,7 +101,7 @@ pub fn run_kind(t: u8) -> str {
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
-    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", _ => "unknown" }
+    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", 7 => "u256", _ => "unknown" }
 }
 
 pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
@@ -109,6 +112,7 @@ pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
         "str" => TS,
         // a tensor is a list of numbers (a list made as mixed is not one, in xampl run too)
         "tensor" => TL + TN,
+        "u256" => TW,
         _ => fail err(line, "type '$ty' is not available in native builds yet (use xampl run)"),
     }
 }
@@ -189,6 +193,7 @@ pub struct Gen {
     // (X0406, shown at the call's line as xampl run shows it), and those stops' message nodes
     case_fns: Map<str, bool>,
     case_msgs: Map<u64, bool>,
+    w_boxed: bool,
     f_pass: u64,
     f_sum: u64,
     m_divz: u64,
@@ -233,7 +238,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, epi_plain: false, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -320,6 +325,10 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
         for w in ["kut_chars", "kut_iter", "kosh_keys"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "bach" { out.insert("kut_code", true) }
+    // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
+    if nd.kind == "var" && nd.text == "u256" {
+        for w in ["w_make", "w_of", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec"] { out.insert(w.clone(), true) }
+    }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
     if nd.kind == "setat" { out.insert("kosh_put", true); out.insert("kut_pput", true) }
@@ -355,6 +364,7 @@ pub fn kut_only(g: Gen, name: str) -> bool {
 // std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
 pub fn cast_word(nm: str) -> bool {
     nm == "kut_raw" || nm == "kut_mk" || nm == "kut_tens" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
+        || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -526,6 +536,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         }
         if !more { break }
     }
+    if g.w_boxed { fail err(0, "a u256 kept with values of other kinds (a mixed list, an untyped memory) is not native yet (use xampl run)") }
     g.a.data_len = g.g_next
     entry
 }
@@ -722,7 +733,7 @@ pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
     let ann: Vec<u8> = []
     for i in 0..ts.len() {
         let p = g.nodes[node.kids[i]].clone()
-        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, "tensor" => TL + TN, _ => TU }
+        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, "tensor" => TL + TN, "u256" => TW, _ => TU }
         ann.push(a)
         if refine(pts[i], ts[i]) == TCLASH {
             fits = false
@@ -1842,6 +1853,7 @@ pub fn coerce_words_slow(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
 
 pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     if from == to || to == TU || from == TU { return }
+    if from == TW || to == TW { g.w_boxed = true }
     if to == TA {
         if from == TV {
             // no value as a box: nil
@@ -2575,6 +2587,49 @@ pub fn err_line(g: Gen, line: u64) -> i64 {
 
 // a line as the error routine takes it: the line in bits 0..19, its column (when known, at most
 // 2047) in bits 20..30 ("line 26, col 5", as xampl run shows it)
+// an operator with a u256 on one side (the other a u256 or a whole number 0..2^64, as xampl run
+// mixes them): std/kut.xa's w_of brings a number over, then its w_add w_sub w_mul w_div w_mod
+// or w_cmp does the work
+pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fails { XErr } {
+    let sb = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb)
+    let sides: Vec<(u8, i64, str)> = [(ta, sa, "left side of $op"), (tb, sb, "right side of $op")]
+    let slots: Vec<i64> = []
+    for sd in sides {
+        let (t, s, what) = sd
+        if t == TW { slots.push(s); continue }
+        let w = new_slot(mut g)
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, what))
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        movsd_store(mut g.a, 0, w)
+        let _ = call_mem(mut g, "w_of", [t, TS], [s, w], line)?
+        let s2 = new_slot(mut g)
+        movsd_store(mut g.a, 0, s2)
+        slots.push(s2)
+    }
+    let fname = match op { "+" => "w_add", "-" => "w_sub", "*" => "w_mul", "/" => "w_div", "%" => "w_mod", _ => "w_cmp" }
+    if fname == "w_cmp" && !(op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {
+        fail err(line, "cannot use $op on u256")
+    }
+    let rt = call_mem(mut g, fname, [TW, TW], [slots[0], slots[1]], line)?
+    if fname != "w_cmp" { return rt }
+    // w_cmp gives -1, 0 or 1: compared with 0 by the same op
+    bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9])
+    return num_op(mut g, op)
+}
+
+// a new u256 (4 cells, all 0, len 4): its pointer kept in a new slot (and left in rax)
+pub fn w_new(mut g: Gen) -> i64 {
+    b1(mut g.a, 0xB9)
+    d32(mut g.a, 4)
+    call_label(mut g.a, g.l_lnew)
+    bs(mut g.a, [0x48, 0xC7, 0x00, 4, 0, 0, 0, 0x31, 0xC9, 0x48, 0x89, 0x48, 0x10, 0x48, 0x89, 0x48, 0x18,
+                 0x48, 0x89, 0x48, 0x20, 0x48, 0x89, 0x48, 0x28, 0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    let sp = new_slot(mut g)
+    movsd_store(mut g.a, 0, sp)
+    sp
+}
+
 pub fn line_word(line: u64) -> i64 {
     let c = std.num.min(col_of(line), 2047)
     (std.num.min(line_of(line), 1048575) | (c << 20)).to_i64()
@@ -2742,6 +2797,16 @@ pub fn to_text(mut g: Gen, t: u8) {
     if t == TV {
         rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.s_nil)
         bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        return
+    }
+    if t == TW {
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        g.max_out = std.num.max(g.max_out, 8)
+        g.called.insert("w_dec", true)
+        call_label(mut g.a, g.fn_label.lookup("w_dec") ?? 0)
+        mir_reload(mut g)
         return
     }
     if t == TK && g.fn_label.contains("kosh_show") {
@@ -3394,6 +3459,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
+    if (ta == TW && tb != TS && tb != TA) || (tb == TW && ta != TS && ta != TA) { return w_bin(mut g, op, ta, sa, tb, line)? }
     let scal_b = tb == TN || tb == TB || tb == TS
     let scal_a = ta == TN || ta == TB || ta == TS
     if (op == "==" || op == "!=") && ((ta == TA && scal_b) || (tb == TA && scal_a)) {
@@ -4179,6 +4245,82 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             drop_slot(mut g, TS, st)
             movsd_load(mut g.a, 0, sr)
             return TN
+        },
+        "u256" => {
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            let s = new_slot(mut g)
+            movsd_store(mut g.a, 0, s)
+            return call_mem(mut g, "w_make", [t], [s], line)?
+        },
+        "kut_wnum" => {
+            // a whole number 0..2^64 (std/kut.xa w_of checked it) -> a new u256
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            // (w_of's copy for another kind reaches here never: it has stopped before)
+            if t == TA { coerce(mut g, TA, TN, "kut_wnum's value", line) } else if t != TN { drop_x0(mut g, t); movsd_rd(mut g.a, 0, g.c_zero) }
+            let sx = new_slot(mut g)
+            movsd_store(mut g.a, 0, sx)
+            let sp = w_new(mut g)
+            let l_big = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            let c63 = rd_f64(mut g.a, 9223372036854775808.0)
+            movsd_load(mut g.a, 0, sx)
+            rip_op(mut g.a, [0x66, 0x0F, 0x2F], 0, SEC_RDATA, c63)
+            jcc(mut g.a, 3, l_big)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xD0])
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_big)
+            rip_op(mut g.a, [0xF2, 0x0F, 0x5C], 0, SEC_RDATA, c63)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xD0, 0x48, 0x0F, 0xBA, 0xFA, 0x3F])
+            place(mut g.a, l_done)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sp)
+            bs(mut g.a, [0x48, 0x89, 0x50, 0x10, 0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return TW
+        },
+        "kut_w16" => {
+            // piece i (0..15, 16 bits each, lowest first) of a u256 as a number
+            need_n(nargs, 2, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            want(g, t, TW, "kut_w16's value", line)?
+            let sw = new_slot(mut g)
+            movsd_store(mut g.a, 0, sw)
+            let ti = gen_expr(mut g, nd.kids[2])?
+            want(g, ti, TN, "kut_w16's index", line)?
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8])
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sw)
+            bs(mut g.a, [0x0F, 0xB7, 0x54, 0x48, 0x10, 0xF2, 0x48, 0x0F, 0x2A, 0xC2])
+            let sr = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TW, sw)
+            movsd_load(mut g.a, 0, sr)
+            return TN
+        },
+        "kut_wmk16" => {
+            // a tensor of 16 whole numbers 0..65535 (pieces, lowest first) -> a new u256
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if t == TA { coerce(mut g, TA, TN + TL, "kut_wmk16's value", line) } else { want(g, t, TN + TL, "kut_wmk16's value", line)? }
+            let st = new_slot(mut g)
+            movsd_store(mut g.a, 0, st)
+            let sp = w_new(mut g)
+            rbp_op(mut g.a, [0x4C, 0x8B], 1, st)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sp)
+            for j in 0..4 {
+                bs(mut g.a, [0x31, 0xD2])
+                let q: u64 = 4
+                while q > 0 {
+                    q -= 1
+                    let k = 4 * j + q
+                    bs(mut g.a, [0xF2, 0x4D, 0x0F, 0x2C, 0x81])
+                    d32(mut g.a, (16 + 8 * k).to_i64())
+                    bs(mut g.a, [0x48, 0xC1, 0xE2, 0x10, 0x4C, 0x09, 0xC2])
+                }
+                bs(mut g.a, [0x48, 0x89, 0x50, 16 + 8 * j])
+            }
+            drop_slot(mut g, TN + TL, st)
+            movsd_load(mut g.a, 0, sp)
+            return TW
         },
         "kut_rnd8" => {
             // one byte 0..255 from the system's secure random source (rand_s); it never falls
