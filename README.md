@@ -39,8 +39,21 @@ pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the 
 | `fib(38)` native, no remembering | **34 ms** with Pingala's ladder, 123 ms call by call (clang C -O2: 107 ms) |
 | `fib(32)` in the interpreter | **131 ms** (Python 3.13: 243 ms) |
 | SHA-256 of 1 MB, native, written in Xampl | **0.13 s** |
+| `xampl run` | native code run inside its own process (no second program start), kept per source |
+| Hopper (`xampl hop`) | a job in **0.9 ms** on a live local connection; private heap per job, memory flat over 9000 jobs |
 | Native `.exe` | a few KB, no C compiler, no linker, ASLR + NX, source fingerprint stamped |
 | `rasa` vs nf4 at 4.5 bits | **27% less error** |
+
+Against others, compute only (each one's empty-program start taken off; Xampl by the hopper,
+its 0.9 ms a job left in). ms, one Windows x64 PC, lower is better; Xampl does not win them all yet:
+
+| | fib | loop | sieve | str | tree | mandel | hash | matmul |
+|---|---|---|---|---|---|---|---|---|
+| **Xampl** | **1.3**\* | **26** | **35** | **2.7** | 62 | 20 | 121 | 5.8 |
+| LuaJIT 2.1 | 10.6 | 40 | 66 | 5.0 | 63 | **13** | **73** | **1.8** |
+| Node | 35 | 31 | 113 | 42 | **51** | 19 | 143 | 12 |
+
+\* `fib(32)`: the native build works the two-call recursion as Pingala's ladder, not call by call.
 
 ## ✨ Inside
 
@@ -60,7 +73,7 @@ pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the 
 | | |
 |---|---|
 | Platform | Windows x64 (native `.exe`); the interpreter runs the same programs |
-| Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 168 programs) |
+| Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 180 programs) |
 | Not native yet (run falls back to the interpreter) | `u256` words, `quant`/`rasa`, `kot`, `mm`, `--krama` |
 | Files | `.xa` `.xampl` code · `.halo` proofs · `.lore` docs that run · `.rite` scripts (the only files that may touch files or run programs) |
 | Data | `json`/`unjson`, CSV (`std/csv`), dates (`std/date`), paths, own patterns (`std/rupa`) |
