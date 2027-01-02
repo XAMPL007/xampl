@@ -1,0 +1,35 @@
+# 182: rep COND with one number comparison tests after the body (one jump a round): rounds,
+# a loop that never runs, halves, a NaN end, inside a memory
+#! native
+#! out 45 10
+#! out 0.3125
+#! out 3
+#! out 5
+#! out 5 0 5
+#! out 0
+i := 0
+s := 0
+rep i < 10 { s <- s + i; i <- i + 1 }
+say(s, i)
+j := 10
+rep j >= 0.5 { j <- j / 2 }
+say(j)
+n := 0 / 1
+k := 0
+x := [1, 2, 3]
+rep k < len(x) { k <- k + 1 }
+say(k)
+z := 5
+rep z > z { z <- 1 }
+say(z)
+mem f(a: num) -> num {
+    c := 0
+    rep a <= 100 { a <- a * 3; c <- c + 1 }
+    ^ c
+}
+say(f(1), f(200), f(0.5))
+nan := 0
+bach { nan <- sqrt(-1) } or e { say(e.code) }
+q := 0
+rep q < nan { q <- q + 1 }
+say(q)

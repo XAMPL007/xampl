@@ -4683,18 +4683,31 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             mirror_globals(mut g, nd.kids[1])
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
-            place(mut g.a, l_top)
-            if !cond_jump_false(mut g, nd.kids[0], l_end)? {
-                let t0 = gen_expr(mut g, nd.kids[0])?
-                let t = cond_value(mut g, t0)
-                drop_x0(mut g, t)
-                jfalsy(mut g, t, l_end)
+            // one number comparison: the test after the body (one jump a round), in first at it
+            let rot = cond_true_ok(g, nd.kids[0])
+            let l_body = new_label(mut g.a)
+            if rot {
+                jmp(mut g.a, l_top)
+                place(mut g.a, l_body)
+            } else {
+                place(mut g.a, l_top)
+                if !cond_jump_false(mut g, nd.kids[0], l_end)? {
+                    let t0 = gen_expr(mut g, nd.kids[0])?
+                    let t = cond_value(mut g, t0)
+                    drop_x0(mut g, t)
+                    jfalsy(mut g, t, l_end)
+                }
             }
             let mb0 = g.mir_body
             g.mir_body = if g.nodes[nd.kids[1]].kind == "block" { nd.kids[1] } else { NONE }
             gen_stmt(mut g, nd.kids[1])?
             g.mir_body = mb0
-            jmp(mut g.a, l_top)
+            if rot {
+                place(mut g.a, l_top)
+                cond_jump_true(mut g, nd.kids[0], l_body)?
+            } else {
+                jmp(mut g.a, l_top)
+            }
             place(mut g.a, l_end)
             // borrowed registers back to what they held, read from their slots (kept right)
             while g.mir_swaps.len() > sw0 {
@@ -5718,6 +5731,30 @@ pub fn num_op(mut g: Gen, op: str) -> u8 {
 // mend 4: a condition that compares two numbers jumps to l when false straight from the flags,
 // with no 1 / 0 value made and tested; false when the condition is not of that form (nothing is
 // emitted then)
+// a condition cond_jump_true takes: one < <= > >= of a number with a simple number
+pub fn cond_true_ok(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "bin" || nd.kids.len() != 2 { return false }
+    let op = nd.text.clone()
+    (op == "<" || op == "<=" || op == ">" || op == ">=") && simple_num(g, nd.kids[1]) && num_kind(g, nd.kids[0])
+}
+
+// jump to l when the condition holds (cond_true_ok's shapes only): cond_jump_false's compare with
+// the other side's jump (ja for jbe, jae for jb: an unordered compare still does not jump)
+pub fn cond_jump_true(mut g: Gen, n: u64, l: u64) fails { XErr } {
+    let nd = g.nodes[n].clone()
+    let op = nd.text.clone()
+    let ta = gen_expr(mut g, nd.kids[0])?
+    if ta != TN { fail err(nd.line, "internal: a number condition changed kind") }
+    load_simple(mut g, nd.kids[1], 1)
+    if op == "<" || op == "<=" {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC8])
+    } else {
+        bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+    }
+    jcc(mut g.a, if op == "<" || op == ">" { 7 } else { 3 }, l)
+}
+
 pub fn cond_jump_false(mut g: Gen, n: u64, l: u64) -> bool fails { XErr } {
     let nd = g.nodes[n].clone()
     if nd.kind != "bin" { return false }
