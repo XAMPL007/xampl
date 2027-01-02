@@ -1,0 +1,92 @@
+# 130: a whole program: a reader and calculator (memories calling each other, top-level state,
+# stops caught with bach) and a word index (kosh of lists); native prints what xampl run prints
+#! native
+#! out 1 + 2 * 3 = 7
+#! out (1 + 2) * 3 = 9
+#! out 10 / 4 - -2 = 4.5
+#! out 2 * (3 + 4) * (5 - 1) = 56
+#! out 7 = 7
+#! out stop: X0400 division by zero
+#! out stop: X0302 cannot use + on num and nil
+#! out and 1 [12]
+#! out cat 2 [1, 14]
+#! out dog 1 [7]
+#! out log 1 [11]
+#! out mat 1 [5]
+#! out on 2 [3, 9]
+#! out ran 1 [15]
+#! out sat 2 [2, 8]
+#! out the 5 [0, 4, 6, 10, 13]
+#! out and|cat|dog|log|mat|on|ran|sat|the 9
+# a tiny expression reader and calculator, plus a word index
+mem toks(t: str) {
+    out := []
+    i := 0
+    rep i < len(t) {
+        c := cut(t, i, i + 1)
+        on c == " " {
+            i <- i + 1
+        } or find("+-*/()", c) >= 0 {
+            out <- push(out, c)
+            i <- i + 1
+        } el {
+            j := i
+            rep j < len(t) && find("+-*/() ", cut(t, j, j + 1)) < 0 { j <- j + 1 }
+            out <- push(out, val(cut(t, i, j)))
+            i <- j
+        }
+    }
+    ^ out
+}
+pos := 0
+ts := []
+mem atom() {
+    t := ts[pos]
+    pos <- pos + 1
+    on t == "(" {
+        v := sum2()
+        pos <- pos + 1
+        ^ v
+    }
+    on t == "-" { ^ -atom() }
+    ^ t
+}
+mem prod() {
+    v := atom()
+    rep pos < len(ts) && (ts[pos] == "*" || ts[pos] == "/") {
+        op := ts[pos]
+        pos <- pos + 1
+        r := atom()
+        on op == "*" { v <- v * r } el { v <- v / r }
+    }
+    ^ v
+}
+mem sum2() {
+    v := prod()
+    rep pos < len(ts) && (ts[pos] == "+" || ts[pos] == "-") {
+        op := ts[pos]
+        pos <- pos + 1
+        r := prod()
+        on op == "+" { v <- v + r } el { v <- v - r }
+    }
+    ^ v
+}
+mem calc(t: str) {
+    ts <- toks(t)
+    pos <- 0
+    ^ sum2()
+}
+rep e in ["1 + 2 * 3", "(1 + 2) * 3", "10 / 4 - -2", "2 * (3 + 4) * (5 - 1)", "7"] { say(e, "=", calc(e)) }
+bach { say(calc("1 / 0")) } or e { say("stop:", e.code, e.msg) }
+bach { say(calc("1 + x")) } or e { say("stop:", e.code, e.msg) }
+text := "the cat sat on the mat the dog sat on the log and the cat ran"
+idx := {}
+ws := split(text, " ")
+rep i in 0..len(ws) {
+    w := ws[i]
+    on !has(idx, w) { idx[w] <- [] }
+    idx[w] <- push(idx[w], i)
+}
+ks := sort(keys(idx))
+rep k in ks { say(k, len(idx[k]), idx[k]) }
+say(glue(ks, "|"), len(ks))

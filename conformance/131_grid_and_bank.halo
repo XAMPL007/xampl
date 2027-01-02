@@ -1,0 +1,71 @@
+# 131: a whole program: a wrapping grid simulation over a tensor, and records (koshes in a list
+# inside a kosh) changed by memories; native prints what xampl run prints
+#! native
+#! out ........
+#! out ..#.....
+#! out ...#....
+#! out .###....
+#! out ........
+#! out ........
+#! out 5
+#! out asha 70 [100, -30] true
+#! out ravi 10 [50, 30, -70] true
+#! out meera 70 [0, 70] true
+#! out open asha; open ravi; open meera; asha->ravi 30; ravi->meera 70; refused meera
+#! out 3 {name: "meera", bal: 70, hist: [0, 70]}
+# records, nested koshes, a grid simulation
+W := 8
+H := 6
+g := zeros(W * H)
+rep p in [[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]] { g[p[1] * W + p[0]] <- 1 }
+mem step(g) {
+    n := zeros(W * H)
+    rep y in 0..H {
+        rep x in 0..W {
+            c := 0
+            rep dy in -1..2 {
+                rep dx in -1..2 {
+                    on dx != 0 || dy != 0 { c <- c + g[((y + dy) % H) * W + (x + dx) % W] }
+                }
+            }
+            on c == 3 || (c == 2 && g[y * W + x] == 1) { n[y * W + x] <- 1 }
+        }
+    }
+    ^ n
+}
+rep i in 0..4 { g <- step(g) }
+rep y in 0..H {
+    row := ""
+    rep x in 0..W { on g[y * W + x] == 1 { row <- row + "#" } el { row <- row + "." } }
+    say(row)
+}
+say(sum(g))
+bank := {accounts: [], log: []}
+mem open(b, name, amt) {
+    b.accounts <- push(b.accounts, {name: name, bal: amt, hist: [amt]})
+    b.log <- push(b.log, "open " + name)
+    ^ b
+}
+mem move(b, from, to, amt) {
+    a := b.accounts
+    on a[from].bal < amt {
+        b.log <- push(b.log, "refused " + a[from].name)
+        ^ b
+    }
+    a[from].bal <- a[from].bal - amt
+    a[to].bal <- a[to].bal + amt
+    a[from].hist <- push(a[from].hist, -amt)
+    a[to].hist <- push(a[to].hist, amt)
+    b.accounts <- a
+    b.log <- push(b.log, a[from].name + "->" + a[to].name + " " + amt)
+    ^ b
+}
+bank <- open(bank, "asha", 100)
+bank <- open(bank, "ravi", 50)
+bank <- open(bank, "meera", 0)
+bank <- move(bank, 0, 1, 30)
+bank <- move(bank, 1, 2, 70)
+bank <- move(bank, 2, 0, 500)
+rep ac in bank.accounts { say(ac.name, ac.bal, ac.hist, sum(ac.hist) == ac.bal) }
+say(glue(bank.log, "; "))
+say(len(bank.accounts), bank.accounts[2])
