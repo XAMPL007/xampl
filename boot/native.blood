@@ -259,6 +259,12 @@ pub struct Gen {
     d_bump: u64,
     // the line of a kot that would go in a box (or a bool into a kot's place): not native yet
     nokot: u64,
+    // products of two number names the loop test worked out, kept in xmm3.. for the body's first
+    // statement (cse_rec: keeping them, cse_use: reading them, cse_first: that statement)
+    cse_rec: bool,
+    cse_use: bool,
+    cse_keys: Vec<str>,
+    cse_first: u64,
     l_cut: u64,
     l_app: u64,
     c_neg1: u64,
@@ -295,7 +301,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, mir_refs: [], mir_floor: 8, mir_swaps: [], cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, d_bump: 0, nokot: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, d_bump: 0, nokot: 0, cse_rec: false, cse_use: false, cse_keys: [], cse_first: NONE, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -4689,6 +4695,19 @@ pub fn lookup_local(g: Gen, name: str) -> (i64, u8, u64) {
 }
 
 pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
+    if g.cse_use && n != g.cse_first && g.nodes[n].kind != "block" {
+        g.cse_use = false
+        g.cse_keys = []
+    }
+    gen_stmt_in(mut g, n)?
+    if n == g.cse_first {
+        g.cse_use = false
+        g.cse_keys = []
+        g.cse_first = NONE
+    }
+}
+
+pub fn gen_stmt_in(mut g: Gen, n: u64) fails { XErr } {
     let nd = g.nodes[n].clone()
     match nd.kind {
         "use" => {},
@@ -4856,11 +4875,20 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 place(mut g.a, l_body)
             } else {
                 place(mut g.a, l_top)
+                // products in the test that the first statement works out again: kept
+                let first = cse_first_stmt(g, nd.kids[1])
+                g.cse_keys = []
+                g.cse_rec = first != NONE && cse_pure(g, nd.kids[0], true)
                 if !cond_jump_false(mut g, nd.kids[0], l_end)? {
                     let t0 = gen_expr(mut g, nd.kids[0])?
                     let t = cond_value(mut g, t0)
                     drop_x0(mut g, t)
                     jfalsy(mut g, t, l_end)
+                }
+                g.cse_rec = false
+                if g.cse_keys.len() > 0 {
+                    g.cse_use = true
+                    g.cse_first = first
                 }
             }
             let mb0 = g.mir_body
@@ -5348,6 +5376,25 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         load_simple(mut g, nd.kids[0], 0)
         if divs { div_op(mut g, op, line, sure_nz, 0.0); return TN }
         return num_op(mut g, op)
+    }
+    if op == "*" && (g.cse_rec || g.cse_use) && cse_pair(g, nd) {
+        let key = "${g.nodes[nd.kids[0]].text}*${g.nodes[nd.kids[1]].text}"
+        let i = 0
+        while i < g.cse_keys.len() && g.cse_keys[i] != key { i += 1 }
+        if g.cse_use && i < g.cse_keys.len() {
+            // movapd xmm0, xmm(3 + i): the test's product, the same bits
+            bs(mut g.a, [0x66, 0x0F, 0x28, 0xC3 + i])
+            return TN
+        }
+        if g.cse_rec && i == g.cse_keys.len() && i < 3 {
+            let t0 = gen_expr(mut g, nd.kids[0])?
+            if t0 != TN { fail err(line, "internal: a number value changed kind") }
+            op_simple(mut g, nd.kids[1], 0x59)
+            // movapd xmm(3 + i), xmm0
+            bs(mut g.a, [0x66, 0x0F, 0x28, 0xD8 + 8 * i])
+            g.cse_keys.push(key)
+            return TN
+        }
     }
     let ta = gen_expr(mut g, nd.kids[0])?
     if ta == TN && divs && simple_num(g, nd.kids[1]) {
@@ -7988,6 +8035,39 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
 // by a number index worked out with no call; its value is kept by the name or the list
 // is n worked out with no call into Xampl code (names, written values, arithmetic and joining,
 // list cells by such an index): nothing it does can give any name a new value
+// a * b of two number names (locals of sure number kind)
+pub fn cse_pair(g: Gen, nd: Node) -> bool {
+    let a = g.nodes[nd.kids[0]].clone()
+    let b = g.nodes[nd.kids[1]].clone()
+    if a.kind != "var" || b.kind != "var" { return false }
+    let (_, ta, da) = lookup_local(g, a.text)
+    let (_, tb, db) = lookup_local(g, b.text)
+    da != NONE && db != NONE && ta == TN && tb == TN
+}
+
+// only numbers, names and + - * (and, in a test, orders, && and !): worked out in xmm0..2 alone,
+// no call, no branch that skips a part (no ||)
+pub fn cse_pure(g: Gen, n: u64, intest: bool) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" || nd.kind == "var" { return true }
+    if nd.kind == "un" { return (nd.text == "-" || intest && nd.text == "!") && cse_pure(g, nd.kids[0], intest) }
+    if nd.kind != "bin" { return false }
+    let ar = nd.text == "+" || nd.text == "-" || nd.text == "*"
+    let ts = intest && (nd.text == "<" || nd.text == "<=" || nd.text == ">" || nd.text == ">=" || nd.text == "&&")
+    (ar || ts) && cse_pure(g, nd.kids[0], intest) && cse_pure(g, nd.kids[1], intest)
+}
+
+// the first statement of a loop body when it is name := or <- of plain + - * work, else NONE
+pub fn cse_first_stmt(g: Gen, body: u64) -> u64 {
+    let b = g.nodes[body].clone()
+    if b.kind != "block" || b.kids.len() == 0 { return NONE }
+    let s = g.nodes[b.kids[0]].clone()
+    if (s.kind == "let" && s.ty == "") || s.kind == "assign" && s.kids.len() == 1 {
+        if cse_pure(g, s.kids[0], false) { return b.kids[0] }
+    }
+    NONE
+}
+
 pub fn call_free(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
     if nd.kind == "num" || nd.kind == "str" || nd.kind == "bool" { return true }

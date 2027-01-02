@@ -1,0 +1,56 @@
+# 186: a loop test's products (a * b of number names) kept in registers for the body's first
+# statement: same answers; not with ||, a later statement, or inside a memory when names change
+#! native
+#! out = 42.5 3
+#! out = 1.3496401049888143 5.997987067430807 8
+#! out = 1000 4 11
+#! out = 2
+#! out = 3.5640000000000005 0.9 2
+#! out = 681 81.0625 35
+a := 1.5
+n := 0
+rep a * a < 50 && n < 100 {
+    a <- a * a + 0.25
+    n <- n + 1
+}
+say("=", a, n)
+x := 0.1
+y := 0.2
+k := 0
+rep x * x + y * y < 9 && x * y < 5 {
+    t := x * x - y * y + x * y + 0.3
+    y <- 2 * x * y + 0.1
+    x <- t
+    k <- k + 1
+}
+say("=", x, y, k)
+p := 3
+q := 4
+m := 0
+rep p * q < 100 || m < 3 {
+    p <- p * q - p * p + 20
+    m <- m + 1
+    on m > 10 { p <- 1000 }
+}
+say("=", p, q, m)
+u := 2
+rep u * u > 100 { u <- u * u }
+say("=", u)
+v := 1.1
+w := 0.9
+c := 0
+rep !(v * w > 3) && c < 50 {
+    v <- w * v + v * w
+    c <- c + 1
+}
+say("=", v, w, c)
+mem f(z: num) -> num {
+    r := z
+    j := 0
+    rep r * r < 1000 && j < 20 {
+        r <- r * r + z
+        j <- j + 1
+    }
+    ^ r + j
+}
+say("=", f(1), f(2.5), f(-3))
