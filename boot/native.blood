@@ -368,7 +368,7 @@ pub fn cast_word(nm: str) -> bool {
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
         || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
-        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -4500,6 +4500,84 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             }
             want(g, t1, TW, "$name's second value", line)?
             w_op2(mut g, name, sa, sb)
+            return TW
+        },
+        "kut_wdiv" | "kut_wmod" => {
+            // a / m or a % m (m not 0, std/kut.xa checked): by one 64-bit divisor with div from the
+            // top piece down; else shift and subtract from quotient bit k down, the remainder (in
+            // r8..r11) starting as r0 = a >> (k + 1) (std/kut.xa gives k = blen(a) - blen(m), so only
+            // the bits that can subtract are stepped)
+            need_n(nargs, 4, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            want(g, t0, TW, "$name's value", line)?
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            want(g, t1, TW, "$name's divisor", line)?
+            let sm = new_slot(mut g)
+            movsd_store(mut g.a, 0, sm)
+            let t2 = gen_expr(mut g, nd.kids[3])?
+            want(g, t2, TW, "$name's start", line)?
+            let sr0 = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr0)
+            let t3 = gen_expr(mut g, nd.kids[4])?
+            want(g, t3, TN, "$name's top bit", line)?
+            let sk = new_slot(mut g)
+            movsd_store(mut g.a, 0, sk)
+            let sp = w_new(mut g)
+            let div = name == "kut_wdiv"
+            let l_slow = new_label(mut g.a)
+            let l_done = new_label(mut g.a)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sm)
+            bs(mut g.a, [0x48, 0x8B, 0x42, 0x18, 0x48, 0x0B, 0x42, 0x20, 0x48, 0x0B, 0x42, 0x28])
+            jcc(mut g.a, 5, l_slow)
+            bs(mut g.a, [0x4C, 0x8B, 0x42, 0x10])
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+            rbp_op(mut g.a, [0x4C, 0x8B], 1, sp)
+            bs(mut g.a, [0x31, 0xD2])
+            for jj in 0..4 {
+                let d = 16 + 8 * (3 - jj)
+                bs(mut g.a, [0x48, 0x8B, 0x41, d, 0x49, 0xF7, 0xF0])
+                if div { bs(mut g.a, [0x49, 0x89, 0x41, d]) }
+            }
+            if !div { bs(mut g.a, [0x49, 0x89, 0x51, 0x10]) }
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_slow)
+            let l_loop = new_label(mut g.a)
+            let l_keep = new_label(mut g.a)
+            let l_next = new_label(mut g.a)
+            // the divisor in r12..r15, a in rsi, the result in rdi (saved around the loop: it calls nothing)
+            bs(mut g.a, [0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x56, 0x57])
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sm)
+            bs(mut g.a, [0x4C, 0x8B, 0x62, 0x10, 0x4C, 0x8B, 0x6A, 0x18, 0x4C, 0x8B, 0x72, 0x20, 0x4C, 0x8B, 0x7A, 0x28])
+            rbp_op(mut g.a, [0x48, 0x8B], 6, sa)
+            rbp_op(mut g.a, [0x48, 0x8B], 7, sp)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sr0)
+            bs(mut g.a, [0x4C, 0x8B, 0x42, 0x10, 0x4C, 0x8B, 0x4A, 0x18, 0x4C, 0x8B, 0x52, 0x20, 0x4C, 0x8B, 0x5A, 0x28])
+            movsd_load(mut g.a, 0, sk)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8])
+            place(mut g.a, l_loop)
+            bs(mut g.a, [0x31, 0xC0, 0x49, 0x0F, 0xBA, 0xE3, 0x3F, 0x0F, 0x92, 0xC0,
+                         0x4D, 0x0F, 0xA4, 0xD3, 0x01, 0x4D, 0x0F, 0xA4, 0xCA, 0x01, 0x4D, 0x0F, 0xA4, 0xC1, 0x01, 0x49, 0xD1, 0xE0,
+                         0x48, 0x0F, 0xA3, 0x4E, 0x10, 0x49, 0x83, 0xD0, 0x00,
+                         0x4D, 0x29, 0xE0, 0x4D, 0x19, 0xE9, 0x4D, 0x19, 0xF2, 0x4D, 0x19, 0xFB])
+            jcc(mut g.a, 3, l_keep)
+            bs(mut g.a, [0x84, 0xC0])
+            jcc(mut g.a, 5, l_keep)
+            bs(mut g.a, [0x4D, 0x01, 0xE0, 0x4D, 0x11, 0xE9, 0x4D, 0x11, 0xF2, 0x4D, 0x11, 0xFB])
+            jmp(mut g.a, l_next)
+            place(mut g.a, l_keep)
+            bs(mut g.a, [0x48, 0x0F, 0xAB, 0x4F, 0x10])
+            place(mut g.a, l_next)
+            bs(mut g.a, [0x48, 0xFF, 0xC9])
+            jcc(mut g.a, 9, l_loop)
+            if !div { bs(mut g.a, [0x4C, 0x89, 0x47, 0x10, 0x4C, 0x89, 0x4F, 0x18, 0x4C, 0x89, 0x57, 0x20, 0x4C, 0x89, 0x5F, 0x28]) }
+            bs(mut g.a, [0x5F, 0x5E, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C])
+            place(mut g.a, l_done)
+            drop_slot(mut g, TW, sa)
+            drop_slot(mut g, TW, sm)
+            drop_slot(mut g, TW, sr0)
+            movsd_load(mut g.a, 0, sp)
             return TW
         },
         "band" | "bor" | "bxor" => {

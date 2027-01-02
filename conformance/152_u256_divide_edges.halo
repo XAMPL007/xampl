@@ -1,0 +1,77 @@
+# 152: native u256 / and % at the edges: divisors of 256 bits (top bit set, where a remainder leaves
+# 256 bits while stepping), exactly 2^64 and either side, 3 and 1, a value below its divisor
+#! native
+#! out 0x1 0x0
+#! out 0x1 0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+#! out 0x1 0x7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe
+#! out 0xffffffffffffffffffffffffffffffffffffffffffffffff 0xffffffffffffffff
+#! out 0x1000000000000000100000000000000010000000000000001 0x0
+#! out 0xffffffffffffffff0000000000000000ffffffffffffffff 0x0
+#! out 0x5555555555555555555555555555555555555555555555555555555555555555 0x0
+#! out 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff 0x0
+#! out 0x0 0x8000000000000000000000000000000000000000000000000000000000000000
+#! out 0x1 0x0
+#! out 0x0 0x8000000000000000000000000000000000000000000000000000000000000000
+#! out 0x800000000000000000000000000000000000000000000000 0x0
+#! out 0x800000000000000080000000000000008000000000000000 0x8000000000000000
+#! out 0x7fffffffffffffff80000000000000007fffffffffffffff 0x8000000000000001
+#! out 0x2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0x2
+#! out 0x8000000000000000000000000000000000000000000000000000000000000000 0x0
+#! out 0x0 0x8000000000000000000000000000000000000000000000000000000000000001
+#! out 0x1 0x1
+#! out 0x1 0x0
+#! out 0x800000000000000000000000000000000000000000000000 0x1
+#! out 0x800000000000000080000000000000008000000000000000 0x8000000000000001
+#! out 0x7fffffffffffffff80000000000000007fffffffffffffff 0x8000000000000002
+#! out 0x2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab 0x0
+#! out 0x8000000000000000000000000000000000000000000000000000000000000001 0x0
+#! out 0x0 0x10000000000000000
+#! out 0x0 0x10000000000000000
+#! out 0x0 0x10000000000000000
+#! out 0x1 0x0
+#! out 0x1 0x1
+#! out 0x0 0x10000000000000000
+#! out 0x5555555555555555 0x1
+#! out 0x10000000000000000 0x0
+#! out 0x0 0xffffffffffffffff
+#! out 0x0 0xffffffffffffffff
+#! out 0x0 0xffffffffffffffff
+#! out 0x0 0xffffffffffffffff
+#! out 0x1 0x0
+#! out 0x0 0xffffffffffffffff
+#! out 0x5555555555555555 0x0
+#! out 0xffffffffffffffff 0x0
+#! out 0x0 0x10000000000000001
+#! out 0x0 0x10000000000000001
+#! out 0x0 0x10000000000000001
+#! out 0x1 0x1
+#! out 0x1 0x2
+#! out 0x1 0x0
+#! out 0x5555555555555555 0x2
+#! out 0x10000000000000001 0x0
+#! out 0x0 0x3
+#! out 0x0 0x3
+#! out 0x0 0x3
+#! out 0x0 0x3
+#! out 0x0 0x3
+#! out 0x0 0x3
+#! out 0x1 0x0
+#! out 0x3 0x0
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x0 0x1
+#! out 0x1 0x0
+#! out 0 5 115792089237316195423570985008687907853269984665640564039457584007913129639935 1606938044258990275541962092341162602522202993782792835301376
+m := bnot(u256(0))
+h := shl(u256(1), 255)
+vals := [m, h, h + 1, shl(u256(1), 64), shl(u256(1), 64) - 1, shl(u256(1), 64) + 1, u256(3), u256(1)]
+rep a in vals {
+    rep b in vals {
+        say(hex(a / b), hex(a % b))
+    }
+}
+say(u256(5) / m, u256(5) % m, str(m), str(shl(u256(1), 200)))

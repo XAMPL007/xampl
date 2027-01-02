@@ -1829,8 +1829,26 @@ mem w_t(a: u256) {
     ^ t
 }
 
+#: shown in decimal: pieces of 15 digits, each below 2^53 (exact as a number)
 mem w_dec(a: u256) -> str {
-    ^ wt_dec(w_t(a))
+    on kut_wblen(a) == 0 { ^ "0" }
+    big := kut_wnum(1000000000000000)
+    parts := []
+    v := a
+    rep kut_wblen(v) > 0 {
+        r := w_mod(v, big)
+        v <- w_div(v, big)
+        parts <- push(parts, kut_w16(r, 0) + kut_w16(r, 1) * 65536 + kut_w16(r, 2) * 4294967296 + kut_w16(r, 3) * 281474976710656)
+    }
+    out := str(parts[len(parts) - 1])
+    i := len(parts) - 2
+    rep i >= 0 {
+        p := str(parts[i])
+        rep len(p) < 15 { p <- "0" + p }
+        out <- out + p
+        i <- i - 1
+    }
+    ^ out
 }
 
 mem w_add(a: u256, b: u256) -> u256 {
@@ -1845,12 +1863,21 @@ mem w_mul(a: u256, b: u256) -> u256 {
     ^ kut_wmul(a, b)
 }
 
+#: a / b: the quotient's top bit k = blen(a) - blen(b); the bits above it start the remainder
 mem w_div(a: u256, b: u256) -> u256 {
-    ^ kut_wmk16(wt_divmod(w_t(a), w_t(b))[0])
+    lb := kut_wblen(b)
+    on lb == 0 { dosh("division by zero") }
+    k := kut_wblen(a) - lb
+    on k < 0 { ^ kut_wnum(0) }
+    ^ kut_wdiv(a, b, kut_wshr(a, k + 1), k)
 }
 
 mem w_mod(a: u256, b: u256) -> u256 {
-    ^ kut_wmk16(wt_divmod(w_t(a), w_t(b))[1])
+    lb := kut_wblen(b)
+    on lb == 0 { dosh("division by zero") }
+    k := kut_wblen(a) - lb
+    on k < 0 { ^ a }
+    ^ kut_wmod(a, b, kut_wshr(a, k + 1), k)
 }
 
 mem w_cmp(a: u256, b: u256) -> num {
@@ -1923,6 +1950,14 @@ mem kut_wtz(a: u256) -> num {
 
 mem kut_wblen(a: u256) -> num {
     ^ blen(a)
+}
+
+mem kut_wdiv(a: u256, b: u256, r0: u256, k: num) -> u256 {
+    ^ a / b
+}
+
+mem kut_wmod(a: u256, b: u256, r0: u256, k: num) -> u256 {
+    ^ a % b
 }
 
 mem kut_wshl(a: u256, k: num) -> u256 {
