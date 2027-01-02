@@ -694,10 +694,13 @@ mem kosh_h(k: str) -> num {
     n := len(k)
     i := 0
     rep i < n {
-        h <- (h * 33 + ank(k, i)) % 16777213
+        # h * 33 + a byte stays a whole number below 2^53 while h < 2^46: it is brought down only
+        # then (one sum per byte, the rarer bring-down; the same number every run)
+        h <- h * 33 + ank(k, i)
+        on h > 70368744177664 { h <- h % 16777213 }
         i <- i + 1
     }
-    ^ h
+    ^ h % 16777213
 }
 
 #: a kosh of 16 keys or more keeps an index at item 0: a tensor of m places (a power of two, at
