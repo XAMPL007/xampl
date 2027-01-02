@@ -5846,6 +5846,15 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
         t = t - TL
     }
     let r = refine(t, tv)
+    if r == TCLASH && t == TN && tv == TA {
+        // a value known only while running into a tensor: a number goes in, anything else stops
+        // as xampl run does ("a tensor's number should be a number but is str")
+        movsd_load(mut g.a, 0, sv)
+        coerce(mut g, TA, TN, "a tensor's number", nd.line)
+        movsd_store(mut g.a, 0, sv)
+        tv = TN
+        r = TN
+    }
     if r == TCLASH {
         if t == TA {
             movsd_load(mut g.a, 0, sv)

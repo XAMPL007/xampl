@@ -1,0 +1,47 @@
+# 129: a whole small program (rows made, read back with lines/split/val, grouped in koshes, a
+# tensor of months added into with values known only while running, sorted, json): native prints
+# what xampl run prints
+#! native
+#! out Pune 140205 2867 48.9
+#! out Agra 141194 2842 49.68
+#! out Delhi 141484 2799 50.55
+#! out Surat 141816 2872 49.38
+#! out Kochi 142192 2852 49.86
+#! out Indore 143015 2849 50.2
+#! out Bhopal 145754 2919 49.93
+#! out best month 9 81641
+#! out {"n":20000,"cities":7}
+# sales report: make rows, parse them, group by city, sort by total
+cities := ["Pune", "Delhi", "Agra", "Surat", "Kochi", "Indore", "Bhopal"]
+rows := []
+seed(7)
+rep i in 0..20000 {
+    c := cities[rand(len(cities))]
+    amt := rand(1000) / 10
+    rows <- push(rows, c + "," + str(amt) + "," + str(i % 12 + 1))
+}
+text := glue(rows, "\n")
+tot := {}
+cnt := {}
+months := zeros(12)
+rep l in lines(text) {
+    p := split(l, ",")
+    c := p[0]
+    a := val(p[1])
+    m := val(p[2])
+    on has(tot, c) { tot[c] <- tot[c] + a } el { tot[c] <- a }
+    on has(cnt, c) { cnt[c] <- cnt[c] + 1 } el { cnt[c] <- 1 }
+    months[m - 1] <- months[m - 1] + a
+}
+pairs := []
+rep c in keys(tot) { pairs <- push(pairs, [round(tot[c]), c]) }
+ks := []
+rep pr in pairs { ks <- push(ks, pr[0]) }
+ord := sort(ks)
+rep v in ord {
+    rep pr in pairs {
+        on pr[0] == v { say(pr[1], v, cnt[pr[1]], round(v / cnt[pr[1]] * 100) / 100) }
+    }
+}
+say("best month", argmax(months) + 1, round(max(months[0], months[1])))
+say(json({n: len(rows), cities: len(keys(tot))}))
