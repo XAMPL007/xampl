@@ -143,6 +143,12 @@ pub struct Gen {
     // they are made (NONE: none); only a statement of the body itself, never one inside an if,
     // so every way on from there has made it
     mir_body: u64,
+    // the loop being made: what its condition and body name (their slots, GMIR + top-level places),
+    // the first mirror it made itself, and mirrors it borrowed from outer loops (index, what the
+    // register held before) to give back, reloaded from their slots, where the loop ends
+    mir_refs: Vec<i64>,
+    mir_floor: u64,
+    mir_swaps: Vec<(u64, i64)>,
     nodes: Vec<Node>,
     fn_names: Vec<str>,
     fn_node: Map<str, u64>,
@@ -278,7 +284,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
         cur_fn: "", kut_file: kut_file, bach_e: [], bach_sl: [], epi: 0, epi_plain: false, changed: false, l_n2s: 0, l_inc: 0, l_dec: 0, l_new: 0, l_cat: 0, l_err: 0,
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
-        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
+        f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, mir_refs: [], mir_floor: 8, mir_swaps: [], cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
         m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
@@ -1407,14 +1413,13 @@ pub fn mirror_globals(mut g: Gen, body: u64) {
     let ns: Vec<str> = []
     set_names(g, body, mut ns)
     for nm in ns {
-        if g.a.mir_d.len() >= 8 { return }
+        if g.a.mir_d.len() >= 8 && g.mir_floor >= 8 { return }
         let (d, t, depth) = lookup_local(g, nm)
         if depth != NONE {
             // a number local made before the loop (t <- t + ...): its slot kept in a register
             // too, so the chain of adds never waits on memory
-            if t == TN && mir_of(g.a, d) == NONE {
-                g.a.mir_d.push(d)
-                mir_load(mut g, g.a.mir_d.len() - 1)
+            if t == TN && mir_of(g.a, d) == NONE && mir_take(mut g, d) {
+                mir_load(mut g, mir_of(g.a, d))
             }
             continue
         }
@@ -1422,10 +1427,44 @@ pub fn mirror_globals(mut g: Gen, body: u64) {
         if g.g_off.lookup(nm) is .Some(off) {
             let key = GMIR + off.to_i64()
             if mir_of(g.a, key) != NONE { continue }
-            g.a.mir_d.push(key)
-            mir_load(mut g, g.a.mir_d.len() - 1)
+            if mir_take(mut g, key) { mir_load(mut g, mir_of(g.a, key)) }
         }
     }
+}
+
+// a register for d (a slot or GMIR + a top-level place): a free one, or, in a loop that names it,
+// one an outer loop holds a name in that this loop never names (given back where it ends); the
+// caller loads it (or stores d, which fills both)
+pub fn mir_take(mut g: Gen, d: i64) -> bool {
+    if g.a.mir_d.len() < 8 { g.a.mir_d.push(d); return true }
+    let lim = std.num.min(g.mir_floor, g.a.mir_d.len())
+    for j in 0..lim {
+        let old = g.a.mir_d[j]
+        if g.mir_refs.contains(old) { continue }
+        let taken = false
+        for sw in g.mir_swaps { if sw.0 == j { taken = true } }
+        if taken { continue }
+        g.mir_swaps.push((j, old))
+        g.a.mir_d[j] = d
+        return true
+    }
+    false
+}
+
+// the places the names under n stand for now (slots of locals, GMIR + top-level places)
+pub fn name_refs(g: Gen, n: u64, mut out: Vec<i64>) {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "fn" { return }
+    if nd.kind == "var" || nd.kind == "assign" || nd.kind == "let" {
+        let (d, _t, depth) = lookup_local(g, nd.text)
+        if depth != NONE {
+            if !out.contains(d) { out.push(d) }
+        } else if g.g_off.lookup(nd.text) is .Some(off) {
+            let k = GMIR + off.to_i64()
+            if !out.contains(k) { out.push(k) }
+        }
+    }
+    for k in nd.kids { name_refs(g, k, mut out) }
 }
 
 pub fn set_names(g: Gen, n: u64, mut ns: Vec<str>) {
@@ -4526,8 +4565,9 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 g.sc_ty[top].insert(nd.text.clone(), ty)
                 // a number made by the loop body itself waits in a register too (t := ...;
                 // z <- t reads no memory); its slot stays right, as every mirrored one's
-                if ty == TN && g.mir_body != NONE && g.a.mir_d.len() < 8 && g.nodes[g.mir_body].kids.contains(n) {
-                    g.a.mir_d.push(d)
+                if ty == TN && g.mir_body != NONE && g.nodes[g.mir_body].kids.contains(n) {
+                    g.mir_refs.push(d)
+                    let _ = mir_take(mut g, d)
                 }
                 movsd_store(mut g.a, 0, d)
             }
@@ -4604,6 +4644,14 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         },
         "while" => {
             let mir0 = g.a.mir_d.len()
+            let refs0 = g.mir_refs.clone()
+            let floor0 = g.mir_floor
+            let sw0 = g.mir_swaps.len()
+            let refs: Vec<i64> = []
+            name_refs(g, nd.kids[0], mut refs)
+            name_refs(g, nd.kids[1], mut refs)
+            g.mir_refs = refs
+            g.mir_floor = mir0
             mirror_globals(mut g, nd.kids[1])
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
@@ -4620,7 +4668,15 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             g.mir_body = mb0
             jmp(mut g.a, l_top)
             place(mut g.a, l_end)
+            // borrowed registers back to what they held, read from their slots (kept right)
+            while g.mir_swaps.len() > sw0 {
+                let sw = g.mir_swaps.pop() ?? (0, 0)
+                g.a.mir_d[sw.0] = sw.1
+                mir_load(mut g, sw.0)
+            }
             g.a.mir_d.truncate(mir0)
+            g.mir_refs = refs0
+            g.mir_floor = floor0
         },
         "for" => {
             g.sc_disp.push(Map.new())

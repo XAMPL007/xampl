@@ -1,0 +1,46 @@
+# 172: an inner loop that needs registers borrows ones outer loops hold names in that it never
+# names, and gives them back (read from their slots) where it ends: by its condition or by ^
+#! native
+#! out 330 150 35.2578125 75.5234375 11450.395252144976
+#! out 453
+mem half(v) { ^ v / 2 }
+a := 0
+b := 0
+c := 0.5
+d := 1.25
+tot := 0
+rep y in 0..6 {
+    rep x in 0..5 {
+        p := x * 1.5
+        q := y + 0.25
+        r := 0.0
+        k := 0
+        rep k < 50 && r < 40.0 {
+            t := r * 1.5 + p - q * 0.5
+            u := t * t - r
+            r <- half(u) + 1.0
+            on k == 7 && y == 3 { r <- 100.0 }
+            k <- k + 1
+        }
+        a <- a + k
+        b <- b + x * y
+        tot <- tot + r
+    }
+    c <- c * 1.5 + y
+    d <- d + c
+}
+say(a, b, c, d, tot)
+mem find(lim, st) {
+    s := st
+    j := 0
+    rep j < lim {
+        w := s * 2.0 + j
+        on w > 90.0 { ^ w }
+        s <- w - s
+        j <- j + 1
+    }
+    ^ s
+}
+g := 0.0
+rep m in 0..8 { g <- g + find(m * 3, m + 0.5) }
+say(g)
