@@ -43,6 +43,13 @@ pub const G_LLEN: u64 = 26   // a <- len(list b)
 pub const G_LPUSH: u64 = 27  // slot c pushed onto list a
 pub const G_MODK: u64 = 28   // a <- b % consts[c] (a written number, not 0)
 pub const G_FORL: u64 = 29   // a <- a + 1; to c when a < b (the for loop's turn, test and jump in one)
+pub const G_LOOPJ: u64 = 30  // count a turn of a while loop and go to c (LOOP and JMP in one)
+pub const G_JLTK: u64 = 31   // to c when NOT (a < consts[b]); JLEK .. JNEK as JLE .. JNE
+pub const G_JLEK: u64 = 32
+pub const G_JGTK: u64 = 33
+pub const G_JGEK: u64 = 34
+pub const G_JEQK: u64 = 35
+pub const G_JNEK: u64 = 36
 
 pub struct Gk {
     code: Vec<u64>,
@@ -139,7 +146,7 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         if e.nodes[n].ty != "" && e.nodes[n].ty != "num" { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
         let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
         let slot = c.ltop
-        if r != slot { gc_emit(mut c, G_MOV, slot, r, 0) }
+        if r != slot { gc_into(mut c, slot, r) }
         c.names.push(e.nodes[n].text.clone())
         c.slots.push(slot)
         c.ltop = slot + 1
@@ -169,7 +176,7 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         }
         if slot == NO { c.why = "${c.why} s:${e.nodes[n].kind}"; c.ok = false; return }
         let r = gc_expr(mut e, mut c, e.nodes[n].kids[0])
-        if r != slot { gc_emit(mut c, G_MOV, slot, r, 0) }
+        if r != slot { gc_into(mut c, slot, r) }
         c.next = c.ltop
     } else if k == "expr" {
         gc_expr(mut e, mut c, e.nodes[n].kids[0])
@@ -199,8 +206,7 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         let fixes: Vec<u64> = []
         gc_cond(mut e, mut c, e.nodes[n].kids[0], mut fixes)
         gc_stmt(mut e, mut c, e.nodes[n].kids[1])
-        gc_emit(mut c, G_LOOP, 0, 0, 0)
-        gc_emit(mut c, G_JMP, 0, 0, top)
+        gc_emit(mut c, G_LOOPJ, 0, 0, top)
         let here = c.code.len()
         for x in fixes { c.code[x + 3] = here }
     } else if k == "for" {
@@ -253,6 +259,15 @@ pub fn gc_changes(e: Env, n: u64, nm: str) -> bool {
     }
     for q in e.nodes[n].kids { if gc_changes(e, q, nm) { return true } }
     false
+}
+
+// the value in slot r into slot (a kept name's): a new value's last step writes straight there
+// (it reads its own inputs first, so x <- x * y + z stays right), else a copy
+pub fn gc_into(mut c: Gc, slot: u64, r: u64) {
+    let lp = c.code.len()
+    if r >= c.ltop && lp >= 4 && c.code[lp - 3] == r && c.code[lp - 4] != G_CALL && c.code[lp - 4] != G_GLOB {
+        c.code[lp - 3] = slot
+    } else { gc_emit(mut c, G_MOV, slot, r, 0) }
 }
 
 // x <- push(x, v) with the builtin push
@@ -313,6 +328,15 @@ pub fn gc_cond(mut e: Env, mut c: Gc, n: u64, mut fixes: Vec<u64>) {
             return
         }
         let j = if op == "<" { G_JLT } else if op == "<=" { G_JLE } else if op == ">" { G_JGT } else if op == ">=" { G_JGE } else if op == "==" { G_JEQ } else if op == "!=" { G_JNE } else { NO }
+        if j != NO && e.nodes[e.nodes[n].kids[1]].kind == "num" {
+            // i < 100: the written number goes in the step itself
+            let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
+            let ki = gc_const(mut c, e.nodes[e.nodes[n].kids[1]].num)
+            fixes.push(c.code.len())
+            gc_emit(mut c, j + 23, a, ki, 0)
+            c.next = c.ltop
+            return
+        }
         if j != NO {
             let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
             let b = gc_expr(mut e, mut c, e.nodes[n].kids[1])
@@ -374,6 +398,16 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
         let op = e.nodes[n].text.clone()
         let o = if op == "+" { G_ADD } else if op == "-" { G_SUB } else if op == "*" { G_MUL } else if op == "/" { G_DIV } else if op == "%" { G_MOD } else { NO }
         if o == NO { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
+        // 2 * x, 1 + x: the same as x * 2, x + 1 (both sides are numbers here: + and * of two
+        // numbers give the same either way round), so the written number goes in the step
+        let lk = e.nodes[n].kids[0]
+        if (o == G_ADD || o == G_MUL) && e.nodes[lk].kind == "num" && e.nodes[e.nodes[n].kids[1]].kind != "num" {
+            let b0 = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+            let ki = gc_const(mut c, e.nodes[lk].num)
+            let r = gc_alloc(mut c)
+            gc_emit(mut c, if o == G_ADD { G_ADDK } else { G_MULK }, r, b0, ki)
+            return r
+        }
         let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
         // x - 1: the written number goes in the step itself
         let rk = e.nodes[n].kids[1]
@@ -511,6 +545,18 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
             23 => { e.gstack[base + a] = e.gstack[base + b] * e.gcodes[ci].consts[d]; continue },
             4 => { e.gstack[base + a] = e.gstack[base + b] * e.gstack[base + d]; continue },
             18 => { return (e.gstack[base + a], true) },
+            30 => {
+                turns += 1
+                if turns > 100_000_000 { return (0.0, false) }
+                pc = d
+                continue
+            },
+            31 => { if !(e.gstack[base + a] < e.gcodes[ci].consts[b]) { pc = d }; continue },
+            32 => { if !(e.gstack[base + a] <= e.gcodes[ci].consts[b]) { pc = d }; continue },
+            33 => { if !(e.gstack[base + a] > e.gcodes[ci].consts[b]) { pc = d }; continue },
+            34 => { if !(e.gstack[base + a] >= e.gcodes[ci].consts[b]) { pc = d }; continue },
+            35 => { if !(e.gstack[base + a] == e.gcodes[ci].consts[b]) { pc = d }; continue },
+            36 => { if !(e.gstack[base + a] != e.gcodes[ci].consts[b]) { pc = d }; continue },
             29 => {
                 let x = e.gstack[base + a] + 1.0
                 e.gstack[base + a] = x

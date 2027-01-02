@@ -1,0 +1,22 @@
+# 171: ganak writes a new value straight into its name (x <- x * y + x reads before it writes),
+# takes a written number on the left of + and *, compares with written numbers in one step
+#! native
+#! out 10.5 2 12305
+a := 1.5
+b := 2
+s := 0
+rep i in 0..50 {
+    a <- a * b + a
+    b <- 1 + b * 0.5
+    c := 2 * a - b
+    a <- a % 97
+    on a >= 50 { s <- s + 1 }
+    on 3 != i { s <- s + 0.5 }
+    k := 0
+    rep k < 3 && a != -1 {
+        k <- k + 1
+        a <- 0 + a - 0.25
+    }
+    s <- s + c
+}
+say(a, b, s)
