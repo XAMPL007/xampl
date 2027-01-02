@@ -87,6 +87,8 @@ pub struct Asm {
     // after it adds into xmm(8+m) itself (one move less on the running sum's chain)
     last_addm: u64,
     last_addm_m: u64,
+    // where a copy of a summed register into xmm0 ends (a statement that drops xmm0 takes it off)
+    last_cpx: u64,
     // mend 4: number parameters the memory never changes, kept in xmm8.. for the whole memory
     // (the frame slot stays right too): reads of slot mir_d[i] use register 8 + i instead
     mir_d: Vec<i64>,
@@ -108,7 +110,7 @@ pub struct Asm {
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [], dll: false, hth: [], heap_at: 0, out_at: 0, quit_l: NONE, zpos: NONE, zfrom: 0 }
+          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, last_cpx: NONE, mir_d: [], dll: false, hth: [], heap_at: 0, out_at: 0, quit_l: NONE, zpos: NONE, zfrom: 0 }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -264,6 +266,7 @@ pub fn sse_rbp(mut a: Asm, pre: u64, op: u64, reg: u64, disp: i64) {
         bs(mut a, [0xF2, 0x44, 0x0F, 0x11, 0x80 | (m << 3) | 5])
         d32(mut a, disp)
         bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | m])
+        a.last_cpx = a.code.len()
         a.last_addm = NONE
         return
     }
@@ -315,6 +318,7 @@ pub fn sse_rip(mut a: Asm, pre: u64, op: u64, reg: u64, sec: u64, off: u64) {
         bs(mut a, [0xF2, 0x44, 0x0F, 0x11, (m << 3) | 5])
         rip(mut a, sec, off, 0)
         bs(mut a, [0x66, 0x41, 0x0F, 0x28, 0xC0 | m])
+        a.last_cpx = a.code.len()
         a.last_addm = NONE
         return
     }

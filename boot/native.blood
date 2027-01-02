@@ -4606,12 +4606,14 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 coerce(mut g, t, vt, "'${nd.text}'", nd.line)
                 drop_slot(mut g, if vt != TU { vt } else { t }, d)
                 movsd_store(mut g.a, 0, d)
+                drop_cpx(mut g)
             } else if g.g_off.lookup(nd.text) is .Some(off) {
                 set_global_type(mut g, nd.text, t, nd.line)?
                 let gt = g.g_ty.lookup(nd.text) ?? t
                 coerce(mut g, t, gt, "'${nd.text}'", nd.line)
                 drop_global(mut g, gt, off)
                 sse_rip(mut g.a, 0xF2, 0x11, 0, SEC_DATA, off)
+                drop_cpx(mut g)
             } else if g.last {
                 fail err(nd.line, "'${nd.text}' was never kept (use :=)")
             }
@@ -4745,17 +4747,10 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 for _k in g.nodes[nd.kids[2]].kids.clone() { labs.push(new_label(mut g.a)) }
                 il_emit(mut g, nd.kids[2], nd.text, sc, se, ivars, iasg, l_top, l_end, labs)
             }
-            place(mut g.a, l_top)
-            let mc = mir_of(g.a, sc)
-            let me = mir_of(g.a, se)
-            if same_ct && mc != NONE && me != NONE {
-                // counter and end both in registers: compared there (ucomisd xmm(8+mc), xmm(8+me))
-                bs(mut g.a, [0x66, 0x45, 0x0F, 0x2E, 0xC0 | (mc << 3) | me])
-            } else {
-                movsd_load(mut g.a, 0, sc)
-                sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
-            }
-            jcc(mut g.a, 3, l_end)
+            // the test sits after the body (one jump a round, not two): in first at the test
+            let l_body = new_label(mut g.a)
+            jmp(mut g.a, l_top)
+            place(mut g.a, l_body)
             if !same_ct { movsd_store(mut g.a, 0, si) }
             if iok {
                 // each statement marked, for a return from the whole-number loop
@@ -4782,7 +4777,18 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                 sse_rip(mut g.a, 0xF2, 0x58, 0, SEC_RDATA, g.c_one)
                 movsd_store(mut g.a, 0, sc)
             }
-            jmp(mut g.a, l_top)
+            place(mut g.a, l_top)
+            let mc = mir_of(g.a, sc)
+            let me = mir_of(g.a, se)
+            if same_ct && mc != NONE && me != NONE {
+                // counter and end both in registers: compared there (ucomisd xmm(8+mc), xmm(8+me))
+                bs(mut g.a, [0x66, 0x45, 0x0F, 0x2E, 0xC0 | (mc << 3) | me])
+            } else {
+                movsd_load(mut g.a, 0, sc)
+                sse_rbp(mut g.a, 0x66, 0x2E, 0, se)
+            }
+            // on while below (jb: the exact other side of jae, so an unordered end runs the same)
+            jcc(mut g.a, 2, l_body)
             place(mut g.a, l_end)
             g.a.mir_d.truncate(mir0)
             g.whole_slots.truncate(w0)
@@ -5839,6 +5845,14 @@ pub fn div_op(mut g: Gen, op: str, line: u64, nz: bool, cv: f64) {
 // is node n worked out with xmm0 and xmm1 only (no slot, no call that returns, no xmm2): a plain
 // number, + - * with a plain number on one side, and (cell true) a number list's cell by such an
 // index
+// a statement's value is not used: the copy of a summed register into xmm0 just made goes
+pub fn drop_cpx(mut g: Gen) {
+    if g.a.last_cpx == g.a.code.len() && g.a.last_place != g.a.code.len() {
+        g.a.code.truncate(g.a.code.len() - 5)
+        g.a.last_cpx = NONE
+    }
+}
+
 pub fn reg_only(g: Gen, n: u64, cell: bool) -> bool {
     if simple_num(g, n) { return true }
     let nd = g.nodes[n].clone()
