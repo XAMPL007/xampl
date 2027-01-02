@@ -4807,7 +4807,10 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                     .Some(a) => a,
                     .None => {
                         let q = list_prefix(g, nd.kids[0])
-                        if q == NONE && (list_prefix_any(g, nd.kids[0]) != NONE || path_calls(g, nd.kids[0])) {
+                        // (also a part deeper than one key with a value that calls: xampl run works
+                        // the value out before the keys, and the call may change what a key reads)
+                        let deep = g.nodes[g.nodes[nd.kids[0]].kids[0]].kind != "var"
+                        if q == NONE && (list_prefix_any(g, nd.kids[0]) != NONE || path_calls(g, nd.kids[0]) || deep && !call_free(g, nd.kids[1])) {
                             // indexes that call memories: worked out once, first (not kept in
                             // kosh_lower: the tree names this pass's slots)
                             gen_setat_keep(mut g, nd)?
@@ -6582,13 +6585,21 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             // of its name, so the kosh is changed in place when nothing else owns it
             let a0 = g.nodes[nd.kids[1]].clone()
             if nd.text == "move" && a0.kind == "var" && kind_of_var(g, a0.text) == TK {
-                let tk = gen_expr(mut g, nd.kids[2])?
-                nkosh_key(mut g, tk, line)?
+                // the value first, then the key, as xampl run works them out; "text" + number keys
+                // are looked for with the scratch key (made after the value, which may look in a
+                // kosh with the scratch block itself), the real key made only when kosh_put adds it
+                let ksc = scratch_key(g, nd.kids[2])
                 let sk = new_slot(mut g)
-                movsd_store(mut g.a, 0, sk)
-                let tv = gen_expr(mut g, nd.kids[3])?
                 let sv = new_slot(mut g)
+                let tv = gen_expr(mut g, nd.kids[3])?
                 movsd_store(mut g.a, 0, sv)
+                if ksc {
+                    gen_scratch_key(mut g, nd.kids[2])?
+                } else {
+                    let tk = gen_expr(mut g, nd.kids[2])?
+                    nkosh_key(mut g, tk, line)?
+                }
+                movsd_store(mut g.a, 0, sk)
                 let _ = take_var(mut g, a0.text, TK)
                 let sc = new_slot(mut g)
                 movsd_store(mut g.a, 0, sc)
@@ -6615,7 +6626,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                     jcc(mut g.a, 5, l_box)
                     movsd_load(mut g.a, 0, sv)
                     bs(mut g.a, [0xF2, 0x0F, 0x11, 0x41, 0x08])
-                    drop_slot(mut g, TS, sk)
+                    if !ksc { drop_slot(mut g, TS, sk) }
                     movsd_load(mut g.a, 0, sc)
                     jmp(mut g.a, l_done)
                     place(mut g.a, l_box)
@@ -6629,10 +6640,15 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 // mov rcx, [rdx + rax*8 + 24]; mov [rdx + rax*8 + 24], r8
                 bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC2, 0x18, 0x4C, 0x89, 0x44, 0xC2, 0x18])
                 call_label(mut g.a, g.l_dec)
-                drop_slot(mut g, TS, sk)
+                if !ksc { drop_slot(mut g, TS, sk) }
                 movsd_load(mut g.a, 0, sc)
                 jmp(mut g.a, l_done)
                 place(mut g.a, l_slow)
+                if ksc {
+                    let tk = gen_expr(mut g, nd.kids[2])?
+                    nkosh_key(mut g, tk, line)?
+                    movsd_store(mut g.a, 0, sk)
+                }
                 let _ = call_mem(mut g, "kosh_put", [TK, TS, tv], [sc, sk, sv], line)?
                 place(mut g.a, l_done)
                 return TK

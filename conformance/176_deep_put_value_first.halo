@@ -1,0 +1,18 @@
+# 176: t.a[k] <- f() on a deeper part: the value first, then the keys, as xampl run
+#! native
+#! out ["k4"]
+#! out ["k5"]
+n := 3
+mem bump() {
+    n <- n + 1
+    ^ 100
+}
+t := {a: {}}
+t.a["k" + n] <- bump()
+say(keys(t.a))
+mem g() {
+    q := {}
+    q["k" + n] <- bump()
+    ^ keys(q)
+}
+say(g())

@@ -1,0 +1,27 @@
+# 175: m[k] <- v works the value out before the key, as xampl run does (a value that calls may
+# change what the key reads), also deeper parts; "text" + number keys look with the scratch block
+#! native
+#! out 77 9 9 100 r 5 12
+#! out 39
+m := {}
+n := 3
+mem bump() {
+    n <- n + 1
+    ^ 100
+}
+rep i in 0..10 { m["k" + i] <- i }
+rep i in 0..10 { m["k" + i] <- m["k" + i] + m["k" + (9 - i)] }
+m["k" + n] <- bump()
+m["k" + 0.25] <- "q"
+m["k" + 0.25] <- "r"
+m["k" + (0 - 7)] <- 1
+m["k" + (0 - 7)] <- m["k" + (0 - 7)] * 5
+c := m
+m["k" + 1] <- 77
+say(m["k" + 1], c["k" + 1], m["k3"], m["k4"], m["k0.25"], m["k-7"], len(keys(m)))
+mem f(x) {
+    t := {}
+    rep j in 0..5 { t["v" + j % 3] <- j + x }
+    ^ t["v0"] + t["v1"] + t["v2"]
+}
+say(f(10))
