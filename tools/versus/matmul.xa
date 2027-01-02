@@ -1,0 +1,16 @@
+n := 150
+a := []
+b := []
+rep i in 0..n * n {
+    a <- push(a, i % 7)
+    b <- push(b, i % 5)
+}
+s := 0
+rep i in 0..n {
+    rep j in 0..n {
+        t := 0
+        rep k in 0..n { t <- t + a[i * n + k] * b[k * n + j] }
+        s <- s + t
+    }
+}
+say(s)

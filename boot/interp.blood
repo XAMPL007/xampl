@@ -223,6 +223,9 @@ pub struct Env {
     gstamp: u64,
     gstack: Vec<f64>,
     grun: u64,
+    glists: Vec<Vec<f64>>,
+    gldirty: Vec<bool>,
+    glset: Vec<bool>,
     gwhy: str,
     kdisk: Map<Vec<u64>, str>,
     kfp: Vec<u64>,
@@ -385,7 +388,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], vtop: [], vprev: [], marks: [], kc, oc, nid, names, memo_st: [], cmemo: Map.new(), memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], grun: 1, gwhy: "" }
+    Env { nodes, glob: g, vn: [], vv: [], vtop: [], vprev: [], marks: [], kc, oc, nid, names, memo_st: [], cmemo: Map.new(), memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], grun: 1, glists: [], gldirty: [], glset: [], gwhy: "" }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -423,11 +426,12 @@ pub const KC_LET: u8 = 16
 pub const KC_PARAM: u8 = 17
 pub const KC_GUARD: u8 = 18
 pub const KC_INDEX: u8 = 19
+pub const KC_SETAT: u8 = 20
 
 pub fn kind_code(k: str) -> u8 {
     match k { "num" => KC_NUM, "var" => KC_VAR, "bin" => KC_BIN, "call" => KC_CALL, "block" => KC_BLOCK,
         "expr" => KC_EXPR, "ret" => KC_RET, "if" => KC_IF, "while" => KC_WHILE, "assign" => KC_ASSIGN,
-        "let" => KC_LET, "param" => KC_PARAM, "guard" => KC_GUARD, "index" => KC_INDEX, _ => 0 }
+        "let" => KC_LET, "param" => KC_PARAM, "guard" => KC_GUARD, "index" => KC_INDEX, "setat" => KC_SETAT, _ => 0 }
 }
 
 // the kind number of node n (0 for kinds the hot path does not take, and for nodes made later)
@@ -897,6 +901,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
     }
     if kc == KC_WHILE {
         if !e.krama_on && gk_loop(mut e, n) { return Flow.Next }
+        if trace_on() { std.sys.Stdio.eprintln("trace: ganak loop refused:${e.gwhy}") }
         let c = e.nodes[n].kids[0]
         let body = e.nodes[n].kids[1]
         let guard: u64 = 0
@@ -962,7 +967,104 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
         define(mut e, n, v)
         return Flow.Next
     }
+    if kc == KC_ASSIGN {
+        // x <- push(x, v) (push_self_at): v added where x lies, read in place (no copy of the node)
+        let v = eval(mut e, e.nodes[e.nodes[n].kids[0]].kids[2])?
+        let p = find_at(e, n)
+        if p != NO && p != GLOB {
+            let cur = slot_take(mut e, p, e.nodes[n].text)
+            if cur is .List(_) {
+                slot_put(mut e, p, e.nodes[n].text, list_pushed(cur, v))
+                return Flow.Next
+            }
+            slot_put(mut e, p, e.nodes[n].text, cur)
+        }
+        let name = e.nodes[n].text.clone()
+        if push_in_place(mut e, name, v.clone()) { return Flow.Next }
+        let base = eval(mut e, e.nodes[e.nodes[n].kids[0]].kids[1])?
+        let r = rite_word(mut e, "push", [base, v], e.nodes[n].line)?
+        set_var(mut e, name, r, e.nodes[n].line)?
+        return Flow.Next
+    }
+    if kc == KC_SETAT && setat_plain(e, n) {
+        // name[i] <- v: the value first, then the index (as the full way), set where it lies
+        let t = e.nodes[n].kids[0]
+        let v = eval(mut e, e.nodes[n].kids[1])?
+        let iv = eval(mut e, e.nodes[t].kids[1])?
+        let vn = e.nodes[t].kids[0]
+        let p = find_at(e, vn)
+        if p == NO { fail err(e.nodes[n].line, "'${e.nodes[vn].text}' was never kept (use :=)") }
+        let cur = slot_take(mut e, p, e.nodes[vn].text)
+        if iv is .Num(i) {
+            if list_at_ok(cur, i) {
+                slot_put(mut e, p, e.nodes[vn].text, list_set(cur, i.to_u64(), v))
+                return Flow.Next
+            }
+        }
+        slot_put(mut e, p, e.nodes[vn].text, cur)
+        let name = e.nodes[vn].text.clone()
+        setat_rest(mut e, p, name, [iv], v, e.nodes[n].line)?
+        return Flow.Next
+    }
     exec_full(mut e, n)?
+}
+
+// name[i] <- v where v is no push(...) of the same place (that has its own way)
+pub fn setat_plain(e: Env, n: u64) -> bool {
+    let t = e.nodes[n].kids[0]
+    if kc_at(e, t) != KC_INDEX || kc_at(e, e.nodes[t].kids[0]) != KC_VAR { return false }
+    let r = e.nodes[n].kids[1]
+    !(kc_at(e, r) == KC_CALL && e.nodes[e.nodes[r].kids[0]].text == "push")
+}
+
+pub fn list_at_ok(cur: Val, i: f64) -> bool {
+    match cur {
+        .List(xs) => i >= 0.0 && is_int(i) && i.to_u64() < xs.len(),
+        _ => false,
+    }
+}
+
+pub fn list_set(move cur: Val, i: u64, move v: Val) -> Val {
+    match move cur {
+        .List(xs) => {
+            let ys = xs
+            ys[i] = v
+            Val.List(ys)
+        },
+        other => other,
+    }
+}
+
+pub fn list_pushed(move cur: Val, move v: Val) -> Val {
+    match move cur {
+        .List(xs) => {
+            let ys = xs
+            ys.push(v)
+            Val.List(ys)
+        },
+        other => other,
+    }
+}
+
+// the rest of t[i] <- v once the value and keys are worked out: the whole path checked (no copy),
+// then changed in place
+pub fn setat_rest(mut e: Env, si: u64, name: str, keys: [Val], move v: Val, line: u64) fails { XErr } {
+    let cur = slot_take(mut e, si, name)
+    let msg = part_err(cur, keys, keys.len())
+    if msg != "" {
+        slot_put(mut e, si, name, cur)
+        fail err(line, msg)
+    }
+    if !(v is .Num(_)) && keys.len() > 0 {
+        let outer: Vec<Val> = []
+        for j in 1..keys.len() { outer.push(keys[j].clone()) }
+        if leaf_kind_at(cur, outer, outer.len()) == 2 {
+            slot_put(mut e, si, name, cur)
+            fail err(line, "a tensor's number should be a number but is ${type_name(v)}")
+        }
+    }
+    let nv = set_part(cur, keys, keys.len(), v, line)?
+    slot_put(mut e, si, name, nv)
 }
 
 // every other statement (kept apart so the hot exec above stays small)

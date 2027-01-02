@@ -1,0 +1,15 @@
+n := 5000000
+f := []
+rep i in 0..n + 1 { f <- push(f, 1) }
+c := 0
+rep i in 2..n + 1 {
+    on f[i] == 1 {
+        c <- c + 1
+        j := i * i
+        rep j <= n {
+            f[j] <- 0
+            j <- j + i
+        }
+    }
+}
+say(c)

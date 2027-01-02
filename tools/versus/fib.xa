@@ -1,0 +1,6 @@
+k := 2
+mem fib(n: num) -> num {
+    on n < k { ^ n }
+    ^ fib(n - 1) + fib(n - 2)
+}
+say(fib(32))

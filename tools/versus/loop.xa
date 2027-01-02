@@ -1,0 +1,6 @@
+mem run(n: num) -> num {
+    s := 0
+    rep i in 0..n { s <- s + i * 2 % 7 }
+    ^ s
+}
+say(run(30000000))

@@ -36,6 +36,11 @@ pub const G_JNLT: u64 = 20   // to c when a < b (the for loop's test: on while a
 pub const G_ADDK: u64 = 21   // a <- b + consts[c]
 pub const G_SUBK: u64 = 22   // a <- b - consts[c]
 pub const G_MULK: u64 = 23   // a <- b * consts[c]
+// atom lists (a loop's lists of numbers, held flat while it runs: e.glists)
+pub const G_LGET: u64 = 24   // a <- list b at index slot c (gives up unless a whole index inside)
+pub const G_LSET: u64 = 25   // list a at index slot b <- slot c
+pub const G_LLEN: u64 = 26   // a <- len(list b)
+pub const G_LPUSH: u64 = 27  // slot c pushed onto list a
 
 pub struct Gk {
     code: Vec<u64>,
@@ -48,6 +53,8 @@ pub struct Gk {
     // top values read once per outer run (ganak code is pure: nothing changes them while it runs)
     gval: Vec<f64>,
     gseen: Vec<u64>,
+    // a loop's lists from outside it (list ids 0, 1, ...)
+    lnames: Vec<str>,
 }
 
 pub struct Gc {
@@ -66,6 +73,7 @@ pub struct Gc {
     collect: bool,
     inloop: bool,
     fnames: Vec<str>,
+    lists: Vec<str>,
 }
 
 pub fn gc_alloc(mut c: Gc) -> u64 {
@@ -94,7 +102,7 @@ pub fn gc_find(c: Gc, name: str) -> u64 {
 
 // the ganak steps of memory f, or ok false when it has a part only the tree walker knows
 pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
-    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: false, fnames: [] }
+    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: false, fnames: [], lists: [] }
     let ks = e.nodes[f].kids.len()
     for i in 0..ks - 1 {
         let p = e.nodes[f].kids[i]
@@ -107,7 +115,7 @@ pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
     gc_stmt(mut e, mut c, e.nodes[f].kids[ks - 1])
     // falling off the end gives nil in the tree walker: ganak gives up there
     gc_emit(mut c, G_JMP, 0, 0, 0xFFFFFFFF)
-    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1, fnames: [], gval: [], gseen: [] }
+    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1, fnames: [], gval: [], gseen: [], lnames: [] }
     e.gwhy = c.why.clone()
     (k, c.ok)
 }
@@ -135,6 +143,22 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         c.ltop = slot + 1
         c.next = c.ltop
         if c.next > c.maxr { c.maxr = c.next }
+    } else if k == "setat" {
+        // name[i] <- v on a loop's list of numbers
+        let t = e.nodes[n].kids[0]
+        if e.nodes[t].kind != "index" { c.why = "${c.why} s:setat"; c.ok = false; return }
+        let li = gc_list(mut e, mut c, e.nodes[t].kids[0])
+        if li == NO { c.why = "${c.why} s:setat"; c.ok = false; return }
+        let r = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+        let ix = gc_expr(mut e, mut c, e.nodes[t].kids[1])
+        gc_emit(mut c, G_LSET, li, ix, r)
+        c.next = c.ltop
+    } else if k == "assign" && gc_push_self(e, n) {
+        let li = gc_list(mut e, mut c, e.nodes[e.nodes[n].kids[0]].kids[1])
+        if li == NO { c.why = "${c.why} s:push"; c.ok = false; return }
+        let r = gc_expr(mut e, mut c, e.nodes[e.nodes[n].kids[0]].kids[2])
+        gc_emit(mut c, G_LPUSH, li, 0, r)
+        c.next = c.ltop
     } else if k == "assign" {
         let slot = gc_find(c, e.nodes[n].text)
         if slot == NO && c.collect {
@@ -217,7 +241,30 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
     }
 }
 
+// x <- push(x, v) with the builtin push
+pub fn gc_push_self(e: Env, n: u64) -> bool {
+    let cl = e.nodes[n].kids[0]
+    if e.nodes[cl].kind != "call" || e.nodes[cl].kids.len() != 3 { return false }
+    let f = e.nodes[cl].kids[0]
+    let a = e.nodes[cl].kids[1]
+    e.nodes[f].kind == "var" && e.nodes[f].text == "push" && !e.fns.contains("push") && e.nodes[a].kind == "var" && e.nodes[a].text == e.nodes[n].text
+}
+
+// the list id of name node v inside a loop (outside names only: a name kept inside is a number);
+// NO when ganak cannot take it
+pub fn gc_list(mut e: Env, mut c: Gc, v: u64) -> u64 {
+    if !c.inloop || e.nodes[v].kind != "var" { return NO }
+    let nm = e.nodes[v].text.clone()
+    if gc_find(c, nm) != NO { return NO }
+    for x in c.fnames { if x == nm { return NO } }
+    for i in 0..c.lists.len() { if c.lists[i] == nm { return i } }
+    if !c.collect { return NO }
+    c.lists.push(nm.clone())
+    c.lists.len() - 1
+}
+
 pub fn gc_note(mut c: Gc, name: str) {
+    for x in c.lists { if x == name { c.ok = false; return } }
     for x in c.fnames { if x == name { return } }
     c.fnames.push(name.clone())
 }
@@ -325,6 +372,23 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
         let b = gc_expr(mut e, mut c, rk)
         let r = gc_alloc(mut c)
         gc_emit(mut c, o, r, a, b)
+        return r
+    }
+    if k == "index" && c.inloop {
+        let li = gc_list(mut e, mut c, e.nodes[n].kids[0])
+        if li == NO { c.why = "${c.why} x:index"; c.ok = false; return 0 }
+        let ix = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, G_LGET, r, li, ix)
+        return r
+    }
+    if k == "call" && c.inloop && e.nodes[n].kids.len() == 2 && e.nodes[e.nodes[n].kids[0]].kind == "var"
+        && e.nodes[e.nodes[n].kids[0]].text == "len" && !e.fns.contains("len") && gc_find(c, "len") == NO
+        && e.nodes[e.nodes[n].kids[1]].kind == "var" && gc_find(c, e.nodes[e.nodes[n].kids[1]].text) == NO {
+        let li = gc_list(mut e, mut c, e.nodes[n].kids[1])
+        if li == NO { c.why = "${c.why} x:len"; c.ok = false; return 0 }
+        let r = gc_alloc(mut c)
+        gc_emit(mut c, G_LLEN, r, li, 0)
         return r
     }
     if k == "call" {
@@ -479,6 +543,28 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
             }
             return (0.0, false)
         }
+        if op == G_LGET {
+            let x = e.gstack[base + d]
+            let iu = x.to_u64()
+            if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[b].len() { return (0.0, false) }
+            e.gstack[base + a] = e.glists[b][iu]
+            continue
+        }
+        if op == G_LSET {
+            let x = e.gstack[base + b]
+            let iu = x.to_u64()
+            if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[a].len() { return (0.0, false) }
+            e.glists[a][iu] = e.gstack[base + d]
+            e.gldirty[a] = true
+            e.glset[a] = true
+            continue
+        }
+        if op == G_LLEN { e.gstack[base + a] = e.glists[b].len().to_f64(); continue }
+        if op == G_LPUSH {
+            e.glists[a].push(e.gstack[base + d])
+            e.gldirty[a] = true
+            continue
+        }
         if op == G_LOOP {
             turns += 1
             if turns > 100_000_000 { return (0.0, false) }
@@ -491,12 +577,13 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
 // the ganak steps of loop statement n (a while or a for): pass 1 finds the names it uses from
 // outside, pass 2 gives them slots 0, 1, ... (an inner := of the same name hides them as usual)
 pub fn gk_loop_compile(mut e: Env, n: u64) -> (Gk, bool) {
-    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: true, inloop: true, fnames: [] }
+    let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: true, inloop: true, fnames: [], lists: [] }
     gc_stmt(mut e, mut c, n)
+    e.gwhy = c.why.clone()
     let fn2 = c.fnames.clone()
-    let k0 = Gk { code: [], consts: [], gnames: [], callees: [], nregs: 0, fnames: [], gval: [], gseen: [] }
+    let k0 = Gk { code: [], consts: [], gnames: [], callees: [], nregs: 0, fnames: [], gval: [], gseen: [], lnames: [] }
     if !c.ok { return (k0, false) }
-    let d = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: true, fnames: [] }
+    let d = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: true, fnames: [], lists: c.lists.clone() }
     for i in 0..fn2.len() {
         d.names.push(fn2[i].clone())
         d.slots.push(i)
@@ -505,8 +592,9 @@ pub fn gk_loop_compile(mut e: Env, n: u64) -> (Gk, bool) {
     d.next = d.ltop
     d.maxr = d.next
     gc_stmt(mut e, mut d, n)
+    e.gwhy = "${e.gwhy} |${d.why}"
     gc_emit(mut d, G_RET, 0, 0, 0)
-    let k = Gk { code: d.code, consts: d.consts, gnames: d.gnames, callees: d.callees, nregs: d.maxr + 1, fnames: fn2, gval: [], gseen: [] }
+    let k = Gk { code: d.code, consts: d.consts, gnames: d.gnames, callees: d.callees, nregs: d.maxr + 1, fnames: fn2, gval: [], gseen: [], lnames: d.lists.clone() }
     (k, d.ok)
 }
 
@@ -527,30 +615,72 @@ pub fn gk_loop_of(mut e: Env, n: u64) -> u64 {
 // false: nothing was changed, the tree walker runs the loop
 pub fn gk_loop(mut e: Env, n: u64) -> bool {
     let ci = gk_loop_of(mut e, n)
-    if ci == NO { return false }
+    if ci == NO { e.gwhy = "R1"; return false }
     let nf = e.gcodes[ci].fnames.len()
     let nr = e.gcodes[ci].nregs
     while e.gstack.len() < nr + 8 { e.gstack.push(0.0) }
     // a memory it calls must not be hidden by a kept name
-    for g in e.gcodes[ci].callees.clone() { if find(e, e.nodes[g].text) != NO { return false } }
+    for g in e.gcodes[ci].callees.clone() { if find(e, e.nodes[g].text) != NO { e.gwhy = "R2"; return false } }
     let ps: Vec<u64> = []
     for i in 0..nf {
         let nm = e.gcodes[ci].fnames[i].clone()
         let p = find(e, nm)
-        if p == NO { return false }
+        if p == NO { e.gwhy = "R3"; return false }
         let x: f64 = 0.0
         let isn = false
         if p == GLOB {
             let gv: Option<Val> = e.glob.lookup(nm)
             if gv is .Some(v) { if v is .Num(y) { x = y; isn = true } }
         } else if e.vv[p] is .Num(y) { x = y; isn = true }
-        if !isn { return false }
+        if !isn { e.gwhy = "R4"; return false }
         e.gstack[i] = x
         ps.push(p)
     }
     e.grun += 1
+    // its lists of numbers, held flat while it runs
+    let nl = e.gcodes[ci].lnames.len()
+    let lps: Vec<u64> = []
+    let tfmts: Vec<str> = []
+    e.glists.clear()
+    e.gldirty.clear()
+    e.glset.clear()
+    for i in 0..nl {
+        let nm = e.gcodes[ci].lnames[i].clone()
+        let p = find(e, nm)
+        if p == NO { e.gwhy = "R5"; return false }
+        let cur = slot_take(mut e, p, nm)
+        let flat: Vec<f64> = []
+        let okl = num_items(cur, mut flat)
+        let tf = if cur is .Ten(t) { t.fmt.clone() } else { "" }
+        tfmts.push(tf)
+        slot_put(mut e, p, nm, cur)
+        if !okl { e.gwhy = "R6"; return false }
+        e.glists.push(flat)
+        e.gldirty.push(false)
+        e.glset.push(false)
+        lps.push(p)
+    }
     let (_, ok) = gk_exec(mut e, ci, 0, e.depth)
+    if ok {
+        for i in 0..nl {
+            if e.gldirty[i] {
+                let nm = e.gcodes[ci].lnames[i].clone()
+                if tfmts[i] != "" {
+                    // a tensor stays a tensor
+                    let d = e.glists[i].clone()
+                    // (a part set makes it f64, as t[i] <- v does; pushes keep its form)
+                    slot_put(mut e, lps[i], nm, Val.Ten(Tensor { data: d, fmt: if e.glset[i] { "f64" } else { tfmts[i].clone() } }))
+                } else {
+                    let vs: Vec<Val> = []
+                    for x in e.glists[i] { vs.push(Val.Num(x)) }
+                    slot_put(mut e, lps[i], nm, Val.List(vs))
+                }
+            }
+        }
+        e.glists.clear()
+    }
     if !ok {
+        e.gwhy = "R7"
         // gave up part way: this loop stays with the tree walker from now on
         e.gidx[n] = NO
         return false
@@ -560,4 +690,21 @@ pub fn gk_loop(mut e: Env, n: u64) -> bool {
         slot_put(mut e, ps[i], nm, Val.Num(e.gstack[i]))
     }
     true
+}
+
+// the numbers of a list into flat (false when it is no list or holds anything but numbers)
+pub fn num_items(cur: Val, mut flat: Vec<f64>) -> bool {
+    match cur {
+        .List(xs) => {
+            for x in xs {
+                if x is .Num(y) { flat.push(y) } else { return false }
+            }
+            true
+        },
+        .Ten(t) => {
+            for x in t.data { flat.push(x) }
+            true
+        },
+        _ => false,
+    }
 }

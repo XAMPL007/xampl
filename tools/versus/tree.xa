@@ -1,0 +1,11 @@
+mem make(d: num) {
+    on d == 0 { ^ [] }
+    ^ [make(d - 1), make(d - 1)]
+}
+mem count(t) -> num {
+    on len(t) == 0 { ^ 1 }
+    ^ 1 + count(t[0]) + count(t[1])
+}
+s := 0
+rep i in 0..8 { s <- s + count(make(16)) }
+say(s)

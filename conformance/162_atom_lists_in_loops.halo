@@ -1,0 +1,59 @@
+# 162: atom lists: a loop's lists of numbers run flat on ganak and give the tree walker's answers:
+# push, len, set, tensors, -0 index, mixed lists, koshes, nested lists, stops part way
+#! native
+#! out 32
+#! out [0, 1, 4, 9, 16, 25] 6
+#! out [0.5, 1.5, 4.5, 9.5, 16.5, 25.5]
+#! out 2 [1, "x", 3]
+#! out [14, 40, 60]
+#! out 3
+#! out [4, 3, 3]
+#! out 5
+#! out 4
+#! out X0401 index 3 is outside 0..3
+#! out [9, 9, 9]
+#! out index 0.5 is outside 0..2
+#! out [5, 6]
+a := [3, 1, 4, 1, 5]
+s := 0
+rep i in 0..len(a) { s <- s + a[i] * i }
+say(s)
+b := []
+rep i in 0..6 { b <- push(b, i * i) }
+say(b, len(b))
+rep i in 0..len(b) { b[i] <- b[i] + 0.5 }
+say(b)
+c := [1, "x", 3]
+t := 0
+rep i in 0..3 { on i != 1 { t <- t + i } }
+say(t, c)
+d := [10, 20, 30]
+d[-0] <- 7
+rep j in 0..3 { d[j] <- d[j] * 2 }
+say(d)
+m := {"a": 1}
+q := 0
+rep i in 0..3 { q <- q + m["a"] }
+say(q)
+mem grow(k: num) {
+    xs := []
+    rep i in 0..k { xs <- push(xs, i % 3) }
+    ys := [0, 0, 0]
+    rep i in 0..len(xs) { ys[xs[i]] <- ys[xs[i]] + 1 }
+    ^ ys
+}
+say(grow(10))
+e := [1, 2, 3]
+z := 0
+rep i in 0..5 { z <- z + 1 }
+say(z)
+nest := [[1, 2], [3, 4]]
+r := 0
+rep i in 0..2 { r <- r + len(nest[i]) }
+say(r)
+h := [1, 2, 3]
+bach { rep i in 0..4 { h[i] <- 9 } } or err { say(err.code, err.msg) }
+say(h)
+g := [5, 6]
+bach { rep i in 0..2 { g[i + 0.5] <- 1 } } or err { say(err.msg) }
+say(g)
