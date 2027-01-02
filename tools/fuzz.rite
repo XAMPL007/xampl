@@ -144,6 +144,16 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 out <- push(out, pad + "bach { " + l + "[" + expr(local, 2) + " % 3].n <- " + expr(local, 2) + " } or e { say(e.code, e.msg) }")
                 out <- push(out, pad + "bach { " + c + "[0][" + expr(local, 2) + " % 3].s <- " + l + "[0].n } or e { say(e.code, e.msg) }")
                 out <- push(out, pad + "say(" + l + ", " + c + ", " + l + "[1].n + 1)")
+                # a kosh whose field holds a list of only koshes (a typed list, boxed when read
+                # from the kosh), changed through the path; a copy taken before keeps its values
+                d := fresh("d", push(push(local, l), c))
+                e := fresh("e", push(push(push(local, l), c), d))
+                out <- push(out, pad + d + " := {kids: [{v: 1}, {v: 2, w: [{u: 3}]}]}")
+                out <- push(out, pad + e + " := " + d)
+                out <- push(out, pad + "bach { " + d + ".kids[" + expr(local, 2) + " % 2].v <- " + expr(local, 2) + " } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "bach { " + d + ".kids[1].w[0].u <- " + expr(local, 2) + " } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "bach { " + d + ".kids[" + expr(local, 2) + " % 2] <- {v: " + expr(local, 2) + "} } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "say(" + d + ", " + e + ")")
             }
             on r >= 5 {
                 # a list built from values whose kind is known only while running: pushed, set
