@@ -1,0 +1,47 @@
+# 139: text work on 400 records (split into koshes, val, find, cut, low, trim, starts, ends, glue of
+# split as replace, 2000-letter text built by +); native prints what xampl run prints
+#! native
+#! out 400 20004 User 32 100
+#! out 1230 -1 13943
+#! out mixed case|x y| el 2 true true
+#! out {a: 100, bb: 100, "": 100, ccc: 100}
+#! out ["a", "", "b", ""] [""]  x
+#! out 7 7 nil 0 1000
+#! out 2000 opqrstuvwx 77
+#! out 1846 Xdefghijkl
+lines_in := []
+rep i in 0..400 { lines_in <- push(lines_in, "id=" + i + ";name=User " + (i % 37) + ";score=" + ((i * 7919) % 101) + ";tag=" + ["a", "bb", "", "ccc"][i % 4]) }
+txt := glue(lines_in, "\n")
+recs := []
+rep l in lines(txt) {
+    r := {}
+    rep part in split(l, ";") {
+        kv := split(part, "=")
+        r[kv[0]] <- kv[1]
+    }
+    recs <- push(recs, r)
+}
+tot := 0
+best := ""
+bs := -1
+rep r in recs {
+    s := val(r.score)
+    tot <- tot + s
+    on s > bs { bs <- s
+        best <- r.name }
+}
+say(len(recs), tot, best, bs)
+say(find(txt, "User 36"), find(txt, "nope"), len(txt))
+w := low("MIXED Case") + "|" + trim("  x y  ") + "|"
+say(w, cut("hello", 1, 3), find("abcdef", "cde"), starts("abc", "ab"), ends("abc", "bc"))
+tags := {}
+rep r in recs { on has(tags, r.tag) { tags[r.tag] <- tags[r.tag] + 1 } el { tags[r.tag] <- 1 } }
+say(tags)
+say(split("a,,b,", ","), split("", ","), glue([], "-"), glue(["x"], "-"))
+say(val("3.5") * 2, val(" 7"), val("x"), val("-0"), val("1e3"))
+big := ""
+ab := "abcdefghijklmnopqrstuvwxyz"
+rep i in 0..2000 { big <- big + cut(ab, i % 26, i % 26 + 1) }
+say(len(big), cut(big, 1990, 2000), len(split(big, "a")) - 1)
+s2 := glue(split(big, "abc"), "X")
+say(len(s2), cut(s2, 0, 10))
