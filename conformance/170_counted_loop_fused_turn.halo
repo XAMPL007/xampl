@@ -1,0 +1,24 @@
+# 170: a counted loop whose body changes its own name, one inside another with the same name,
+# an empty range and a fractional end all turn as the tree walker does (ganak FORL)
+#! native
+#! out 135 35 6
+s := 0
+rep i in 0..10 {
+    i <- i * 3
+    s <- s + i
+}
+t := 0
+rep j in 2..7 {
+    rep j in 0..3 {
+        t <- t + j
+    }
+    t <- t + j
+}
+u := 0
+rep k in 5..5 {
+    u <- 99
+}
+rep k in 0..3.5 {
+    u <- u + k
+}
+say(s, t, u)
