@@ -1,0 +1,22 @@
+# 173: m[k] with m a kosh name and k a text name, a list's text cell or a key worked out with no
+# call reads the kosh and the key where they lie (no owners taken); keys match byte for byte
+#! native
+#! out 1879 5 760 nil
+m := {}
+rep i in 0..40 { m["k" + i] <- i * 1.5 }
+ks := []
+rep i in 0..45 { ks <- push(ks, "k" + i) }
+s := 0
+miss := 0
+rep i in 0..45 {
+    v := m[ks[i]]
+    on v == nil { miss <- miss + 1 } el { s <- s + v }
+}
+m[7] <- 700
+s <- s + m[7] + m["k" + (3 * 2)]
+mem look(p, keys) {
+    t := 0
+    rep k in keys { on p[k] != nil { t <- t + p[k] } }
+    ^ t
+}
+say(s, miss, look(m, ["k1", "k39", "zz", "7"]), m["none"])

@@ -988,6 +988,23 @@ pub fn acc_int(mut g: Gen, li: u64, checked: bool, a: f64, b: f64, koff: u64, le
     jmp(mut g.a, l_epi)
 }
 
+// the texts at rcx and rdx the same (as strcmp: up to the first 0 byte): a jump to l, else on
+// (the same block is the same text: no bytes read); rax, rcx, rdx used
+pub fn text_eq_jump(mut g: Gen, l: u64) {
+    let l_top = new_label(mut g.a)
+    let l_out = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x39, 0xD1])
+    jcc(mut g.a, 4, l)
+    place(mut g.a, l_top)
+    bs(mut g.a, [0x0F, 0xB6, 0x01, 0x3A, 0x02])
+    jcc(mut g.a, 5, l_out)
+    bs(mut g.a, [0x84, 0xC0])
+    jcc(mut g.a, 4, l)
+    bs(mut g.a, [0x48, 0xFF, 0xC1, 0x48, 0xFF, 0xC2])
+    jmp(mut g.a, l_top)
+    place(mut g.a, l_out)
+}
+
 // kosh_at in registers: the place of key (text in slot sk) in the pairs (list in slot sx), or -1,
 // in rax; keys are boxes of text compared by their bytes
 pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
@@ -1028,9 +1045,7 @@ pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
     jcc(mut g.a, 5, l_next)
     bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
     rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
-    call_imp(mut g.a, I_STRCMP)
-    bs(mut g.a, [0x85, 0xC0])
-    jcc(mut g.a, 4, l_found)
+    text_eq_jump(mut g, l_found)
     place(mut g.a, l_next)
     rbp_op(mut g.a, [0x48, 0x8B], 0, s_j)
     rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
@@ -1050,9 +1065,7 @@ pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
     jcc(mut g.a, 5, l_lnext)
     bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
     rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
-    call_imp(mut g.a, I_STRCMP)
-    bs(mut g.a, [0x85, 0xC0])
-    jcc(mut g.a, 4, l_found)
+    text_eq_jump(mut g, l_found)
     place(mut g.a, l_lnext)
     rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
     bs(mut g.a, [0x48, 0x83, 0xC0, 0x02])
@@ -7454,6 +7467,42 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         inc_x0(mut g, et)
         return et
     }
+    // m[k] with m a kosh name and k a text name or a list's text cell (or a written text): the
+    // kosh and the key are read where they lie, no owner taken or let go (nothing between the
+    // reads and the look can change either: the key is worked out with no call)
+    let bk = g.nodes[nd.kids[0]].clone()
+    let kk = g.nodes[nd.kids[1]].clone()
+    let key_b = can_borrow(g, nd.kids[1]) && (kk.kind == "var" && kind_of_var(g, kk.text) == TS || kk.kind == "index" && kind_of_var(g, g.nodes[kk.kids[0]].text) == TL + TS)
+    if bk.kind == "var" && can_borrow(g, nd.kids[0]) && kind_of_var(g, bk.text) == TK && (key_b || call_free(g, nd.kids[1])) {
+        let tk: u8 = if key_b { gen_borrow(mut g, nd.kids[1])? } else {
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            nkosh_key(mut g, t0, nd.line)?
+            TS
+        }
+        let sk = new_slot(mut g)
+        movsd_store(mut g.a, 0, sk)
+        let _ = gen_borrow(mut g, nd.kids[0])?
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        let sr = new_slot(mut g)
+        let l_none = new_label(mut g.a)
+        let l_out = new_label(mut g.a)
+        kat_code(mut g, sb, sk)
+        bs(mut g.a, [0x48, 0x85, 0xC0])
+        jcc(mut g.a, 8, l_none)
+        rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
+        bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC2, 0x18])
+        rbp_op(mut g.a, [0x48, 0x89], 1, sr)
+        call_label(mut g.a, g.l_inc)
+        jmp(mut g.a, l_out)
+        place(mut g.a, l_none)
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
+        rbp_op(mut g.a, [0x48, 0x89], 0, sr)
+        place(mut g.a, l_out)
+        if !key_b { drop_slot(mut g, tk, sk) }
+        movsd_load(mut g.a, 0, sr)
+        return TA
+    }
     let tb = gen_expr(mut g, nd.kids[0])?
     if tb == TS {
         // xampl run has no text index either: it stops here while running, in its words
@@ -7602,6 +7651,65 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
 }
 
 // the type a kept name has now (TU when unknown)
+// can n be read with no owner taken (gen_borrow): a name, or a list's cell
+// by a number index worked out with no call; its value is kept by the name or the list
+// is n worked out with no call into Xampl code (names, written values, arithmetic and joining,
+// list cells by such an index): nothing it does can give any name a new value
+pub fn call_free(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "num" || nd.kind == "str" || nd.kind == "bool" { return true }
+    if nd.kind == "var" { return can_borrow(g, n) }
+    if nd.kind == "bin" && (nd.text == "+" || nd.text == "-" || nd.text == "*" || nd.text == "/" || nd.text == "%") {
+        return call_free(g, nd.kids[0]) && call_free(g, nd.kids[1])
+    }
+    if nd.kind == "index" { return can_borrow(g, n) }
+    false
+}
+
+pub fn can_borrow(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "var" {
+        if nd.text == "PI" || nd.text == "E" || nd.text == "EPS" { return false }
+        let (_, _, depth) = lookup_local(g, nd.text)
+        return depth != NONE || g.g_off.contains(nd.text)
+    }
+    if nd.kind == "index" && nd.kids.len() == 2 {
+        let bn = g.nodes[nd.kids[0]].clone()
+        return bn.kind == "var" && is_list(kind_of_var(g, bn.text)) && num_kind(g, nd.kids[1])
+    }
+    false
+}
+
+// the value of n (can_borrow) into xmm0 with no owner taken: whoever holds it keeps it, so the
+// caller must not let it go, and must use it before anything can change its holder
+pub fn gen_borrow(mut g: Gen, n: u64) -> u8 fails { XErr } {
+    let nd = g.nodes[n].clone()
+    if nd.kind == "var" {
+        let (d, t, depth) = lookup_local(g, nd.text)
+        if depth != NONE {
+            movsd_load(mut g.a, 0, d)
+            return t
+        }
+        let off = g.g_off.lookup(nd.text) ?? 0
+        sse_rip(mut g.a, 0xF2, 0x10, 0, SEC_DATA, off)
+        return g.g_ty.lookup(nd.text) ?? TU
+    }
+    let bn = g.nodes[nd.kids[0]].clone()
+    let tv = kind_of_var(g, bn.text)
+    let ti = gen_expr(mut g, nd.kids[1])?
+    index_num(mut g, ti, nd.line)
+    let (d, _vt, depth) = lookup_local(g, bn.text)
+    g.idx_whole = whole_index(g, nd.kids[1])
+    if depth != NONE {
+        cell_index(mut g, nd.line, d)
+    } else {
+        rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
+        cell_index_at(mut g, nd.line, 0, false)
+    }
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xC1, 0x10])
+    tv - TL
+}
+
 pub fn kind_of_var(g: Gen, name: str) -> u8 {
     let (_, vt, depth) = lookup_local(g, name)
     if depth != NONE { return vt }
