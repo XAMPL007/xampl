@@ -74,7 +74,7 @@ its 0.9 ms a job left in). ms, one Windows x64 PC, lower is better; Xampl does n
 |---|---|
 | Platform | Windows x64 (native `.exe`); the interpreter runs the same programs |
 | Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 189 programs) |
-| Not native yet (run falls back to the interpreter) | `quant`/`rasa`, `kot`, `--krama` (`u256` and `mm` are native) |
+| Not native yet (run falls back to the interpreter) | `quant`/`rasa`, `--krama`, a `kot` inside a list or kosh (`u256`, `mm` and plain `kot` are native) |
 | Files | `.xa` `.xampl` code · `.halo` proofs · `.lore` docs that run · `.rite` scripts (the only files that may touch files or run programs) |
 | Data | `json`/`unjson`, CSV (`std/csv`), dates (`std/date`), paths, own patterns (`std/rupa`) |
 
@@ -119,7 +119,7 @@ weights. The tools came from different worlds and code sat in flat files that re
 - [x] Language, proofs, native `.exe`, conformance, fuzzing, speed gate
 - [x] Std library in Xampl: files, paths, CSV, dates, patterns, web, SHA-256, Shamir
 - [x] Tooling: `fmt`, `rasa`, `lsp`, `fix`, Sanket; Kavach S1–S9 first pass
-- [ ] Native for every value (`quant`, `kot` left; `u256` and matrices done)
+- [ ] Native for every value (`quant` and boxed `kot` left; `u256`, `kot`, matrices done)
 - [ ] Flat number lists at C speed · faster kosh lookups · nil tests proved away
 - [ ] Self-hosting: Xampl written in Xampl, each piece swapped in only when faster
 - [ ] Studio, `xampl mind`, Recall Store
