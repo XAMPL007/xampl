@@ -161,6 +161,7 @@ pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net
 
 pub fn to_json(v: Val) -> str {
     match v {
+        .Ali(_) => "null",
         .Nil => "null",
         .Num(x) => if x != x || x - x != 0.0 { "null" } else { num_text(x) },
         .Text(t) => json_str(t),

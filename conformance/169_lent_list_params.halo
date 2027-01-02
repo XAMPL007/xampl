@@ -1,0 +1,66 @@
+# 169: list arguments are lent to memories (no copy); a memory that changes, grows or returns its
+# parameter gets its own copy, so the caller's list and kosh never change; lent paths, loops, stops
+#! out 15 7 3
+#! out [[1, 2], [3]] [99, [3]]
+#! out 3 [[1, 2], [3]]
+#! out [1, 2] [[], []] 3
+#! out {a: 1, b: 2} {a: 1}
+#! out 3 4
+#! out [3] 3
+#! out X0401
+#! out X0300
+mem count(t) -> num {
+    on len(t) == 0 { ^ 1 }
+    ^ 1 + count(t[0]) + count(t[1])
+}
+mem make(d: num) {
+    on d == 0 { ^ [] }
+    ^ [make(d - 1), make(d - 1)]
+}
+mem change(xs) {
+    xs[0] <- 99
+    ^ xs
+}
+mem grow(xs) {
+    xs <- push(xs, 7)
+    ^ len(xs)
+}
+mem back(xs) {
+    ^ xs
+}
+mem deep(t, i) {
+    on i == 0 { ^ t }
+    ^ deep(t[0], i - 1)
+}
+mem first(xs) {
+    ^ xs[0]
+}
+mem k(m) {
+    m.b <- 2
+    ^ m
+}
+mem each_sum(xs) -> num {
+    s := 0
+    rep x in xs {
+        s <- s + len(x)
+    }
+    ^ s
+}
+mem two(a, b) -> num { ^ len(a) + len(b) }
+mem run() {
+    t := make(3)
+    say(count(t), count(t[1]), count(t[1][0]))
+    a := [[1, 2], [3]]
+    b := change(a)
+    say(a, b)
+    say(grow(a), a)
+    say(back(a[0]), deep(t, 2), first(a[1]))
+    m := {"a": 1}
+    say(k(m), m)
+    say(each_sum(a), two(a, a[0]))
+    i := 1
+    say(back(a[i]), two(a[i], a[0]))
+    bach { say(back(a[5])) } or e { say(e.code) }
+    bach { say(first(3)) } or e { say(e.code) }
+}
+run()

@@ -381,6 +381,10 @@ pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: boo
         out("{\"ok\":$ok,\"output\":[$lines]$tpart,\"error\":$errj}\n")?
         return if ok { 0 } else { 1 }
     }
+    // XAMPL_PERF=1: how many blocks the run took from the heap and how many buffers it copied
+    if (std.sys.Env.var("XAMPL_PERF") ?? "") == "1" {
+        std.sys.Stdio.eprintln("perf: allocs ${std.perf.heap_allocs()} bytes ${std.perf.heap_bytes()} copies ${std.perf.buffer_copies()}")
+    }
     if failure is .Some(x) {
         if x.code == "XBYE" { return (x.line % 256).to_u8() }
         std.sys.Stdio.eprintln("error ${x.code}: ${err_text(x, files)}")

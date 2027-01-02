@@ -26,6 +26,102 @@ pub enum Val {
     Kot(u8),
     List(Vec<Val>),
     Kosh(Kosh),
+    // a memory's parameter lent from its caller: the list at place src, down the path of list
+    // places (checked when lent; the caller's place cannot change while the call runs), read where
+    // it lies and copied only when the memory changes it or lets it out whole. Lives only on the
+    // flat stack (vv), never inside another value.
+    Ali(Ref),
+}
+
+pub struct Ref {
+    src: u64,
+    path: Vec<u64>,
+}
+
+// walks down a lent path, each step a list place known to be there
+pub fn wk_own(v: Val, path: Vec<u64>, i: u64) -> Val {
+    if i == path.len() { return v.clone() }
+    match v {
+        .List(xs) => wk_own(xs[path[i]], path, i + 1),
+        _ => Val.Nil,
+    }
+}
+
+pub fn wk_len(v: Val, path: Vec<u64>, i: u64) -> u64 {
+    if i == path.len() { return len_of(v) }
+    match v {
+        .List(xs) => wk_len(xs[path[i]], path, i + 1),
+        _ => NO,
+    }
+}
+
+pub fn wk_index(v: Val, path: Vec<u64>, i: u64, kv: Val, line: u64) -> Val fails { XErr } {
+    if i == path.len() { return index_in(v, kv, line)? }
+    match v {
+        .List(xs) => wk_index(xs[path[i]], path, i + 1, kv, line)?,
+        _ => Val.Nil,
+    }
+}
+
+// is the item at place k of the list down the path a list itself (so it can be lent)?
+pub fn wk_item_list(v: Val, path: Vec<u64>, i: u64, k: f64) -> bool {
+    if i < path.len() {
+        return match v {
+            .List(xs) => wk_item_list(xs[path[i]], path, i + 1, k),
+            _ => false,
+        }
+    }
+    match v {
+        .List(xs) => {
+            if !(k >= 0.0) || std.f64.floor(k) != k || k >= xs.len().to_f64() { return false }
+            xs[k.to_u64()] is .List(_)
+        },
+        _ => false,
+    }
+}
+
+// the value a place holds, owned (a lent list copied out)
+pub fn place_own(e: Env, p: u64) -> Val {
+    match e.vv[p] {
+        .Ali(r) => wk_own(e.vv[r.src], r.path, 0),
+        _ => e.vv[p].clone(),
+    }
+}
+
+// an argument a call can lend: a name holding a list, or name[k] whose item is a list (k a number
+// or a name, so working it out here and again later changes nothing)
+pub fn lend_of(mut e: Env, an: u64) -> Option<Ref> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+    let kc = kc_at(e, an)
+    if kc == KC_VAR {
+        let p = find_at(e, an)
+        if p == NO || p == GLOB { return .None }
+        return match e.vv[p] {
+            .Ali(r) => .Some(Ref { src: r.src, path: r.path.clone() }),
+            .List(_) => .Some(Ref { src: p, path: [] }),
+            _ => .None,
+        }
+    }
+    if kc != KC_INDEX { return .None }
+    let b0 = e.nodes[an].kids[0]
+    let k0 = e.nodes[an].kids[1]
+    if kc_at(e, b0) != KC_VAR { return .None }
+    let kk = e.nodes[k0].kind.clone()
+    if kk != "num" && kk != "var" { return .None }
+    let p = find_at(e, b0)
+    if p == NO || p == GLOB { return .None }
+    let kv = eval(mut e, k0)?
+    let k = if kv is .Num(x) { x } else { return .None }
+    // the new path made once, one place longer than the lent one
+    let src = p
+    let np: Vec<u64> = []
+    if e.vv[p] is .Ali(r) {
+        src = r.src
+        np = Vec.with_capacity(r.path.len() + 1)
+        for x in r.path { np.push(x) }
+    }
+    if !wk_item_list(e.vv[src], np, 0, k) { return .None }
+    np.push(k.to_u64())
+    .Some(Ref { src, path: np })
 }
 
 // a kosh (कोश, a store): text keys in the order they were first set, each with a value.
@@ -36,12 +132,13 @@ pub struct Kosh {
     // the keys' places, only once a kosh has more than KOSH_SCAN keys (a few keys are found faster
     // by looking at each); keyed SipHash with a key of its own (kavach: crafted keys cannot pile
     // into one slot and make every lookup slow)
-    at: std.SecureMap<str, u64>,
+    // (made only past KOSH_SCAN keys: none or one, so a small kosh and every value stay small)
+    at: Vec<std.SecureMap<str, u64>>,
 }
 
 pub const KOSH_SCAN: u64 = 8
 
-pub fn kosh_new() -> Kosh { Kosh { keys: [], vals: [], at: std.SecureMap.with_key(std.crypto.SipKey.from_bytes([0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])) } }
+pub fn kosh_new() -> Kosh { Kosh { keys: [], vals: [], at: [] } }
 
 // a key for a kosh's index: the clock's nanoseconds and the kosh's size, mixed (splitmix), so an
 // attacker outside cannot know it
@@ -66,7 +163,8 @@ pub fn kosh_find(k: Kosh, key: str) -> Option<u64> {
         for i in 0..k.keys.len() { if k.keys[i] == key { return .Some(i) } }
         return .None
     }
-    k.at.get_cloned(key)
+    if k.at.len() == 0 { return .None }
+    k.at[0].get_cloned(key)
 }
 
 pub fn kosh_get(k: Kosh, key: str) -> Val {
@@ -96,10 +194,12 @@ pub fn kosh_put(mut k: Kosh, key: str, move v: Val) {
             k.vals.push(v)
             if n == KOSH_SCAN {
                 // grown past a few keys: make the index, with a fresh key
-                k.at = std.SecureMap.with_key(kosh_seed(n))
-                for i in 0..k.keys.len() { k.at.insert(k.keys[i].clone(), i) }
-            } else if n > KOSH_SCAN {
-                k.at.insert(key.clone(), n)
+                let m: std.SecureMap<str, u64> = std.SecureMap.with_key(kosh_seed(n))
+                for i in 0..k.keys.len() { m.insert(k.keys[i].clone(), i) }
+                k.at.clear()
+                k.at.push(m)
+            } else if n > KOSH_SCAN && k.at.len() > 0 {
+                k.at[0].insert(key.clone(), n)
             }
         },
     }
@@ -302,6 +402,7 @@ pub fn num_text(x: f64) -> str {
 
 pub fn show(v: Val) -> str {
     match v {
+        .Ali(_) => "list",
         .Nil => "nil",
         .Num(x) => num_text(x),
         .Text(s) => s.clone(),
@@ -345,6 +446,7 @@ pub fn show(v: Val) -> str {
 
 pub fn type_name(v: Val) -> str {
     match v {
+        .Ali(_) => "list",
         .Nil => "nil",
         .Num(_) => "num",
         .Text(_) => "str",
@@ -544,6 +646,7 @@ pub fn define(mut e: Env, nn: u64, move v: Val) {
 // the value at place p (found for name), taken out so it can change without a copy
 pub fn slot_take(mut e: Env, p: u64, name: str) -> Val {
     if p == GLOB { return e.glob.remove(name) ?? Val.Nil }
+    if e.vv[p] is .Ali(_) { return place_own(e, p) }
     e.vv.replace(p, Val.Nil) catch { std.NotFound { .. } => Val.Nil }
 }
 
@@ -561,7 +664,7 @@ pub fn get_var_at(e: Env, n: u64) -> Val fails { XErr } {
     if p == GLOB {
         if e.glob.lookup(e.nodes[n].text) is .Some(v) { return v }
     } else if p != NO {
-        return e.vv[p].clone()
+        return place_own(e, p)
     }
     get_var(e, e.nodes[n].text, e.nodes[n].line)?
 }
@@ -571,7 +674,7 @@ pub fn get_var(e: Env, name: str, line: u64) -> Val fails { XErr } {
     if p == GLOB {
         if e.glob.lookup(name) is .Some(v) { return v }
     } else if p != NO {
-        return e.vv[p].clone()
+        return place_own(e, p)
     }
     if e.fns.lookup(name) is .Some(f) { return Val.Fun(f) }
     fail err(line, "unknown name '$name'")
@@ -861,6 +964,12 @@ pub fn check_result(ty: str, v: Val, what: str, line: u64) fails { XErr } {
 }
 
 // ------------------------------------------------------------ statements
+// a call's answer out of its flow, taken (not copied)
+pub fn flow_val(move f: Flow) -> Val {
+    let .Ret(v) = f else { return Val.Nil }
+    v
+}
+
 pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     scope_push(mut e)
     let nk = e.nodes[n].kids.len()
@@ -872,9 +981,10 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
                 fail XErr { msg, line, code, hint }
             },
         }
-        if f is .Ret(v) {
+        // the flow itself handed on (a value bound out of it would be copied, list and all)
+        if f is .Ret(_) {
             scope_pop(mut e)
-            return Flow.Ret(v)
+            return f
         }
     }
     scope_pop(mut e)
@@ -908,7 +1018,7 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
         return loop {
             if !truthy(eval(mut e, c)?) { break Flow.Next }
             let f = exec(mut e, body)?
-            if f is .Ret(v) { break Flow.Ret(v) }
+            if f is .Ret(_) { break f }
             guard += 1
             if guard > 100_000_000 { fail err(e.nodes[n].line, "loop ran 100 million times; stopped") }
         }
@@ -1211,7 +1321,7 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
             loop {
                 if !truthy(eval(mut e, nd.kids[0])?) { break Flow.Next }
                 let f = exec(mut e, nd.kids[1])?
-                if f is .Ret(v) { break Flow.Ret(v) }
+                if f is .Ret(_) { break f }
                 guard += 1
                 if guard > 100_000_000 { fail err(nd.line, "loop ran 100 million times; stopped") }
             }
@@ -1256,8 +1366,8 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
                         fail XErr { msg, line, code, hint }
                     },
                 }
-                if f is .Ret(v) {
-                    res = Flow.Ret(v)
+                if f is .Ret(_) {
+                    res = f
                     break
                 }
             }
@@ -1279,7 +1389,7 @@ pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
                         fail XErr { msg, line, code, hint }
                     },
                 }
-                if f is .Ret(v) { break Flow.Ret(v) }
+                if f is .Ret(_) { break f }
                 continue(i + 1.0)
             }
             scope_pop(mut e)
@@ -1392,7 +1502,10 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std
             && kc_at(e, e.nodes[n].kids[0]) == KC_VAR && find_at(e, e.nodes[n].kids[0]) == NO && !e.fns.contains("len") {
             let p = find_at(e, e.nodes[n].kids[1])
             if p != NO && p != GLOB {
-                let ln = len_of(e.vv[p])
+                let ln = match e.vv[p] {
+                    .Ali(r) => wk_len(e.vv[r.src], r.path, 0),
+                    _ => len_of(e.vv[p]),
+                }
                 if ln != NO { return Val.Num(ln.to_f64()) }
             }
         }
@@ -1413,6 +1526,21 @@ pub fn len_of(v: Val) -> u64 {
 
 // every other node (kept apart so the hot eval above stays small)
 pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+    // a list made here: its items read where the node lies (a copy of the node copied its kids)
+    if e.nodes[n].kind == "arr" {
+        let nk = e.nodes[n].kids.len()
+        let vs: Vec<Val> = Vec.with_capacity(nk)
+        let nums = true
+        for i in 0..nk {
+            let v = eval(mut e, e.nodes[n].kids[i])?
+            if !(v is .Num(_)) { nums = false }
+            vs.push(v)
+        }
+        if !nums { return Val.List(vs) }
+        let d: Vec<f64> = Vec.with_capacity(nk)
+        for v in vs { d.push(as_num(v, "list item", e.nodes[n].line)?) }
+        return Val.Ten(Tensor { data: d, fmt: "f64" })
+    }
     let nd = e.nodes[n].clone()
     match nd.kind {
         "num" => Val.Num(nd.num),
@@ -1421,8 +1549,9 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio
         "nil" => Val.Nil,
         "var" => get_var(e, nd.text, nd.line)?,
         "arr" => {
-            // all numbers: a tensor; anything else: a list of any values
-            let vs: Vec<Val> = []
+            // all numbers: a tensor; anything else: a list of any values (room for every item at once:
+            // growing it item by item made a second block and a copy)
+            let vs: Vec<Val> = Vec.with_capacity(nd.kids.len())
             let nums = true
             for k in nd.kids {
                 let v = eval(mut e, k)?
@@ -1476,7 +1605,10 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio
                 let p = find_at(e, b0)
                 if p != NO {
                     let kv = eval(mut e, nd.kids[1])?
-                    if p != GLOB { return index_in(e.vv[p], kv, nd.line)? }
+                    if p != GLOB {
+                        if e.vv[p] is .Ali(r) { return wk_index(e.vv[r.src], r.path, 0, kv, nd.line)? }
+                        return index_in(e.vv[p], kv, nd.line)?
+                    }
                     if e.glob.get_view_str(e.nodes[b0].text) is .Some(gv) { return index_in(gv, kv, nd.line)? }
                 }
             }
@@ -1501,7 +1633,10 @@ pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio
                             c -= 1
                             ks.push(eval(mut e, chain[c])?)
                         }
-                        if p != GLOB { return index_path_in(e.vv[p], ks, 0, nd.line)? }
+                        if p != GLOB {
+                            if e.vv[p] is .Ali(_) { return index_path_in(place_own(e, p), ks, 0, nd.line)? }
+                            return index_path_in(e.vv[p], ks, 0, nd.line)?
+                        }
                         if e.glob.get_view_str(e.nodes[q].text) is .Some(gv) { return index_path_in(gv, ks, 0, nd.line)? }
                     }
                 }
@@ -1840,6 +1975,13 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
     // out), then get their parameter names when the frame opens
     let start = e.vn.len()
     for k in 1..na {
+        // a list argument is lent (no copy); anything else is worked out as ever
+        let lent = lend_of(mut e, e.nodes[n].kids[k])?
+        if lent is .Some(r) {
+            vpush(mut e, NO)
+            e.vv.push(Val.Ali(r))
+            continue
+        }
         let v = eval(mut e, e.nodes[n].kids[k])?
         vpush(mut e, NO)
         e.vv.push(v)
@@ -1850,7 +1992,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
         let pk = e.nodes[first].kids[k]
         vname(mut e, start + k, pk)
         if e.nodes[pk].ty != "" {
-            let r = try check_type(e.nodes[pk].ty, e.vv[start + k], "'${e.nodes[pk].text}' in ${e.nodes[first].text}", line)
+            let r = if e.vv[start + k] is .Ali(_) { try check_type(e.nodes[pk].ty, place_own(e, start + k), "'${e.nodes[pk].text}' in ${e.nodes[first].text}", line) } else { try check_type(e.nodes[pk].ty, e.vv[start + k], "'${e.nodes[pk].text}' in ${e.nodes[first].text}", line) }
             if r is .Err(x) {
                 e.depth -= 1
                 vcut(mut e, start)
@@ -1927,7 +2069,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
     if e.nodes[first].ty.len() > 0 { typed_result(e, first, r, line)? }
     match r {
         .Ok(fl) => {
-            let v = if fl is .Ret(v) { v } else { Val.Nil }
+            let v = flow_val(fl)
             if keep { e.memo.insert(saved, v.clone()) }
             .Some(v)
         },
@@ -2092,6 +2234,7 @@ pub fn ten_list_same(t: Tensor, ys: Vec<Val>) -> bool {
 
 pub fn same(a: Val, b: Val) -> bool {
     match a {
+        .Ali(_) => false,
         .Nil => b is .Nil,
         .Num(x) => match b { .Num(y) => x == y, .Big(y) => if ufrom_num(x) is .Some(z) { ucmp(y, z) == 0 } else { false }, _ => false },
         .Text(s) => if b is .Text(t) { s == t } else { false },
@@ -2283,7 +2426,10 @@ pub fn peek_word(mut e: Env, name: str, nd: Node, line: u64) -> Option<Val> need
     if p == NO { return .None }
     let rest: Vec<Val> = []
     for i in 2..nk { rest.push(eval(mut e, nd.kids[i])?) }
-    if p != GLOB { return peek_on(e.vv[p], name, rest, line)? }
+    if p != GLOB {
+        if e.vv[p] is .Ali(_) { return peek_on(place_own(e, p), name, rest, line)? }
+        return peek_on(e.vv[p], name, rest, line)?
+    }
     if e.glob.get_view_str(e.nodes[b0].text) is .Some(gv) { return peek_on(gv, name, rest, line)? }
     .None
 }
@@ -2446,7 +2592,7 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
     e.depth -= 1
     match r {
         .Ok(fl) => {
-            let v = if fl is .Ret(v) { v } else { Val.Nil }
+            let v = flow_val(fl)
             if e.nodes[fnode].ty != "" { check_result(e.nodes[fnode].ty, v.clone(), "the result of '$fname'", line)? }
             if e.pro_on && !e.in_pro && e.promises.contains(fname) { keep_promises(mut e, fname, args, v.clone(), line)? }
             if ckey.len() > 0 { e.memo.insert(ckey, v.clone()) }
