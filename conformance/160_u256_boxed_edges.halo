@@ -1,0 +1,29 @@
+# 160: native boxed u256 at the edges: json quotes it, sort keeps its place, truthy, in, a kosh
+# key stops, glue, lists compared, negate and not
+#! native
+#! out [3,"340282366920938463463374607431768211457","t"]
+#! out [340282366920938463463374607431768211457, 2, 1]
+#! out truthy
+#! out true true
+#! out X0100 a kosh key is a text or a number, not u256
+#! out 3-340282366920938463463374607431768211457-t
+#! out true true false
+#! out X0302 cannot negate u256
+#! out false
+a := u256("340282366920938463463374607431768211457")
+xs := [3, a, "t"]
+rep f in [0, 1, 2, 3, 4, 5, 6, 7, 8] {
+    bach {
+        on f == 0 { say(json(xs)) }
+        on f == 1 { say(sort([a, u256(2), u256(1)])) }
+        on f == 2 { on xs[1] { say("truthy") } el { say("falsy") } }
+        on f == 3 { say(a in xs, 3 in xs) }
+        on f == 4 { k := {}
+                    k[xs[1]] <- 1
+                    say(k) }
+        on f == 5 { say(glue(xs, "-")) }
+        on f == 6 { say(xs[1] == xs[1], [a] == [a], [a, 1] == [a, 2]) }
+        on f == 7 { say(-xs[1]) }
+        on f == 8 { say(!xs[1]) }
+    } or e { say(e.code, e.msg) }
+}

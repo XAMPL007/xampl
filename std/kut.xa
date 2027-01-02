@@ -916,7 +916,7 @@ mem kut_list(x) {
 #: run's words
 mem kut_kkey(k) -> str {
     kk := kind(k)
-    on kk == "nil" || kk == "list" || kk == "tensor" || kk == "kosh" { dosh("a kosh key is a text or a number, not " + kk) }
+    on kk == "nil" || kk == "list" || kk == "tensor" || kk == "kosh" || kk == "u256" { dosh("a kosh key is a text or a number, not " + kk) }
     ^ "" + k
 }
 
@@ -1226,7 +1226,7 @@ mem kut_json(x) -> str {
     v := [x, nil][0]
     k := kut_kind(v)
     on k == 0 { ^ "null" }
-    on k == 3 { ^ kosh_item("" + v) }
+    on k == 3 || k == 7 { ^ kosh_item("" + v) }
     on k == 4 {
         xs := kut_list(v)
         out := "["
@@ -1807,7 +1807,7 @@ mem wt_parse(t: str) {
 
 #: a whole number 0..2^64 -> u256 (xampl run's words when it is anything else)
 mem w_of(x, what: str) -> u256 {
-    on kind(x) != "num" { dosh(what + " should be a whole number from 0 to 2^64 to mix with u256") }
+    on kind(x) != "num" { dosh(what + " should be u256 but is " + kind(x)) }
     on x < 0 || x != floor(x) || x >= 18446744073709551616 { dosh(what + " should be a whole number from 0 to 2^64 to mix with u256") }
     ^ kut_wnum(x)
 }
@@ -2080,6 +2080,70 @@ mem w_idx(x: u256) -> u256 {
         v <- kut_wand(v, kut_wsub(v, kut_wnum(1)))
     }
     ^ r
+}
+
+#: Kuttaka (the pulverizer): the smallest x with a * x = b (mod m), or nil when there is none
+mem w_kut(a: u256, b: u256, m: u256) {
+    g := w_gcd(a, m)
+    on kut_wblen(g) == 0 { ^ nil }
+    on kut_wblen(w_mod(b, g)) > 0 { ^ nil }
+    mg := w_div(m, g)
+    on kut_wcmp(mg, kut_wnum(1)) == 0 { ^ kut_wnum(0) }
+    i := w_inv(w_div(a, g), mg)
+    ^ kut_wmm(i, w_mod(w_div(b, g), mg), mg)
+}
+
+#: a box as a u256: a u256 as it is, a whole number 0..2^64 brought over, else run's stop
+mem w_any(x, what: str) -> u256 {
+    on kind(x) == "u256" { ^ x }
+    ^ w_of(x, what)
+}
+
+#: a op b for boxes (or a u256 beside another kind), as xampl run does it: + with a text on
+#: either side joins; else a u256 on either side makes it u256 math; else the usual way
+mem w_aop(a, b, op: str) {
+    ka := kind(a)
+    kb := kind(b)
+    on (ka == "u256" || kb == "u256") && !(op == "+" && (ka == "str" || kb == "str")) {
+        x := w_any(a, "left side of " + op)
+        y := w_any(b, "right side of " + op)
+        on op == "+" { ^ kut_wadd(x, y) }
+        on op == "-" { ^ kut_wsub(x, y) }
+        on op == "*" { ^ kut_wmul(x, y) }
+        on op == "/" { ^ w_div(x, y) }
+        on op == "%" { ^ w_mod(x, y) }
+        c := kut_wcmp(x, y)
+        on op == "<" { ^ c < 0 }
+        on op == "<=" { ^ c <= 0 }
+        on op == ">" { ^ c > 0 }
+        ^ c >= 0
+    }
+    on op == "+" { ^ a + b }
+    on op == "-" { ^ a - b }
+    on op == "*" { ^ a * b }
+    on op == "/" { ^ a / b }
+    on op == "%" { ^ a % b }
+    on op == "<" { ^ a < b }
+    on op == "<=" { ^ a <= b }
+    on op == ">" { ^ a > b }
+    ^ a >= b
+}
+
+#: a == b for boxes when either holds a u256: equal to a u256 of the same value, or to a whole
+#: number 0..2^64 of that value; never to anything else
+mem w_aeq(a, b) -> bool {
+    ka := kind(a)
+    kb := kind(b)
+    on ka == "u256" && kb == "u256" { ^ kut_wcmp(w_any(a, ""), w_any(b, "")) == 0 }
+    on ka == "u256" && kb == "num" {
+        on b < 0 || b != floor(b) || b >= 18446744073709551616 { ^ false }
+        ^ kut_wcmp(w_any(a, ""), kut_wnum(b)) == 0
+    }
+    on kb == "u256" && ka == "num" {
+        on a < 0 || a != floor(a) || a >= 18446744073709551616 { ^ false }
+        ^ kut_wcmp(w_any(b, ""), kut_wnum(a)) == 0
+    }
+    ^ false
 }
 
 #: a value (boxed: its kind known only while running) as a number, else xampl run's stop

@@ -330,7 +330,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
     if nd.kind == "var" && w_word(nd.text) {
         for w in ["w_make", "w_of", "w_bad", "w_nbad", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec", "w_hex",
-                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod", "w_ncr", "w_pat", "w_idx", "w_nk", "w_mdiv", "w_tonum"] { out.insert(w.clone(), true) }
+                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod", "w_ncr", "w_pat", "w_idx", "w_nk", "w_mdiv", "w_tonum", "w_any", "w_aop", "w_aeq", "w_kut"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
@@ -454,6 +454,13 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     if g.fn_pty.contains("kosh_eq") {
         g.fn_pty.insert("kosh_eq", [TK, TK])
         g.called.insert("kosh_eq", true)
+    }
+    // a u256 in a box: shown by w_dec, compared by w_aeq (std/kut.xa), when the build has u256
+    if g.fn_pty.contains("w_aeq") {
+        g.fn_pty.insert("w_dec", [TW])
+        g.called.insert("w_dec", true)
+        g.fn_pty.insert("w_aeq", [TA, TA])
+        g.called.insert("w_aeq", true)
     }
     g.l_n2s = new_label(mut g.a)
     g.l_inc = new_label(mut g.a)
@@ -985,6 +992,8 @@ pub fn emit_rc_helpers(mut g: Gen) {
     jcc(mut g.a, 4, d_boxrel)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
     jcc(mut g.a, 4, d_boxrel)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x07])
+    jcc(mut g.a, 4, d_boxrel)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
     jcc(mut g.a, 2, d_items)
     place(mut g.a, d_boxrel)
@@ -1458,6 +1467,12 @@ pub fn emit_any_helpers(mut g: Gen) {
     rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, k_kosh)
     bs(mut g.a, [0xC3])
     place(mut g.a, kn_k)
+    let kn_w = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x83, 0xF9, 0x07])
+    jcc(mut g.a, 5, kn_w)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_str(mut g.a, "u256"))
+    bs(mut g.a, [0xC3])
+    place(mut g.a, kn_w)
     bs(mut g.a, [0x48, 0x83, 0xF9, 17])
     jcc(mut g.a, 5, kn_l)
     rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, k_ten)
@@ -1518,6 +1533,8 @@ pub fn emit_any_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0x8B, 0x49, 0x08, 0x48, 0x83, 0xF8, 0x03])
     jcc(mut g.a, 4, u_inc)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+    jcc(mut g.a, 4, u_inc)
+    bs(mut g.a, [0x48, 0x83, 0xF8, 0x07])
     jcc(mut g.a, 4, u_inc)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
     jcc(mut g.a, 2, u_noinc)
@@ -1592,6 +1609,18 @@ pub fn emit_any_helpers(mut g: Gen) {
     jcc(mut g.a, 4, a_bool)
     bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
     jcc(mut g.a, 4, a_txt)
+    if g.fn_label.contains("w_dec") {
+        // a u256: w_dec (std/kut.xa) takes over one more owner of it
+        let a_nw = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x07])
+        jcc(mut g.a, 5, a_nw)
+        bs(mut g.a, [0x48, 0x8B, 0x49, 0x08])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x0C, 0x24])
+        call_keep_hi(mut g, g.fn_label.lookup("w_dec") ?? 0, 1)
+        bs(mut g.a, [0xC9, 0xC3])
+        place(mut g.a, a_nw)
+    }
     if g.fn_label.contains("kosh_show") {
         // a kosh: kosh_show takes over one more owner of it
         let a_nk = new_label(mut g.a)
@@ -1662,6 +1691,23 @@ pub fn emit_any_helpers(mut g: Gen) {
     let e_nn = new_label(mut g.a)
     let e_lst = new_label(mut g.a)
     let e_diff = new_label(mut g.a)
+    if g.fn_label.contains("w_aeq") {
+        let e_nw = new_label(mut g.a)
+        let e_w = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x83, 0x39, 0x07])
+        jcc(mut g.a, 4, e_w)
+        bs(mut g.a, [0x48, 0x8B, 0x4D, 0x18, 0x48, 0x83, 0x39, 0x07])
+        jcc(mut g.a, 5, e_nw)
+        place(mut g.a, e_w)
+        bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x0C, 0x24, 0x48, 0x8B, 0x4D, 0x18])
+        call_label(mut g.a, g.l_inc)
+        bs(mut g.a, [0x48, 0x89, 0x4C, 0x24, 0x08])
+        call_keep_hi(mut g, g.fn_label.lookup("w_aeq") ?? 0, 2)
+        bs(mut g.a, [0xC9, 0xC3])
+        place(mut g.a, e_nw)
+    }
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0x10, 0x48, 0x8B, 0x55, 0x18, 0x48, 0x8B, 0x01, 0x48, 0x3B, 0x02])
     jcc(mut g.a, 5, e_diff)
     bs(mut g.a, [0x48, 0x85, 0xC0])
@@ -1864,7 +1910,6 @@ pub fn coerce_words_slow(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
 
 pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     if from == to || to == TU || from == TU { return }
-    if (from == TW && to == TA) || (from == TA && to == TW) { g.w_boxed = true }
     if to == TA {
         if from == TV {
             // no value as a box: nil
@@ -2633,7 +2678,7 @@ pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fail
 pub fn w_word(nm: str) -> bool {
     nm == "u256" || nm == "band" || nm == "bor" || nm == "bxor" || nm == "bnot" || nm == "shl" || nm == "shr"
         || nm == "ones" || nm == "tz" || nm == "blen" || nm == "pnext" || nm == "hex"
-        || nm == "mulmod" || nm == "powmod" || nm == "gcd" || nm == "inv" || nm == "ncr" || nm == "pat" || nm == "idx"
+        || nm == "mulmod" || nm == "powmod" || nm == "gcd" || nm == "inv" || nm == "ncr" || nm == "pat" || nm == "idx" || nm == "kut"
 }
 
 // the value in xmm0 as a number in a slot; anything else stops in xampl run's words (w_nbad)
@@ -2657,7 +2702,18 @@ pub fn w_arg(mut g: Gen, t: u8, what: str, line: u64) -> i64 fails { XErr } {
     let s = new_slot(mut g)
     movsd_store(mut g.a, 0, s)
     if t == TW { return s }
-    if t == TA || t == TU { g.w_boxed = true; return s }
+    if t == TU { g.w_boxed = true; return s }
+    if t == TA {
+        // a box: a u256 as it is, a whole number brought over, else run's stop (std/kut.xa w_any)
+        let w = new_slot(mut g)
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, what))
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        movsd_store(mut g.a, 0, w)
+        let _ = call_mem(mut g, "w_any", [TA, TS], [s, w], line)?
+        let s3 = new_slot(mut g)
+        movsd_store(mut g.a, 0, s3)
+        return s3
+    }
     let w = new_slot(mut g)
     rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, what))
     bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
@@ -3820,7 +3876,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     // a number beside a box name in an order (n < lim, lim is a box): the box's number is read
     // where it lies, with no owner taken and let go (the common case); anything else opens it
     // as before, in the same words
-    if (op == "<" || op == "<=" || op == ">" || op == ">=") && order_box_num(mut g, nd)? { return TB }
+    if (op == "<" || op == "<=" || op == ">" || op == ">=") && !g.fn_label.contains("w_aop") && order_box_num(mut g, nd)? { return TB }
     // mend 4: a plain number on the left (a literal or a number local, which no call can change)
     // and a sure number on the right: the right side first, then the left read where it lies
     // (a top-level number too, when the right side is plain arithmetic that calls nothing)
@@ -3886,7 +3942,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     if (ta == TW && tb != TS && tb != TA) || (tb == TW && ta != TS && ta != TA) { return w_bin(mut g, op, ta, sa, tb, line)? }
     let scal_b = tb == TN || tb == TB || tb == TS
     let scal_a = ta == TN || ta == TB || ta == TS
-    if (op == "==" || op == "!=") && ((ta == TA && scal_b) || (tb == TA && scal_a)) {
+    if (op == "==" || op == "!=") && ((ta == TA && scal_b) || (tb == TA && scal_a)) && !(g.fn_label.contains("w_aeq") && (ta == TN || tb == TN)) {
         // a box against a plain value: compared where they lie, no box made
         let sb = new_slot(mut g)
         movsd_store(mut g.a, 0, sb)
@@ -3909,6 +3965,30 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         drop_slot(mut g, tb, sb)
         movsd_load(mut g.a, 0, sr)
         return TB
+    }
+    let wop = op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "<" || op == "<=" || op == ">" || op == ">="
+    let wsure = ta == TW || tb == TW || ta == TA || tb == TA
+    let wfits = (ta == TA || ta == TW || ta == TN || ta == TB || ta == TS || ta == TV) && (tb == TA || tb == TW || tb == TN || tb == TB || tb == TS || tb == TV)
+    if g.fn_label.contains("w_aop") && (g.in_main || !g.cur_fn.contains("w_aop")) && wop && wfits && ((ta == TA || tb == TA) || ((ta == TW || tb == TW) && (ta == TS || tb == TS || ta == TB || tb == TB || ta == TV || tb == TV))) && wsure {
+        // a box (or a u256 beside another kind): u256 math when either holds a u256, else the
+        // usual way, worked out while running in xampl run's words (std/kut.xa w_aop)
+        coerce(mut g, tb, TA, "", line)
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        movsd_load(mut g.a, 0, sa)
+        coerce(mut g, ta, TA, "", line)
+        let sa2 = new_slot(mut g)
+        movsd_store(mut g.a, 0, sa2)
+        let so = new_slot(mut g)
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, op))
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        movsd_store(mut g.a, 0, so)
+        let _ = call_mem(mut g, "w_aop", [TA, TA, TS], [sa2, sb, so], line)?
+        if op == "<" || op == "<=" || op == ">" || op == ">=" {
+            coerce(mut g, TA, TB, "", line)
+            return TB
+        }
+        return TA
     }
     if ta == TA || tb == TA || ta == TK || tb == TK || ((op == "==" || op == "!=") && (is_list(ta) || is_list(tb))) {
         if op == "==" || op == "!=" {
@@ -4934,6 +5014,17 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let si = w_arg(mut g, t2, "pat's index", line)?
             return call_mem(mut g, "w_pat", [TN, TN, TW], [sn, sk, si], line)?
         },
+        "kut" => {
+            // Kuttaka: the smallest x with a * x = b (mod m), or nil (std/kut.xa w_kut)
+            need_n(nargs, 3, name, line)?
+            let whats: Vec<str> = ["kut's a", "kut's b", "kut's modulus"]
+            let ss: Vec<i64> = []
+            for i in 0..3 {
+                let t = gen_expr(mut g, nd.kids[i + 1])?
+                ss.push(w_arg(mut g, t, whats[i].clone(), line)?)
+            }
+            return call_mem(mut g, "w_kut", [TW, TW, TW], ss, line)?
+        },
         "mulmod" | "powmod" | "gcd" | "inv" => {
             // written in Xampl (std/kut.xa w_mulmod ...), on the wide long division kut_wmm
             let n3 = name == "mulmod" || name == "powmod"
@@ -5125,7 +5216,7 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t = gen_expr(mut g, nd.kids[1])?
             if t != TA {
                 drop_x0(mut g, t)
-                let k = if t == TN { 1 } else if t == TB { 2 } else if t == TS { 3 } else if t == TK { 6 } else if is_list(t) { 4 } else { 0 }
+                let k = if t == TN { 1 } else if t == TB { 2 } else if t == TS { 3 } else if t == TK { 6 } else if t == TW { 7 } else if is_list(t) { 4 } else { 0 }
                 bs(mut g.a, [0xB8])
                 d32(mut g.a, k)
                 bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
@@ -5463,8 +5554,8 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             movsd_store(mut g.a, 0, sl)
             let tv0 = gen_expr(mut g, nd.kids[2])?
             // an item from a call that gives no value is nil (a box)
-            if tv0 == TV { coerce(mut g, TV, TA, "", line) }
-            let tv = if tv0 == TV { TA } else { tv0 }
+            if tv0 == TV || tv0 == TW { coerce(mut g, tv0, TA, "", line) }
+            let tv = if tv0 == TV || tv0 == TW { TA } else { tv0 }
             let lt = if is_list(tl) { tl } else { TL }
             let r = join(lt, tv + TL)
             if r != lt && lt != TL {
@@ -5557,7 +5648,7 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
                 movsd_rd(mut g.a, 0, g.c_zero)
                 return TS
             }
-            let names: Vec<str> = ["nil", "num", "bool", "str", "", "", "kosh"]
+            let names: Vec<str> = ["nil", "num", "bool", "str", "", "", "kosh", "u256"]
             for i in 0..names.len() {
                 if names[i] == "" { continue }
                 let nx = new_label(mut g.a)
@@ -5838,8 +5929,9 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     for i in 0..n {
         let t0 = gen_expr(mut g, nd.kids[i])?
         // an item from a call that gives no value is nil (a box)
-        if t0 == TV { coerce(mut g, TV, TA, "", nd.line) }
-        let t = if t0 == TV { TA } else { t0 }
+        // (a u256 is kept in a box: lists hold u256 only boxed)
+        if t0 == TV || t0 == TW { coerce(mut g, t0, TA, "", nd.line) }
+        let t = if t0 == TV || t0 == TW { TA } else { t0 }
         kinds.push(t)
         et = join(et, t)
         if h != TU { coerce(mut g, t, h, "an item", nd.line) }
@@ -6094,6 +6186,8 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         bs(mut g.a, [0x48, 0x83, 0xF8, 0x03])
         jcc(mut g.a, 4, l_rc)
         bs(mut g.a, [0x48, 0x83, 0xF8, 0x06])
+        jcc(mut g.a, 4, l_rc)
+        bs(mut g.a, [0x48, 0x83, 0xF8, 0x07])
         jcc(mut g.a, 4, l_rc)
         bs(mut g.a, [0x48, 0x83, 0xF8, 0x10])
         jcc(mut g.a, 2, l_box)
@@ -6757,6 +6851,13 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
         rbp_op(mut g.a, [0x48, 0x89], 0, sa)
         t = t - TL
     }
+    if tv == TW {
+        // a u256 goes into a list in a box (lists hold u256 only boxed)
+        movsd_load(mut g.a, 0, sv)
+        coerce(mut g, TW, TA, "", nd.line)
+        movsd_store(mut g.a, 0, sv)
+        tv = TA
+    }
     let r = refine(t, tv)
     if r == TCLASH && t == TN && tv == TA {
         // a value known only while running into a tensor: a number goes in, anything else stops
@@ -6980,7 +7081,9 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
     if !is_list(t) { return false }
     let c = g.nodes[nd.kids[0]].clone()
-    let tv0 = gen_expr(mut g, c.kids[2])?
+    let tv1 = gen_expr(mut g, c.kids[2])?
+    if tv1 == TW { coerce(mut g, TW, TA, "", nd.line) }
+    let tv0 = if tv1 == TW { TA } else { tv1 }
     let r = join(t, tv0 + TL)
     if r != t && t != TL {
         // the name needs a list of boxes: learned for the next pass

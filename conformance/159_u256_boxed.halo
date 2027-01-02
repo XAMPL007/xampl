@@ -1,0 +1,46 @@
+# 159: native u256 in boxes: a mixed list, an untyped memory, a kosh value; shown, kind, == with
+# u256 and numbers, math and order through boxes, joined with text, kut (nil too), run's stops
+#! native
+#! out [1, "two", 12345678901234567168, nil, 152415787532388349674744866492303540224] 5 u256 u256
+#! out 12345678901234567169 242011791 152415787532388349662399187591068973056 12345678901234567168
+#! out true true false true true true
+#! out true false true true
+#! out 24691357802469134336 12345678901234567168 is a n=12345678901234567168 12345678901234567168
+#! out 12345678901234567169 u256 num 7
+#! out [12345678901234567168, "s"] true 6 nil
+#! out {n: 12345678901234567168, m: 1} 12345678901234567169 true
+#! out 12345678901234567168two
+#! out X0300 right side of - should be u256 but is str
+#! out X0300 right side of < should be u256 but is nil
+#! out X0400 division by zero
+#! out X0300 right side of + should be a whole number from 0 to 2^64 to mix with u256
+mem id(x) { ^ x }
+mem pick(f) {
+    on f { ^ u256("0xffffffffffffffffffffffffffffffff") }
+    ^ 7
+}
+a := u256(12345678901234567890)
+xs := [1, "two", a, nil, a * a]
+say(xs, len(xs), kind(xs[2]), kind(xs[4]))
+say(xs[2] + 1, xs[2] * xs[4] % u256(1000000007), xs[4] - xs[2], xs[4] / xs[2])
+say(xs[2] == a, xs[2] == 12345678901234567890, xs[2] == "x", a == xs[2], xs[2] != xs[4], xs[0] == 1)
+say(xs[2] < xs[4], xs[4] <= 5, id(a) > 3, pick(true) >= pick(false))
+say(id(a) + id(a), id(a) + " is a", "n=" + xs[2], str(id(a)))
+b := id(a)
+b <- b + 1
+say(b, kind(b), kind(id(3)), id(3) + 4)
+ys := []
+ys <- push(ys, a)
+ys <- push(ys, "s")
+say(ys, ys[0] == a, kut(u256(3), u256(4), u256(7)), kut(u256(2), u256(1), u256(4)))
+k := {n: a, m: 1}
+say(k, k.n + 1, k.n == a)
+rep f in [0, 1, 2, 3, 4] {
+    bach {
+        on f == 0 { say(xs[2] + xs[1]) }
+        on f == 1 { say(xs[2] - xs[1]) }
+        on f == 2 { say(xs[2] < xs[3]) }
+        on f == 3 { say(xs[2] / u256(0)) }
+        on f == 4 { say(xs[2] + 0.5) }
+    } or e { say(e.code, e.msg) }
+}
