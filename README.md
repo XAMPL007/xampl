@@ -47,11 +47,11 @@ pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the 
 Against others, compute only (each one's empty-program start taken off; Xampl by the hopper,
 its 0.9 ms a job left in). ms, one Windows x64 PC, lower is better; Xampl does not win them all yet:
 
-| | fib | loop | sieve | str | tree | mandel | hash | matmul |
+| | fib | loop | sieve | str | matmul | tree | hash | mandel |
 |---|---|---|---|---|---|---|---|---|
-| **Xampl** | **1.3**\* | **26** | **35** | **2.7** | 62 | 20 | 121 | 5.8 |
-| LuaJIT 2.1 | 10.6 | 40 | 66 | 5.0 | 63 | **13** | **73** | **1.8** |
-| Node | 35 | 31 | 113 | 42 | **51** | 19 | 143 | 12 |
+| **Xampl** | **1.0**\* | **25** | **32** | **3.0** | **4.9** | 44 | 76 | 19 |
+| LuaJIT 2.1 | 10.2 | 30 | 70 | 6.7 | 6.4 | 51 | **72** | **13** |
+| Node | 17 | 35 | 105 | 42 | 12.5 | **33** | 136 | 20 |
 
 \* `fib(32)`: the native build works the two-call recursion as Pingala's ladder, not call by call.
 
