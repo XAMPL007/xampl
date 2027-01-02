@@ -26,6 +26,9 @@ pub fn usage() -> str {
     s.push("  xampl build FILE.xampl [-o OUT.exe] [--test]   native Windows program, no C compiler\n")
     s.push("  xampl lore check|toc|md FILE.lore    Xampl's own docs: strict Markdown with checked code\n")
     s.push("  xampl guide                          the whole language on one page (for AI agents)\n")
+    s.push("  xampl hopper [PORT]                  stay awake on 127.0.0.1 only and run jobs sent to it (no new\n")
+    s.push("                                      program start per job; runs in this window, Ctrl+C stops it)\n")
+    s.push("  xampl hop FILE | --bench FILE [N]    run FILE on the awake hopper (exit 3: none awake)\n")
     s.push("  xampl version\n")
     s
 }
@@ -84,8 +87,9 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
     // xampl fmt ...: the layout tool is written in Xampl (tools/fmt.rite over std/fmt); found like
     // a module (next to here, parent folders, XAMPL_HOME, the current folder) and run as a script
     // (xampl rasa, the prompt, xampl lsp, the editor helper, xampl fix, the ready edits, and
-    // xampl sanket, the dense form, are tools/WORD.rite the same way)
-    if a[0] == "fmt" || a[0] == "rasa" || a[0] == "lsp" || a[0] == "fix" || a[0] == "sanket" {
+    // xampl sanket, the dense form, xampl hopper, the run path that stays awake, and xampl hop,
+    // a job sent to it, are tools/WORD.rite the same way)
+    if a[0] == "fmt" || a[0] == "rasa" || a[0] == "lsp" || a[0] == "fix" || a[0] == "sanket" || a[0] == "hopper" || a[0] == "hop" {
         let tn = a[0].clone()
         let tool = find_file("tools/$tn.rite", ".")
         if tool == "" {

@@ -16,7 +16,7 @@ namespace xampl
 pub fn is_sys_word(name: str) -> bool {
     match name {
         "serve" | "wait" | "link" | "send" | "recv" | "shut" | "port" |
-        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "finfo" | "fdel" | "fmove" | "files" | "exists" | "env" | "now" | "kal" | "sun" | "args" | "bye" | "guard" | "gupt" => true,
+        "cmd" | "cmdin" | "cmds" | "nest" | "xcheck" | "xrun" | "xtest" | "fread" | "fwrite" | "finfo" | "pura" | "chet" | "khud" | "fdel" | "fmove" | "files" | "exists" | "env" | "now" | "kal" | "sun" | "args" | "bye" | "guard" | "gupt" => true,
         _ => false,
     }
 }
@@ -91,7 +91,7 @@ pub fn junction_of(name: str) -> str {
         "xtest" => "inside test",
         "fread" => "file read",
         "fwrite" => "file write",
-        "files" | "exists" | "nest" => "folder",
+        "files" | "exists" | "nest" | "pura" => "folder",
         "serve" | "wait" | "link" => "network open",
         "send" | "recv" | "shut" | "port" => "network io",
         _ => "",
@@ -202,7 +202,7 @@ pub fn prog_ok(p: str, allowed: Vec<str>) -> bool {
 }
 
 pub fn guard_check(e: Env, name: str, args: Vec<Val>, line: u64) needs { std.sys.Fs } fails { XErr } {
-    let path_words = name == "fread" || name == "fwrite" || name == "finfo" || name == "fdel" || name == "fmove" || name == "files" || name == "nest" || name == "exists" ||
+    let path_words = name == "fread" || name == "fwrite" || name == "finfo" || name == "fdel" || name == "fmove" || name == "files" || name == "nest" || name == "exists" || name == "pura" ||
         name == "xcheck" || name == "xrun" || name == "xtest" || name == "cmdin"
     if path_words && args.len() > 0 {
         let p = full_path(as_text(args[0].clone(), "$name's path", line)?)
@@ -676,6 +676,33 @@ pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val ne
             }
             let done: Option<std.sys.Stat> = try std.sys.Fs.stat(p)
             Val.Flag(done is .Some(_))
+        },
+        "pura" => {
+            // पूरा, whole: the full path of p as this program sees it (nil when nothing is there),
+            // so a path can be handed to another program that started somewhere else
+            need(args, 1, name, line)?
+            let p = as_text(args[0].clone(), "pura's path", line)?
+            let r: Option<str> = try std.sys.Fs.resolve(p)
+            match r {
+                .Some(f) => Val.Text(f),
+                .None => Val.Nil,
+            }
+        },
+        "khud" => {
+            // खुद, self: the path of the xampl program running this, so a tool can start another
+            // xampl the same as itself
+            need(args, 0, name, line)?
+            let r: Option<str> = try std.sys.Process.self_path()
+            match r {
+                .Some(p) => Val.Text(p),
+                .None => Val.Nil,
+            }
+        },
+        "chet" => {
+            // चेत, heed: a line on the error output (say writes to the normal output)
+            need(args, 1, name, line)?
+            std.sys.Stdio.eprintln(show(args[0].clone()))
+            Val.Nil
         },
         "exists" => {
             need(args, 1, name, line)?

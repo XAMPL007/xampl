@@ -1,0 +1,106 @@
+# tools/hopper.rite: xampl hopper [port], a run path that stays hot and live. One xampl stays in
+# memory on this computer (127.0.0.1 only, never another host) and runs programs sent to it, so a
+# job costs no new program start (starting any program here takes 70 ms and more). An editor, the
+# language helper or an AI tool keeps one connection open and sends job after job on it.
+#
+# A job is one line:    KEY <tab> run|test <tab> FULL-PATH [<tab> more words]
+# The answer is one line of json: [exit code, output, error output, milliseconds]
+# KEY is made fresh each start (16 bytes from the system's secure source) and written to
+# LOCALAPPDATA/xampl/hopper.key with the port: only this user can read it, and a line with any
+# other key is answered with an error and the connection is closed.
+# Each job runs in a fresh run of its own (nothing leaks from one job to the next) and without
+# system words, as xrun runs it. One connection is served at a time; others wait their turn.
+#
+# It never starts on its own: only `xampl hopper` or `xampl hop` starts one (hop starts a quiet
+# one with --idle 10 when none is awake, in no window of its own). Nothing is set to start with
+# the computer. --quiet prints nothing; --idle MIN ends it after MIN minutes with no connection,
+# and on the way out it deletes its key file.
+
+port := 7471
+quiet := false
+idle := 0
+a := args()
+i := 0
+rep i < len(a) {
+    on a[i] == "--quiet" {
+        quiet <- true
+    } el {
+        on a[i] == "--idle" && i + 1 < len(a) {
+            idle <- val(a[i + 1])
+            i <- i + 1
+        } el { port <- val(a[i]) }
+    }
+    i <- i + 1
+}
+on idle == nil || idle < 0 || idle > 1440 {
+    chet("hopper: --idle is 0..1440 minutes (0: never)")
+    bye(2)
+}
+on port == nil || port < 1 || port > 65535 {
+    chet("hopper: the port should be 1..65535")
+    bye(2)
+}
+
+digits := "0123456789abcdef"
+key := ""
+rep b in guptbytes(16) {
+    key <- key + cut(digits, floor(b / 16), floor(b / 16) + 1) + cut(digits, b % 16, b % 16 + 1)
+}
+dir := env("LOCALAPPDATA")
+on dir == nil || dir == "" { dir <- "." }
+dir <- dir + "/xampl"
+nest(dir)
+keyfile := dir + "/hopper.key"
+# listening first, then the key written: a key file on disk means a hopper is there to answer
+l := serve("127.0.0.1", port)
+fwrite(keyfile, key + "\n" + port + "\n")
+on !quiet { say("hopper: awake on 127.0.0.1:" + port + " (key in " + keyfile + ")") }
+
+#: the answer to one job line, as one json line; nil when the key is wrong (the caller hangs up)
+mem job(line) {
+    p := split(line, "\t")
+    on len(p) < 3 || p[0] != key { ^ nil }
+    on p[1] != "run" && p[1] != "test" { ^ json([2, "", "hopper: a job is run or test\n", 0]) }
+    on !exists(p[2]) { ^ json([1, "", "hopper: no file at " + p[2] + "\n", 0]) }
+    r := nil
+    on p[1] == "test" { r <- xtest(p[2]) } el { r <- xrun(p[2]) }
+    ^ json(r)
+}
+
+jobs := 0
+rep true {
+    c := nil
+    on idle > 0 { c <- wait(l, idle * 60000) } el { c <- wait(l) }
+    on c == nil {
+        # quiet for idle minutes: gone, and its key with it
+        fdel(keyfile)
+        shut(l)
+        bye(0)
+    }
+    buf := ""
+    live := true
+    rep live {
+        # a connection quiet for 10 minutes is closed (kavach: nobody holds the hopper forever)
+        got := recv(c, 600000)
+        on got == nil || got == "" {
+            live <- false
+        } el {
+            buf <- buf + got
+            at := find(buf, "\n")
+            rep live && at >= 0 {
+                one := trim(cut(buf, 0, at))
+                buf <- cut(buf, at + 1, len(buf))
+                ans := job(one)
+                on ans == nil {
+                    send(c, json([2, "", "hopper: wrong key\n", 0]) + "\n")
+                    live <- false
+                } el {
+                    send(c, ans + "\n")
+                    jobs <- jobs + 1
+                }
+                at <- find(buf, "\n")
+            }
+        }
+    }
+    shut(c)
+}

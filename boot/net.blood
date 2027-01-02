@@ -75,6 +75,29 @@ pub fn net_word(name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Net
             }
         },
         "wait" => {
+            if args.len() == 2 {
+                // wait(l, ms): the next connection, or nil when none came within ms milliseconds
+                // (a listener that stays quiet can end itself)
+                let h = handle_of(args[0].clone(), "wait's listener", line)?
+                let ms = as_num(args[1].clone(), "wait's time limit", line)?
+                if ms < 1.0 || ms > 86400000.0 { fail err(line, "wait's time limit is 1 to 86400000 ms") }
+                // 0 a connection, 1 failed, 2 nothing in time
+                let got: (u8, i32) = try {
+                    with_timeout(std.time.millis(ms.to_i64())) {
+                        let l = std.os.from_raw(h)
+                        let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(l)
+                        let _l = std.os.into_raw(move l)
+                        match r {
+                            .Ok(c) => (0u8, std.os.into_raw(move c)),
+                            .Err(_) => (1u8, 0i32),
+                        }
+                    }
+                } catch { std.tasks.Timeout { .. } => (2u8, 0i32) }
+                let (k, c) = got
+                if k == 1 { fail err(line, "network: wait failed") }
+                if k == 2 { return Val.Nil }
+                return Val.Num(c.to_f64())
+            }
             need(args, 1, name, line)?
             let l = std.os.from_raw(handle_of(args[0].clone(), "wait's listener", line)?)
             let r: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept(l)

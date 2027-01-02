@@ -1,0 +1,95 @@
+# tools/hop.rite: xampl hop FILE [words]   run FILE on the awake hopper (xampl hopper), printing
+# what it prints and stopping with its exit code; with no hopper awake it says so (exit 3), so a
+# caller can run `xampl run FILE` instead. When none is awake it starts one first: quiet, in no
+# window of its own, ending itself after 10 minutes with no job (xampl hopper --quiet --idle 10).
+#         xampl hop --bench FILE [n]   n jobs (100 unless given) on one live connection: the
+#                                      milliseconds a job takes there, start to answer
+# This program itself is a new start (70 ms and more here); the live path is the connection:
+# a tool that keeps one open pays only the job.
+
+a := args()
+on len(a) == 0 {
+    chet("usage: xampl hop FILE | xampl hop --bench FILE [n]")
+    bye(2)
+}
+bench := a[0] == "--bench"
+f := a[0]
+n := 1
+on bench {
+    on len(a) < 2 {
+        chet("usage: xampl hop --bench FILE [n]")
+        bye(2)
+    }
+    f <- a[1]
+    n <- 100
+    on len(a) > 2 { n <- val(a[2]) }
+}
+dir := env("LOCALAPPDATA")
+on dir == nil || dir == "" { dir <- "." }
+kf := dir + "/xampl/hopper.key"
+full := pura(f)
+on full == nil {
+    chet("hop: no file at " + f)
+    bye(1)
+}
+
+#: a live connection to the awake hopper and its key, or nil
+mem reach() {
+    on !exists(kf) { ^ nil }
+    kp := split(fread(kf), "\n")
+    on len(kp) < 2 { ^ nil }
+    c := nil
+    bach { c <- link("127.0.0.1", val(kp[1])) } or e { ^ nil }
+    ^ [c, kp[0]]
+}
+
+got := reach()
+on got == nil {
+    # none awake: start a quiet one (start /b: no window of its own) and wait up to 3 s for it
+    fdel(kf)
+    cmd(["cmd", "/c", "start", "\"\"", "/b", khud(), "hopper", "--quiet", "--idle", "10"])
+    # its key file appears once it listens (a link tried before that costs 2 s on Windows)
+    t0 := now()
+    rep !exists(kf) && now() - t0 < 3000 {
+        n0 := 0
+    }
+    got <- reach()
+}
+on got == nil {
+    chet("hop: no hopper is awake and none could be started")
+    bye(3)
+}
+c := got[0]
+kp := [got[1]]
+
+#: send one job and wait for its whole answer line
+mem ask(c, line) {
+    send(c, line + "\n")
+    buf := ""
+    rep find(buf, "\n") < 0 {
+        got := recv(c, 600000)
+        on got == nil || got == "" { ^ [2, "", "hop: the hopper hung up\n", 0] }
+        buf <- buf + got
+    }
+    ^ unjson(cut(buf, 0, find(buf, "\n")))
+}
+
+line := kp[0] + "\trun\t" + full
+on bench {
+    ask(c, line)
+    t0 := now()
+    rep i in 0..n {
+        ask(c, line)
+    }
+    ms := now() - t0
+    say("hop: " + n + " jobs on one live connection, " + (floor(ms / n * 1000) / 1000) + " ms a job")
+    shut(c)
+    bye(0)
+}
+r := ask(c, line)
+shut(c)
+o := r[1]
+on len(o) > 0 && cut(o, len(o) - 1, len(o)) == "\n" { o <- cut(o, 0, len(o) - 1) }
+on len(o) > 0 { say(o) }
+on len(r[2]) > 0 { chet(trim(r[2])) }
+bye(r[0])
