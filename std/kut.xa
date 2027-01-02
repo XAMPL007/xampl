@@ -1337,6 +1337,9 @@ mem kut_jstr(t: str, i: num) {
                         j <- j + 6
                     }
                 }
+                # native texts end at their first 0 byte: stop (xampl run, whose texts hold any
+                # byte, then runs the program itself)
+                on cp == 0 { dosh("a text with a 0 byte in it is not available in native builds yet (use xampl run)") }
                 out <- out + kut_chr(cp)
             } el {
                 out <- out + kut_chr(c)

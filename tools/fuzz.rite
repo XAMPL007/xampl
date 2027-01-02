@@ -4,6 +4,9 @@
 #   bin/xampl tools/fuzz.rite read N [seed]   the repo's .xa/.xampl/.halo files, damaged at random
 #       (cut, repeated, swapped and changed characters): `xampl check` must answer with exit code
 #       0 or 1 every time, never crash or hang
+#   bin/xampl tools/fuzz.rite bounds N [seed]   N programs of hostile indexes and cuts (negative,
+#       fractional, NaN, inf, huge, the length itself) on every kind of list and on text, each in
+#       bach: run and native must print the same values and stop codes
 # Every failing input is saved in fuzz-out/ so it can become a conformance file.
 
 x := "bin/xampl.exe"
@@ -301,9 +304,69 @@ mem damage(t: str) -> str {
     ^ s
 }
 
+# ---------------------------------------------------------------- hostile bounds
+bidx := ["0", "1", "-1", "2.5", "-0.5", "3", "4", "5", "1e300", "-1e300", "big", "-big", "nan",
+    "len(XS)", "len(XS) - 1", "len(XS) + 1", "0.9999999", "tiny", "-0"]
+bconts := [["xs", "[10, 20, 30, 40]"], ["bs", "[1, 0, 1, 1]"], ["ms", "[1, \"a\", [2], 3.5]"],
+    ["ls", "[[1], [2, 3], [], [4]]"], ["ts", "[\"p\", \"q\", \"r\", \"s\"]"],
+    ["tx", "\"héllo→w\""], ["es", "[]"]]
+
+#: a hostile index for container nm
+mem bpick(nm: str) -> str { ^ glue(split(pick(bidx), "XS"), nm) }
+
+#: wrapped so a stop prints its code and the program goes on
+mem bwrap(body: str) -> str { ^ "bach { " + body + " } or e { say(\"=\", e.code) }" }
+
+mem bounds_prog() -> str {
+    out := ["big := 1", "rep i in 0..400 { big <- big * 10 }", "nan := sqrt(-1)", "tiny := 1 / big"]
+    rep c in bconts { out <- push(out, c[0] + " := " + c[1]) }
+    rep c in bconts {
+        nm := c[0]
+        rep r in 0..14 {
+            i := bpick(nm)
+            j := bpick(nm)
+            k := rand(6)
+            on nm == "tx" {
+                e := pick(["ank(" + nm + ", " + i + ")", "cut(" + nm + ", " + i + ", " + j + ")", "len(cut(" + nm + ", " + i + ", " + j + "))"])
+                out <- push(out, bwrap("say(\"=\", " + e + ")"))
+            } or k == 2 {
+                out <- push(out, bwrap("c := " + nm + "\n c[" + i + "] <- 7\n say(\"=\", c)"))
+            } or k == 3 && nm == "ls" {
+                out <- push(out, bwrap("say(\"=\", " + nm + "[" + i + "][" + j + "])"))
+            } or k == 4 {
+                out <- push(out, bwrap("k := " + i + "\n say(\"=\", " + nm + "[k])"))
+            } or k == 5 {
+                out <- push(out, bwrap("rep q in 0..3 { say(\"=\", q, " + nm + "[q + " + i + "]) }"))
+            } el {
+                out <- push(out, bwrap("say(\"=\", " + nm + "[" + i + "])"))
+            }
+        }
+    }
+    out <- push(out, "say(\"= end\")")
+    ^ glue(out, "\n") + "\n"
+}
+
 bad := 0
 stops := 0
-on what == "diff" {
+on what == "bounds" {
+    rep i in 0..n {
+        p := bounds_prog()
+        fwrite("fuzz-out/b.xa", p)
+        r1 := cmd([x, "run", "--interp", "fuzz-out/b.xa"])
+        r2 := cmd([x, "build", "fuzz-out/b.xa", "-o", "fuzz-out/b.exe"])
+        on r2[0] != 0 {
+            bad <- bad + 1
+            say("build failed: " + save("bounds", i, p, r2[2]))
+        } el {
+            r3 := cmd(["fuzz-out/b.exe"])
+            on r3[1] != r1[1] || r3[0] != r1[0] {
+                bad <- bad + 1
+                say("differs: " + save("bounds", i, p, "run [" + r1[1] + "] native [" + r3[1] + "]"))
+            }
+        }
+    }
+    say("bounds: " + n + " programs, " + bad + " problem(s)")
+} or what == "diff" {
     rep i in 0..n {
         p := program()
         fwrite("fuzz-out/p.xa", p)

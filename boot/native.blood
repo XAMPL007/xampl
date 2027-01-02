@@ -312,6 +312,14 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
     lower_cases(mut g, root)?
     fold_all(mut g)
     g.whole_globals = whole_globals(g.nodes, root)
+    // native texts end at their first 0 byte: a written text holding one goes to xampl run
+    for nd in g.nodes {
+        if nd.kind == "str" {
+            for b in std.bytes.of_str(nd.text) {
+                if b == 0 { fail err(nd.line, "a text with a 0 byte in it is not available in native builds yet (use xampl run)") }
+            }
+        }
+    }
     g.byte_lists = byte_lists(g.nodes, root)
     let top = g.nodes[root].kids.clone()
     for k in top {
