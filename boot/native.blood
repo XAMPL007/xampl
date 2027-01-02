@@ -330,7 +330,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
     if nd.kind == "var" && w_word(nd.text) {
         for w in ["w_make", "w_of", "w_bad", "w_nbad", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec", "w_hex",
-                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod"] { out.insert(w.clone(), true) }
+                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod", "w_ncr", "w_pat", "w_idx", "w_nk", "w_mdiv", "w_tonum"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
@@ -370,7 +370,7 @@ pub fn cast_word(nm: str) -> bool {
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
         || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
-        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm" || nm == "kut_wmdiv"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -2633,7 +2633,22 @@ pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fail
 pub fn w_word(nm: str) -> bool {
     nm == "u256" || nm == "band" || nm == "bor" || nm == "bxor" || nm == "bnot" || nm == "shl" || nm == "shr"
         || nm == "ones" || nm == "tz" || nm == "blen" || nm == "pnext" || nm == "hex"
-        || nm == "mulmod" || nm == "powmod" || nm == "gcd" || nm == "inv"
+        || nm == "mulmod" || nm == "powmod" || nm == "gcd" || nm == "inv" || nm == "ncr" || nm == "pat" || nm == "idx"
+}
+
+// the value in xmm0 as a number in a slot; anything else stops in xampl run's words (w_nbad)
+pub fn n_arg(mut g: Gen, t: u8, what: str, line: u64) -> i64 fails { XErr } {
+    let s = new_slot(mut g)
+    movsd_store(mut g.a, 0, s)
+    if t == TN { return s }
+    let w = new_slot(mut g)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, what))
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    movsd_store(mut g.a, 0, w)
+    let _ = call_mem(mut g, "w_tonum", [t, TS], [s, w], line)?
+    let s2 = new_slot(mut g)
+    movsd_store(mut g.a, 0, s2)
+    s2
 }
 
 // the value in xmm0 (of type t) as a u256 in a slot, in xampl run's words: a u256 as it is, a whole
@@ -4775,6 +4790,42 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             w_op2(mut g, name, sa, sb)
             return TW
         },
+        "kut_wmdiv" => {
+            // c * m / i, exact (std/kut.xa w_mdiv: m, i whole, i > 0, the answer inside 256 bits): the
+            // product's 5 words, then div from the top word down
+            need_n(nargs, 3, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            want(g, t0, TW, "$name's value", line)?
+            let sc = new_slot(mut g)
+            movsd_store(mut g.a, 0, sc)
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            want(g, t1, TN, "$name's m", line)?
+            let sm = new_slot(mut g)
+            movsd_store(mut g.a, 0, sm)
+            let t2 = gen_expr(mut g, nd.kids[3])?
+            want(g, t2, TN, "$name's i", line)?
+            let si = new_slot(mut g)
+            movsd_store(mut g.a, 0, si)
+            let sp = w_new(mut g)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sc)
+            rbp_op(mut g.a, [0x4C, 0x8B], 3, sp)
+            movsd_load(mut g.a, 0, sm)
+            bs(mut g.a, [0xF2, 0x4C, 0x0F, 0x2C, 0xC0])
+            movsd_load(mut g.a, 0, si)
+            bs(mut g.a, [0xF2, 0x4C, 0x0F, 0x2C, 0xC8, 0x45, 0x31, 0xD2])
+            for j in 0..4 {
+                let d = 16 + 8 * j
+                bs(mut g.a, [0x48, 0x8B, 0x41, d, 0x49, 0xF7, 0xE0, 0x4C, 0x01, 0xD0, 0x48, 0x83, 0xD2, 0x00, 0x49, 0x89, 0x43, d, 0x49, 0x89, 0xD2])
+            }
+            bs(mut g.a, [0x4C, 0x89, 0xD2])
+            for jj in 0..4 {
+                let d = 16 + 8 * (3 - jj)
+                bs(mut g.a, [0x49, 0x8B, 0x43, d, 0x49, 0xF7, 0xF1, 0x49, 0x89, 0x43, d])
+            }
+            drop_slot(mut g, TW, sc)
+            movsd_load(mut g.a, 0, sp)
+            return TW
+        },
         "kut_wmm" => {
             // (a * b) % m, m not 0 (std/kut.xa checked): the wide long division (emit_wdiv)
             need_n(nargs, 3, name, line)?
@@ -4864,6 +4915,24 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t0 = gen_expr(mut g, nd.kids[1])?
             let sa = w_arg(mut g, t0, "$name's value", line)?
             return w_op1(mut g, if name == "bnot" { "kut_wnot" } else { "kut_w$name" }, sa)
+        },
+        "ncr" | "pat" | "idx" => {
+            // Pingala's words, written in Xampl (std/kut.xa w_ncr w_pat w_idx)
+            if name == "idx" {
+                need_n(nargs, 1, name, line)?
+                let t0 = gen_expr(mut g, nd.kids[1])?
+                let sa = w_arg(mut g, t0, "idx's pattern", line)?
+                return call_mem(mut g, "w_idx", [TW], [sa], line)?
+            }
+            need_n(nargs, if name == "ncr" { 2 } else { 3 }, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let sn = n_arg(mut g, t0, "$name's n", line)?
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            let sk = n_arg(mut g, t1, "$name's k", line)?
+            if name == "ncr" { return call_mem(mut g, "w_ncr", [TN, TN], [sn, sk], line)? }
+            let t2 = gen_expr(mut g, nd.kids[3])?
+            let si = w_arg(mut g, t2, "pat's index", line)?
+            return call_mem(mut g, "w_pat", [TN, TN, TW], [sn, sk, si], line)?
         },
         "mulmod" | "powmod" | "gcd" | "inv" => {
             // written in Xampl (std/kut.xa w_mulmod ...), on the wide long division kut_wmm

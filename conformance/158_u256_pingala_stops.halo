@@ -1,0 +1,21 @@
+# 158: native ncr pat idx stops (n past 256, a part k, an index past ncr, k past n, a wrong kind)
+# and the small cases (ncr(5, 9), ncr(0, 0), pat(0, 0, 0), idx(0), all 256 bits)
+#! native
+#! out X0300 ncr: n and k should be whole numbers, n from 0 to 256
+#! out X0300 ncr: n and k should be whole numbers, n from 0 to 256
+#! out X0407 pat: index 10 is not below ncr(5, 2)
+#! out X0407 pat: index 0 is not below ncr(5, 7)
+#! out X0300 ncr's n should be a number but is str
+#! out 0
+#! out 0 1 0 0 true
+rep f in [0, 1, 2, 3, 4, 5, 6] {
+    bach {
+        on f == 0 { say(ncr(257, 1)) }
+        on f == 1 { say(ncr(5, 1.5)) }
+        on f == 2 { say(pat(5, 2, u256(10))) }
+        on f == 3 { say(pat(5, 7, u256(0))) }
+        on f == 4 { say(ncr("a", 1)) }
+        on f == 5 { say(idx(3)) }
+        on f == 6 { say(ncr(5, 9), ncr(0, 0), pat(0, 0, u256(0)), idx(u256(0)), pat(256, 256, u256(0)) == bnot(u256(0))) }
+    } or e { say(e.code, e.msg) }
+}

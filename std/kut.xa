@@ -2019,6 +2019,75 @@ mem w_inv(a: u256, m: u256) -> u256 {
     ^ s0
 }
 
+#: c * m / i when it divides exactly (m, i small): (c / i) * m + ((c % i) * m) / i, all inside 256 bits
+mem w_mdiv(c: u256, m: num, i: num) -> u256 {
+    ^ kut_wmdiv(c, m, i)
+}
+
+#: n and k as xampl run takes them (whole, n 0..256)
+mem w_nk(nm: str, n: num, k: num) {
+    on n < 0 || k < 0 || n > 256 || n != floor(n) || k != floor(k) { dosh(nm + ": n and k should be whole numbers, n from 0 to 256") }
+}
+
+#: ways to choose k of n (Pingala's meru, one row step at a time: C(n, i) from C(n, i - 1))
+mem w_ncr(n: num, k: num) -> u256 {
+    w_nk("ncr", n, k)
+    on k > n { ^ kut_wnum(0) }
+    kk := k
+    on n - k < kk { kk <- n - k }
+    c := kut_wnum(1)
+    i := 1
+    rep i <= kk {
+        c <- kut_wmdiv(c, n - kk + i, i)
+        i <- i + 1
+    }
+    ^ c
+}
+
+#: nashta: the i-th (from 0) pattern of k ones in n bits, in pnext's order; C(pos, kk) is stepped
+#: down with each bit (C(p - 1, kk) = C(p, kk) (p - kk) / p, C(p, kk - 1) = C(p, kk) kk / (p - kk + 1))
+mem w_pat(n: num, k: num, i: u256) -> u256 {
+    w_nk("pat", n, k)
+    c := kut_wnum(0)
+    on k <= n { c <- w_ncr(n, k) }
+    on k > n || kut_wcmp(i, c) >= 0 { dosh("pat: index " + w_dec(i) + " is not below ncr(" + str(n) + ", " + str(k) + ")") }
+    x := kut_wnum(0)
+    left := i
+    kk := k
+    pos := n
+    rep pos > 0 && kk > 0 {
+        c <- w_mdiv(c, pos - kk, pos)
+        pos <- pos - 1
+        on kut_wcmp(c, left) <= 0 {
+            x <- kut_wor(x, kut_wshl(kut_wnum(1), pos))
+            left <- kut_wsub(left, c)
+            on pos - kk + 1 > 0 { c <- w_mdiv(c, kk, pos - kk + 1) } el { c <- kut_wnum(1) }
+            kk <- kk - 1
+        }
+    }
+    ^ x
+}
+
+#: uddishta: where pattern x stands among the patterns with as many ones
+mem w_idx(x: u256) -> u256 {
+    r := kut_wnum(0)
+    j := 0
+    v := x
+    rep kut_wblen(v) > 0 {
+        pos := kut_wtz(v)
+        j <- j + 1
+        r <- kut_wadd(r, w_ncr(pos, j))
+        v <- kut_wand(v, kut_wsub(v, kut_wnum(1)))
+    }
+    ^ r
+}
+
+#: a value (boxed: its kind known only while running) as a number, else xampl run's stop
+mem w_tonum(x, what: str) -> num {
+    on kind(x) != "num" { dosh(what + " should be a number but is " + kind(x)) }
+    ^ x
+}
+
 #: anything but a number where a number goes (a bit count)
 mem w_nbad(x, what: str) -> num {
     dosh(what + " should be a number but is " + kind(x))
@@ -2079,6 +2148,12 @@ mem kut_wtz(a: u256) -> num {
 
 mem kut_wblen(a: u256) -> num {
     ^ blen(a)
+}
+
+mem kut_wmdiv(c: u256, m: num, i: num) -> u256 {
+    iw := u256(i)
+    mw := u256(m)
+    ^ (c / iw) * mw + ((c % iw) * mw) / iw
 }
 
 mem kut_wmm(a: u256, b: u256, m: u256) -> u256 {
