@@ -2474,6 +2474,13 @@ pub fn quit(mut g: Gen) {
 // flushes msvcrt's output, gives the caller its registers back and returns the code.
 pub fn emit_go(mut g: Gen, entry: u64) -> u64 {
     let go = new_label(mut g.a)
+    // xampl_job(args): a thread's start (its own stack, 8 MB like the exe's) with out, err, heap
+    // at args; the thread's exit code is xampl_go's
+    let job = new_label(mut g.a)
+    g.a.job_l = job
+    place(mut g.a, job)
+    bs(mut g.a, [0x48, 0x89, 0xC8, 0x48, 0x8B, 0x08, 0x48, 0x8B, 0x50, 0x08, 0x4C, 0x8B, 0x40, 0x10])
+    jmp(mut g.a, go)
     place(mut g.a, go)
     bs(mut g.a, [0x53, 0x56, 0x57, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57])
     bs(mut g.a, [0x48, 0x81, 0xEC, 0xC8, 0x00, 0x00, 0x00])

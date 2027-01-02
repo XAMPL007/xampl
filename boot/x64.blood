@@ -105,13 +105,15 @@ pub struct Asm {
     // the DLL form's way out (a label), and where its entry's data-zeroing length goes
     // (patched at link: .data from zfrom to its end is zeroed on every entry)
     quit_l: u64,
+    // xampl_job, the thread-start form of xampl_go (its one argument points at out, err, heap)
+    job_l: u64,
     zpos: u64,
     zfrom: u64,
 }
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [], dll: false, hth: [], heap_at: 0, out_at: 0, quit_l: NONE, zpos: NONE, zfrom: 0 }
+          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [], dll: false, hth: [], heap_at: 0, out_at: 0, quit_l: NONE, job_l: NONE, zpos: NONE, zfrom: 0 }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -518,7 +520,7 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     // a DLL exports one entry, xampl_go (40-byte directory, one address, one name, one ordinal,
     // then its own name and the entry's name)
     let exp_off = align_to(cur, 4)
-    let exp_len: u64 = if a.dll { 40 + 4 + 4 + 2 + 10 + 9 } else { 0 }
+    let exp_len: u64 = if a.dll { 40 + 8 + 8 + 4 + 10 + 9 + 10 } else { 0 }
     let rd_len = exp_off + exp_len
     let data_rva = rdata_rva + align_to(rd_len, 4096)
     // one descriptor a DLL + terminator
@@ -548,23 +550,27 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     if a.dll {
         while rd.len() < exp_off { rd.push(0) }
         let e = rdata_rva + exp_off
+        // directory, two addresses, two names (sorted: xampl_go, xampl_job), two ordinals, then
+        // the DLL's own name and the two entry names
         put(mut rd, 0, 12)
-        put(mut rd, e + 50, 4)
-        put(mut rd, 1, 4)
-        put(mut rd, 1, 4)
-        put(mut rd, 1, 4)
-        put(mut rd, e + 40, 4)
-        put(mut rd, e + 44, 4)
-        put(mut rd, e + 48, 4)
-        put(mut rd, text_rva + a.labels[entry], 4)
         put(mut rd, e + 60, 4)
+        put(mut rd, 1, 4)
+        put(mut rd, 2, 4)
+        put(mut rd, 2, 4)
+        put(mut rd, e + 40, 4)
+        put(mut rd, e + 48, 4)
+        put(mut rd, e + 56, 4)
+        put(mut rd, text_rva + a.labels[entry], 4)
+        put(mut rd, text_rva + a.labels[a.job_l], 4)
+        put(mut rd, e + 70, 4)
+        put(mut rd, e + 79, 4)
         put(mut rd, 0, 2)
-        let n1 = std.bytes.of_str("xampl.dll")
-        for j in 0..n1.len() { rd.push(n1[j]) }
-        rd.push(0)
-        let n2 = std.bytes.of_str("xampl_go")
-        for j in 0..n2.len() { rd.push(n2[j]) }
-        rd.push(0)
+        put(mut rd, 1, 2)
+        for nm in ["xampl.dll", "xampl_go", "xampl_job"] {
+            let n1 = std.bytes.of_str(nm)
+            for j in 0..n1.len() { rd.push(n1[j]) }
+            rd.push(0)
+        }
     }
     // data fixups
     for i in 0..a.dpos.len() {

@@ -34,7 +34,7 @@ pub fn usage() -> str {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks, Kernel } {
         let code = cli() catch {
             std.sys.IoError { path, .. } => {
                 std.sys.Stdio.eprintln("xampl: cannot read $path")
@@ -49,7 +49,7 @@ pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str(s))?
 }
 
-pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { std.sys.IoError } {
+pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random, Kernel } fails { std.sys.IoError } {
     let a = std.os.args()
     if a.len() == 0 || a[0] == "help" || a[0] == "--help" || a[0] == "-h" {
         out(usage())?
@@ -143,7 +143,7 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
 }
 
 // 255 = not run natively (the caller runs the interpreter)
-pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, Kernel } fails { std.sys.IoError } {
     if (std.os.env("XAMPL_INTERP") ?? "") != "" { return 255 }
     let all: Vec<u8> = []
     all.push_u64_le(BUILD_STAMP)
@@ -163,7 +163,10 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
     // one kept build per program file: <file fingerprint>-<source fingerprint>
     let full: Option<str> = try std.sys.Fs.resolve(path)
     let pf = mudra_of(std.bytes.of_str(full ?? path.clone()))
-    let exe = "$dir/$pf-$h.exe"
+    // the build is the DLL form, run inside this process (jobs.blood); XAMPL_CHILD=1 runs the exe
+    // form as a child process instead
+    let child = (std.os.env("XAMPL_CHILD") ?? "") != ""
+    let exe = if child { "$dir/$pf-$h.exe" } else { "$dir/$pf-$h.dll" }
     let no = "$dir/$pf-$h.no"
     if std.sys.Fs.exists(no) ?? false { return 255 }
     if !(std.sys.Fs.exists(exe) ?? false) {
@@ -173,7 +176,7 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
             for x in es { if x.name.starts_with("$pf-") { let _ = try std.sys.Fs.remove("$dir/${x.name}") } }
         }
         let kf = add_kut(mut pr)
-        let r = try compile_native(pr.nodes.clone(), pr.root, false, kf, call_cols(pr.nodes, pr.files))
+        let r = try compile_native_as(pr.nodes.clone(), pr.root, false, kf, call_cols(pr.nodes, pr.files), !child)
         match r {
             .Ok(bytes) => {
                 let tmp = "$exe.part"
@@ -187,6 +190,14 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
                 return 255
             },
         }
+    }
+    if !child {
+        let full_exe: Option<str> = try std.sys.Fs.resolve(exe)
+        let j = job_run(full_exe ?? exe.clone()) ?? { return 255 }
+        if j.code != 0 { return 255 }
+        std.sys.Stdio.write_out(j.out)?
+        if j.err.len() > 0 { std.sys.Stdio.write_err_bytes(j.err)? }
+        return 0
     }
     let c = std.sys.command(exe)
     let r: Option<std.sys.Output> = try std.sys.Process.run_status(c)

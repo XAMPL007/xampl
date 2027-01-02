@@ -1,0 +1,189 @@
+namespace xampl
+
+// boot/jobs.blood: runs a native build inside this process (no new process: the start cost of
+// one is 70+ ms on Windows, a job here is well under a millisecond).
+//
+// The build is Xampl's own DLL form (native.blood, x64.blood): it exports xampl_job, the start
+// of a thread. Each job gets
+//   - its own thread with an 8 MB stack (the exe's size, so deep recursion stops where the exe's
+//     does, and the host's own stack is never touched),
+//   - its own private heap, destroyed whole after the job: nothing the job took is left, even
+//     when it stops half way,
+//   - two files of its own for output and errors, made delete-on-close: read back after the job,
+//     then gone. The host's stdout and stderr are never moved.
+// Only Windows' own loader maps the DLL (LoadLibraryW): no memory is written and then run.
+// The DLL is let go after every job (FreeLibrary), so a new build of the file can replace it.
+
+extern service Kernel {
+    fn load_lib(@ptr path: [u16]) -> u64 = "LoadLibraryW"
+    fn free_lib(m: u64) -> i32 = "FreeLibrary"
+    fn proc_addr(m: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
+    fn heap_create(opts: u32, first: u64, most: u64) -> u64 = "HeapCreate"
+    fn heap_destroy(h: u64) -> i32 = "HeapDestroy"
+    fn create_file(@ptr name: [u16], access: u32, share: u32, sa: u64, how: u32, flags: u32, like: u64) -> u64 = "CreateFileW"
+    fn this_process() -> u64 = "GetCurrentProcess"
+    fn dup_handle(from_p: u64, h: u64, to_p: u64, mut out: u64, access: u32, inherit: i32, opts: u32) -> i32 = "DuplicateHandle"
+    fn close_handle(h: u64) -> i32 = "CloseHandle"
+    fn seek(h: u64, dist: i64, at: u64, how: u32) -> i32 = "SetFilePointerEx"
+    fn file_size(h: u64, mut size: i64) -> i32 = "GetFileSizeEx"
+    fn read_file(h: u64, @ptr mut buf: [u8], n: u32, mut got: u32, ov: u64) -> i32 = "ReadFile"
+    fn create_thread(sa: u64, stack: u64, start: u64, @ptr args: [u64], flags: u32, id: u64) -> u64 = "CreateThread"
+    fn wait_one(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn thread_code(h: u64, mut code: u32) -> i32 = "GetExitCodeThread"
+}
+
+// True UTF-16 of UTF-8 text, ending in a 0 unit, for Windows' W words: characters past U+FFFF
+// become surrogate pairs. Broken UTF-8 (a stray or missing follow byte, an overlong form, a
+// surrogate written as UTF-8, past U+10FFFF) gives none: it is refused, never guessed at.
+pub fn utf16z(s: str) -> Option<Vec<u16>> {
+    let b = std.bytes.of_str(s)
+    let out: Vec<u16> = []
+    let i: u64 = 0
+    let n = b.len()
+    while i < n {
+        let c0 = b[i].to_u32()
+        let cp: u32 = 0
+        let k: u64 = 0
+        let least: u32 = 0
+        if c0 < 0x80 { cp = c0; k = 0 }
+        else if c0 >= 0xC2 && c0 < 0xE0 { cp = c0 & 0x1F; k = 1; least = 0x80 }
+        else if c0 >= 0xE0 && c0 < 0xF0 { cp = c0 & 0x0F; k = 2; least = 0x800 }
+        else if c0 >= 0xF0 && c0 < 0xF5 { cp = c0 & 0x07; k = 3; least = 0x10000 }
+        else { return .None }
+        if i + k >= n && k > 0 { return .None }
+        for j in 1..(k + 1) {
+            let c = b[i + j].to_u32()
+            if (c & 0xC0) != 0x80 { return .None }
+            cp = (cp << 6) | (c & 0x3F)
+        }
+        if cp < least || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000) { return .None }
+        if cp >= 0x10000 {
+            let v = cp - 0x10000
+            out.push((0xD800 | (v >> 10)).to_u16())
+            out.push((0xDC00 | (v & 0x3FF)).to_u16())
+        } else {
+            out.push(cp.to_u16())
+        }
+        i = i + k + 1
+    }
+    out.push(0)
+    .Some(out)
+}
+
+// UTF-16 back to UTF-8 (pairs joined; a lone surrogate gives none): the encoder's own check
+pub fn utf8_of16(u: [u16]) -> Option<str> {
+    let b: Vec<u8> = []
+    let i: u64 = 0
+    while i < u.len() && u[i] != 0 {
+        let c = u[i].to_u32()
+        let cp: u32 = c
+        if c >= 0xD800 && c < 0xDC00 {
+            if i + 1 >= u.len() { return .None }
+            let d = u[i + 1].to_u32()
+            if d < 0xDC00 || d >= 0xE000 { return .None }
+            cp = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00)
+            i = i + 1
+        } else if c >= 0xDC00 && c < 0xE000 {
+            return .None
+        }
+        if cp < 0x80 { b.push(cp.to_u8()) }
+        else if cp < 0x800 { b.push((0xC0 | (cp >> 6)).to_u8()); b.push((0x80 | (cp & 0x3F)).to_u8()) }
+        else if cp < 0x10000 {
+            b.push((0xE0 | (cp >> 12)).to_u8()); b.push((0x80 | ((cp >> 6) & 0x3F)).to_u8()); b.push((0x80 | (cp & 0x3F)).to_u8())
+        } else {
+            b.push((0xF0 | (cp >> 18)).to_u8()); b.push((0x80 | ((cp >> 12) & 0x3F)).to_u8())
+            b.push((0x80 | ((cp >> 6) & 0x3F)).to_u8()); b.push((0x80 | (cp & 0x3F)).to_u8())
+        }
+        i = i + 1
+    }
+    let t: Option<str> = try std.text.from_utf8(b)
+    t
+}
+
+pub struct JobEnd {
+    code: u32,
+    out: Vec<u8>,
+    err: Vec<u8>,
+}
+
+// a delete-on-close file of the job's, open for reading and writing
+fn job_file(p: str) -> u64 needs { Kernel } {
+    let w = utf16z(p) ?? { return 0 }
+    // GENERIC_READ | GENERIC_WRITE, no sharing, CREATE_ALWAYS, TEMPORARY | DELETE_ON_CLOSE
+    let h = Kernel.create_file(w, 0xC0000000, 0, 0, 2, 0x04000100, 0)
+    if h == 0xFFFFFFFFFFFFFFFF { 0 } else { h }
+}
+
+// all a job file holds, then closed (and so deleted)
+fn job_take(h: u64) -> Vec<u8> needs { Kernel } {
+    let size: i64 = 0
+    let _ = Kernel.seek(h, 0, 0, 0)
+    let _ = Kernel.file_size(h, mut size)
+    let buf: Vec<u8> = []
+    for _ in 0..size.to_u64() { buf.push(0) }
+    let at: u64 = 0
+    while at < buf.len() {
+        let got: u32 = 0
+        let part = std.num.min(buf.len() - at, 0x40000000)
+        let tail: Vec<u8> = []
+        for _ in 0..part { tail.push(0) }
+        let ok = Kernel.read_file(h, mut tail, part.to_u32(), mut got, 0)
+        if ok == 0 || got == 0 { break }
+        for j in 0..got.to_u64() { buf[at + j] = tail[j] }
+        at = at + got.to_u64()
+    }
+    let _ = Kernel.close_handle(h)
+    buf.truncate(at)
+    buf
+}
+
+// runs the DLL at dll (a full path) once inside this process; none when it could not be started
+pub fn job_run(dll: str) -> Option<JobEnd> needs { Kernel } {
+    let w = utf16z(dll) ?? { return .None }
+    let m = Kernel.load_lib(w)
+    if m == 0 { return .None }
+    let nm = std.bytes.of_str("xampl_job")
+    let nz: Vec<u8> = []
+    for x in nm { nz.push(x) }
+    nz.push(0)
+    let start = Kernel.proc_addr(m, nz)
+    if start == 0 { let _ = Kernel.free_lib(m); return .None }
+    let ho = job_file("$dll.out")
+    if ho == 0 { let _ = Kernel.free_lib(m); return .None }
+    let he = job_file("$dll.err")
+    if he == 0 { let _ = Kernel.close_handle(ho); let _ = Kernel.free_lib(m); return .None }
+    // the job takes over (and closes) a copy of each handle; ours stay for reading back
+    let me = Kernel.this_process()
+    let jo: u64 = 0
+    let je: u64 = 0
+    let _ = Kernel.dup_handle(me, ho, me, mut jo, 0, 0, 2)
+    let _ = Kernel.dup_handle(me, he, me, mut je, 0, 0, 2)
+    // one thread uses the heap: no locking (HEAP_NO_SERIALIZE)
+    let heap = Kernel.heap_create(1, 0, 0)
+    let code: u32 = 0
+    let ran = false
+    if heap != 0 && jo != 0 && je != 0 {
+        let args: Vec<u64> = [jo, je, heap]
+        // 8 MB reserved (STACK_SIZE_PARAM_IS_A_RESERVATION)
+        let th = Kernel.create_thread(0, 8388608, start, args, 0x10000, 0)
+        if th != 0 {
+            let _ = Kernel.wait_one(th, 0xFFFFFFFF)
+            let _ = Kernel.thread_code(th, mut code)
+            let _ = Kernel.close_handle(th)
+            ran = true
+        }
+        keep(args)
+    }
+    if !ran {
+        if jo != 0 { let _ = Kernel.close_handle(jo) }
+        if je != 0 { let _ = Kernel.close_handle(je) }
+    }
+    if heap != 0 { let _ = Kernel.heap_destroy(heap) }
+    let _ = Kernel.free_lib(m)
+    let out = job_take(ho)
+    let err = job_take(he)
+    if !ran { return .None }
+    .Some(JobEnd { code: code, out: out, err: err })
+}
+
+fn keep<T>(_v: T) {}
