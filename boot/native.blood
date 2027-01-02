@@ -1372,17 +1372,19 @@ pub fn il_emit(mut g: Gen, body: u64, iname: str, sc: i64, se: i64, vars: Vec<st
     for _k in kids.clone() { stubs.push(new_label(mut g.a)) }
     let l_it = new_label(mut g.a)
     let l_done = new_label(mut g.a)
-    while g.a.code.len() % 16 != 0 { b1(mut g.a, 0x90) }
-    place(mut g.a, l_it)
+    // tested once before, then after each round (one jump a round)
     alu_rr(mut g, 0x39, 8, 9)
     jcc(mut g.a, 0xD, l_done)
+    while g.a.code.len() % 16 != 0 { b1(mut g.a, 0x90) }
+    place(mut g.a, l_it)
     for q in 0..kids.len() {
         let st = g.nodes[kids[q]].clone()
         let _ = il_eval(mut g, st.kids[0], iname, vars, 0, stubs[q])
         mov_rr(mut g, il_reg(vars, st.text, iname), 0)
     }
     bs(mut g.a, [0x49, 0xFF, 0xC0])
-    jmp(mut g.a, l_it)
+    alu_rr(mut g, 0x39, 8, 9)
+    jcc(mut g.a, 0xC, l_it)
     place(mut g.a, l_done)
     il_back(mut g, vars, asg, iname, sc)
     for i in 0..kr.len() { rbp_op(mut g.a, [rex_rr(kr[i], 0), 0x8B], kr[i], ks[i]) }

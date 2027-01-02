@@ -1,0 +1,10 @@
+# 189: whole-number counting loops tested once before and after each round: none, one, backwards,
+# negative start, many, a half start
+#! native
+#! out = 0 0 0 15 2000 8
+mem run(a: num, b: num) -> num {
+    s := 0
+    rep i in a..b { s <- s + i * 3 % 5 }
+    ^ s
+}
+say("=", run(0, 0), run(0, 1), run(5, 2), run(-3, 4), run(0, 1000), run(2.5, 6))
