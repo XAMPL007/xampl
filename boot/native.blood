@@ -5586,10 +5586,19 @@ pub fn mk_node(mut g: Gen, kind: str, text: str, kids: Vec<u64>, line: u64) -> u
 }
 
 // does this t.k <- v / t[k] <- v change a kosh (a field on the way, or a kosh name)
+// is node p a kosh part: a field, or an index by a text (t[0]["k"], t[0][name] with a text name)
+pub fn kosh_part(g: Gen, p: u64) -> bool {
+    let x = g.nodes[p].clone()
+    if x.kind == "field" { return true }
+    if x.kind != "index" { return false }
+    let k = g.nodes[x.kids[1]].clone()
+    k.kind == "str" || (k.kind == "var" && kind_of_var(g, k.text) == TS)
+}
+
 pub fn kosh_setat(g: Gen, nd: Node) -> bool {
     let p = nd.kids[0]
     while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
-        if g.nodes[p].kind == "field" { return true }
+        if kosh_part(g, p) { return true }
         p = g.nodes[p].kids[0]
     }
     let b = g.nodes[p].clone()
@@ -5606,7 +5615,7 @@ pub fn list_prefix(g: Gen, target: u64) -> u64 {
     let p = target
     let q = NONE
     while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
-        if g.nodes[p].kind == "field" { q = NONE } else if q == NONE { q = p }
+        if kosh_part(g, p) { q = NONE } else if q == NONE { q = p }
         p = g.nodes[p].kids[0]
     }
     if q == NONE || q == target { return NONE }
@@ -5642,7 +5651,7 @@ pub fn list_prefix_any(g: Gen, target: u64) -> u64 {
     let p = target
     let q = NONE
     while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" {
-        if g.nodes[p].kind == "field" { q = NONE } else if q == NONE { q = p }
+        if kosh_part(g, p) { q = NONE } else if q == NONE { q = p }
         p = g.nodes[p].kids[0]
     }
     if q == NONE || q == target { return NONE }

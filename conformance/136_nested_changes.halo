@@ -1,0 +1,52 @@
+# 136: changes through deep paths of lists and koshes (fields, number and text keys, push through a
+# path, a memory changing its copy) with copies taken before; native prints what xampl run prints
+#! native
+#! out {p: {q: [[{r: 1}, {r: 9}], [{r: 20}, {r: 30, t: "new"}]], z: {deep: [100]}}, s: ["x", "yy"], n: [[1, 22], [3, 4]]}
+#! out {p: {q: [[{r: 1}], [{r: 2}, {r: 3}]]}, s: ["x", "y"], n: [[1, 2], [3]]}
+#! out [[{k: [5, 6]}, {k: []}]] [[{k: [1]}]]
+#! out 3 1 1
+#! out [1, 9, 20, 30] 2 ["q", "z"]
+#! out {list: [{i: 0, sq: 1}, {i: 1, sq: 2}, {i: 2, sq: 5}, {i: 3, sq: 10}, {i: 4, sq: 17}]} 17
+#! out {m: {a: 3, b: 1, c: 1}} 3
+#! out [{x: 1}, {y: [2]}]
+a := {p: {q: [[{r: 1}], [{r: 2}, {r: 3}]]}, s: ["x", "y"], n: [[1, 2], [3]]}
+b := a
+a.p.q[1][0].r <- 20
+a.p.q[0] <- push(a.p.q[0], {r: 9})
+a.s[1] <- "yy"
+a.n[0][1] <- 22
+a.n[1] <- push(a.n[1], 4)
+a.p.q[1][1] <- {r: 30, t: "new"}
+a.p.z <- {deep: [1]}
+a.p.z.deep[0] <- 100
+say(a)
+say(b)
+c := [[{k: [1]}]]
+d := c
+c[0][0].k[0] <- 5
+c[0][0].k <- push(c[0][0].k, 6)
+c[0] <- push(c[0], {k: []})
+say(c, d)
+mem bump(t) {
+    t.p.q[0][0].r <- t.p.q[0][0].r + 1
+    ^ t
+}
+e := bump(bump(a))
+say(e.p.q[0][0].r, a.p.q[0][0].r, b.p.q[0][0].r)
+rs := []
+rep row in a.p.q { rep it in row { rs <- push(rs, it.r) } }
+say(rs, len(a.p.q[0]), keys(a.p))
+f := {list: []}
+rep i in 0..5 { f.list <- push(f.list, {i: i, sq: i * i}) }
+rep i in 0..5 { f.list[i].sq <- f.list[i].sq + 1 }
+say(f, f.list[4].sq)
+g := {m: {}}
+rep w in ["a", "b", "a", "c", "a"] {
+    on has(g.m, w) { g.m[w] <- g.m[w] + 1 } el { g.m[w] <- 1 }
+}
+say(g, g.m.a)
+h := [{}, {}]
+h[0]["x"] <- 1
+h[1].y <- [1]
+h[1].y[0] <- 2
+say(h)
