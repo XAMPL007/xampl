@@ -1,0 +1,46 @@
+# 183: kot (four-valued truth) native: and, or, not, join, meet, ==, show, kind, kot() of each kind,
+# conditions (only a plain true runs), kot memories, text + kot
+#! native
+#! out a true false both none false false false both
+#! out o false true both none true true true none
+#! out n false true both none
+#! out j both true none true both
+#! out e true true false true false true true false
+#! out k kot kot kot kot kot kot
+#! out b true false true true none false both none
+#! out on t
+#! out not both
+#! out on !f
+#! out p 0 none none false true
+#! out p 1 true false false true
+#! out p 2 false true false both
+#! out p 3 both both false true
+#! out c 1
+#! out x both kboth
+t := kot(true)
+f := kot(false)
+say("a", t && t, t && f, t && both, t && none, f && both, f && none, both && none, both && both)
+say("o", f || f, f || t, f || both, f || none, t || both, t || none, both || none, none || none)
+say("n", !t, !f, !both, !none)
+say("j", join(t, f), join(none, t), meet(t, f), meet(both, t), join(both, none))
+say("e", t == true, f == false, t == f, both == both, none == both, t != false, both != none, t == 1)
+say("k", kind(t), kind(both), kind(none), kind(kot(1)), kind(kot(0)), kind(kot(nil)))
+say("b", kot(1), kot(0), kot(sqrt(-1)), kot([1]), kot(nil), kot(1 > 2), kot("both"), kot("none"))
+on t { say("on t") }
+on both { say("on both") } el { say("not both") }
+on !f { say("on !f") }
+mem pick(n: num) -> kot {
+    on n == 0 { ^ none }
+    on n == 1 { ^ kot(true) }
+    on n == 2 { ^ kot(false) }
+    ^ both
+}
+mem flip(k: kot) -> kot { ^ !k }
+rep i in 0..4 { say("p", i, pick(i), flip(pick(i)), pick(i) && pick(3 - i), pick(i) || pick((i + 1) % 4)) }
+c := 0
+rep i in 0..4 { on pick(i) == true { c <- c + 1 } }
+say("c", c)
+x := none
+x <- join(x, t)
+x <- join(x, f)
+say("x", x, "k" + x)

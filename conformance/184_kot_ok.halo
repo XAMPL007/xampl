@@ -1,0 +1,9 @@
+# 184: ok on a kot natively: both and none stop in their own words
+#! native
+#! stop X0402
+k := kot(true)
+ok k
+ok !kot(false)
+ok join(k, none)
+ok meet(k, both)
+ok both

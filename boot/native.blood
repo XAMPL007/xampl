@@ -40,6 +40,9 @@ priv const TK: u8 = 6
 // u256: a list block of 4 cells holding the raw 64-bit pieces, lowest first (owners and freeing as
 // a list of numbers); its own kind so every word and sign knows it
 priv const TW: u8 = 7
+// a kot (four-valued truth) as a number: 0 none, 1 true, 2 false, 3 both (bit 1: said true, bit 2:
+// said false, as xampl run's kot bits); never boxed natively yet (a kot in a box goes to xampl run)
+priv const TQ: u8 = 8
 priv const TCLASH: u8 = 255
 
 pub fn is_list(t: u8) -> bool { t >= TL && t != TCLASH }
@@ -121,7 +124,7 @@ pub fn run_kind(t: u8) -> str {
 
 pub fn tname(t: u8) -> str {
     if is_list(t) { return "list of ${tname(t - TL)}" }
-    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", 7 => "u256", _ => "unknown" }
+    match t { 1 => "num", 2 => "bool", 3 => "str", 4 => "nothing", 5 => "any", 6 => "kosh", 7 => "u256", 8 => "kot", _ => "unknown" }
 }
 
 pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
@@ -133,6 +136,7 @@ pub fn ann_type(ty: str, line: u64) -> u8 fails { XErr } {
         // a tensor is a list of numbers (a list made as mixed is not one, in xampl run too)
         "tensor" => TL + TN,
         "u256" => TW,
+        "kot" => TQ,
         _ => fail err(line, "type '$ty' is not available in native builds yet (use xampl run)"),
     }
 }
@@ -253,6 +257,8 @@ pub struct Gen {
     d_ks: u64,
     // Kosha's cutting place: [next free byte, end] of the chunk small blocks are cut from
     d_bump: u64,
+    // the line of a kot that would go in a box (or a bool into a kot's place): not native yet
+    nokot: u64,
     l_cut: u64,
     l_app: u64,
     c_neg1: u64,
@@ -289,7 +295,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, mir_refs: [], mir_floor: 8, mir_swaps: [], cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, d_bump: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, d_bump: 0, nokot: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -361,6 +367,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
     g.last = true
     g.a.dll = dll
     let entry = gen_program(mut g, root)?
+    if g.nokot != 0 { fail err(g.nokot, "a kot in a box, list or kosh (or a bool kept as a kot, or && / || with a kot only on the right) is not available in native builds yet (use xampl run)") }
     emit_heap_thunks(mut g.a)
     link(g.a, entry)?
 }
@@ -1537,7 +1544,7 @@ pub fn pick_copy(mut g: Gen, name: str, ts: Vec<u8>) -> str {
     let ann: Vec<u8> = []
     for i in 0..ts.len() {
         let p = g.nodes[node.kids[i]].clone()
-        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, "tensor" => TL + TN, "u256" => TW, _ => TU }
+        let a: u8 = match p.ty { "num" => TN, "bool" => TB, "str" => TS, "tensor" => TL + TN, "u256" => TW, "kot" => TQ, _ => TU }
         ann.push(a)
         if refine(pts[i], ts[i]) == TCLASH {
             fits = false
@@ -3092,6 +3099,10 @@ pub fn coerce_words_slow(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
 
 pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     if from == to || to == TU || from == TU { return }
+    if from == TQ || to == TQ {
+        if g.last { g.nokot = line }
+        return
+    }
     if to == TA {
         if from == TV {
             // no value as a box: nil
@@ -3184,6 +3195,13 @@ pub fn box_as_list(mut g: Gen, what: str, line: u64) {
 
 // a condition's value: a box becomes 1/0 by its truth (and is let go); others stay
 pub fn cond_value(mut g: Gen, t: u8) -> u8 {
+    if t == TQ {
+        // only a plain true counts (xampl run's truthy): 1 when x == 1
+        sse_rip(mut g.a, 0x66, 0x2E, 0, SEC_RDATA, g.c_one)
+        bs(mut g.a, [0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+        al_to_num(mut g)
+        return TB
+    }
     if t != TA { return t }
     let sb = new_slot(mut g)
     movsd_store(mut g.a, 0, sb)
@@ -3193,6 +3211,98 @@ pub fn cond_value(mut g: Gen, t: u8) -> u8 {
     movsd_store(mut g.a, 0, sv)
     drop_slot(mut g, TA, sb)
     movsd_load(mut g.a, 0, sv)
+    TB
+}
+
+// the value in xmm0 (kind t) as a kot's number, as xampl run's kot_bits: a kot stays, a bool is
+// true/false, nil is none, anything else true/false by its truth (a text, list or kosh is true);
+// a box, a u256 or a text to read goes to xampl run
+pub fn nkot_bits(mut g: Gen, t: u8, line: u64) {
+    if t == TQ || t == TU { return }
+    if t == TB {
+        // 2 - b
+        movsd_rd(mut g.a, 1, rd_f64(mut g.a, 2.0))
+        bs(mut g.a, [0xF2, 0x0F, 0x5C, 0xC8, 0x66, 0x0F, 0x28, 0xC1])
+        return
+    }
+    if t == TV {
+        movsd_rd(mut g.a, 0, g.c_zero)
+        return
+    }
+    if t == TN {
+        // true (1) when x != 0 (NaN too), else false (2)
+        bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9, 0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x95, 0xC0, 0x0F, 0x9A, 0xC1,
+                     0x08, 0xC8, 0x0F, 0xB6, 0xC0, 0xB9, 0x02, 0, 0, 0, 0x29, 0xC1, 0xF2, 0x0F, 0x2A, 0xC1])
+        return
+    }
+    if t == TS || t == TK || is_list(t) {
+        drop_x0(mut g, t)
+        movsd_rd(mut g.a, 0, g.c_one)
+        return
+    }
+    if g.last { g.nokot = line }
+}
+
+// a (kot number in slot sa) op b (kot number in xmm0) -> xmm0: && || join meet on the two facts
+pub fn kot_op(mut g: Gen, op: str, sa: i64) {
+    movsd_load(mut g.a, 1, sa)
+    bs(mut g.a, [0xF2, 0x0F, 0x2C, 0xC1, 0xF2, 0x0F, 0x2C, 0xC8])
+    if op == "&&" {
+        bs(mut g.a, [0x89, 0xC2, 0x21, 0xCA, 0x83, 0xE2, 0x01, 0x09, 0xC8, 0x83, 0xE0, 0x02, 0x09, 0xD0])
+    } else if op == "||" {
+        bs(mut g.a, [0x89, 0xC2, 0x09, 0xCA, 0x83, 0xE2, 0x01, 0x21, 0xC8, 0x83, 0xE0, 0x02, 0x09, 0xD0])
+    } else if op == "join" {
+        bs(mut g.a, [0x09, 0xC8])
+    } else {
+        bs(mut g.a, [0x21, 0xC8])
+    }
+    bs(mut g.a, [0xF2, 0x0F, 0x2A, 0xC0])
+}
+
+// a == b / a != b with a kot on either side (a in slot sa, b in xmm0): a kot equals a kot of the
+// same facts or the bool of its truth; anything else is never equal (xampl run's eq). Other ops
+// with a kot go to xampl run
+pub fn kot_cmp(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 {
+    if op == "+" && (ta == TS || tb == TS) {
+        // text + kot joins them as shown
+        to_text(mut g, tb)
+        let sb = new_slot(mut g)
+        movsd_store(mut g.a, 0, sb)
+        movsd_load(mut g.a, 0, sa)
+        to_text(mut g, ta)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 0)
+        movsd_store(mut g.a, 0, sa)
+        movsd_load(mut g.a, 0, sb)
+        sse_rsp(mut g.a, 0xF2, 0x11, 0, 8)
+        call_label(mut g.a, g.l_cat)
+        drop_slot(mut g, TS, sa)
+        drop_slot(mut g, TS, sb)
+        return TS
+    }
+    if op != "==" && op != "!=" || ta == TA || tb == TA || ta == TU || tb == TU {
+        if g.last && ta != TU && tb != TU { g.nokot = line }
+        drop_x0(mut g, tb)
+        drop_slot(mut g, ta, sa)
+        movsd_rd(mut g.a, 0, g.c_zero)
+        return TB
+    }
+    let same = (ta == TQ || ta == TB) && (tb == TQ || tb == TB)
+    if !same {
+        drop_x0(mut g, tb)
+        drop_slot(mut g, ta, sa)
+        movsd_rd(mut g.a, 0, if op == "==" { g.c_zero } else { g.c_one })
+        return TB
+    }
+    nkot_bits(mut g, tb, line)
+    let sb = new_slot(mut g)
+    movsd_store(mut g.a, 0, sb)
+    movsd_load(mut g.a, 0, sa)
+    nkot_bits(mut g, ta, line)
+    movsd_load(mut g.a, 1, sb)
+    // al = (a == b), ordered
+    bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8])
+    if op == "!=" { bs(mut g.a, [0x34, 0x01]) }
+    al_to_num(mut g)
     TB
 }
 
@@ -4503,6 +4613,25 @@ pub fn to_text(mut g: Gen, t: u8) {
         drop_slot(mut g, t, sl)
         return
     }
+    if t == TQ {
+        // true, false, both, none by its number
+        let ld = new_label(mut g.a)
+        let names = [g.s_true, g.s_false, rd_rcstr(mut g.a, "both")]
+        bs(mut g.a, [0xF2, 0x0F, 0x2C, 0xC8])
+        for i in 0..3 {
+            let ln = new_label(mut g.a)
+            bs(mut g.a, [0x83, 0xF9])
+            b1(mut g.a, i + 1)
+            jcc(mut g.a, 5, ln)
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, names[i])
+            jmp(mut g.a, ld)
+            place(mut g.a, ln)
+        }
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, "none"))
+        place(mut g.a, ld)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+        return
+    }
     if t == TB {
         let lf = new_label(mut g.a)
         let ld = new_label(mut g.a)
@@ -4532,6 +4661,8 @@ pub fn num_arg(mut g: Gen, t: u8, what: str, line: u64) -> u8 {
 
 pub fn want(g: Gen, t: u8, need: u8, what: str, line: u64) fails { XErr } {
     if g.last && refine(t, need) == TCLASH {
+        // a bool fits a kot in xampl run (it stays a bool there)
+        if need == TQ && t == TB { fail err(line, "a bool kept as a kot is not available in native builds yet (use xampl run)") }
         fail err(line, "$what should be ${tname(need)} but is ${tname(t)}")
     }
 }
@@ -4908,6 +5039,19 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         },
         "assert" => {
             let t0 = gen_expr(mut g, nd.kids[0])?
+            if t0 == TQ {
+                // both and none stop in their own words, as xampl run
+                let l_b = new_label(mut g.a)
+                let l_n = new_label(mut g.a)
+                bs(mut g.a, [0xF2, 0x0F, 0x2C, 0xC0, 0x83, 0xF8, 0x03])
+                jcc(mut g.a, 5, l_b)
+                emit_fail(mut g, nd.line, rd_str(mut g.a, "ok got both: the evidence says yes and no (contradiction)"), "X0402")
+                place(mut g.a, l_b)
+                bs(mut g.a, [0x85, 0xC0])
+                jcc(mut g.a, 5, l_n)
+                emit_fail(mut g, nd.line, rd_str(mut g.a, "ok got none: there is no evidence either way (unknown)"), "X0402")
+                place(mut g.a, l_n)
+            }
             let t = cond_value(mut g, t0)
             drop_x0(mut g, t)
             let l_ok = new_label(mut g.a)
@@ -4989,11 +5133,21 @@ pub fn gen_expr(mut g: Gen, n: u64) -> u8 fails { XErr } {
                 inc_x0_inline(mut g, gt)
                 return gt
             }
+            if nd.text == "both" || nd.text == "none" {
+                movsd_rd(mut g.a, 0, rd_f64(mut g.a, if nd.text == "both" { 3.0 } else { 0.0 }))
+                return TQ
+            }
             if g.last { fail err(nd.line, "unknown name '${nd.text}'") }
             TU
         },
         "un" => {
             let t0 = gen_expr(mut g, nd.kids[0])?
+            if nd.text == "!" && t0 == TQ {
+                // swap the two facts
+                bs(mut g.a, [0xF2, 0x0F, 0x2C, 0xC0, 0x89, 0xC1, 0x83, 0xE1, 0x01, 0x01, 0xC9,
+                             0xD1, 0xE8, 0x83, 0xE0, 0x01, 0x09, 0xC8, 0xF2, 0x0F, 0x2A, 0xC0])
+                return TQ
+            }
             let t = if nd.text == "!" { cond_value(mut g, t0) } else { t0 }
             if nd.text == "!" {
                 if is_rc(t) {
@@ -5127,10 +5281,20 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         let l_short = new_label(mut g.a)
         let l_end = new_label(mut g.a)
         let ta0 = gen_expr(mut g, nd.kids[0])?
+        if ta0 == TQ {
+            // a kot on the left: both sides are worked out, as xampl run
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            let tb0 = gen_expr(mut g, nd.kids[1])?
+            nkot_bits(mut g, tb0, line)
+            kot_op(mut g, op, sa)
+            return TQ
+        }
         let ta = cond_value(mut g, ta0)
         drop_x0(mut g, ta)
         if op == "&&" { jfalsy(mut g, ta, l_short) } else { jtruthy(mut g, ta, l_short) }
         let tb0 = gen_expr(mut g, nd.kids[1])?
+        if tb0 == TQ && g.last { g.nokot = line }
         let tb = cond_value(mut g, tb0)
         drop_x0(mut g, tb)
         if op == "&&" { jfalsy(mut g, tb, l_short) } else { jtruthy(mut g, tb, l_short) }
@@ -5212,6 +5376,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let sa = new_slot(mut g)
     movsd_store(mut g.a, 0, sa)
     let tb = gen_expr(mut g, nd.kids[1])?
+    if ta == TQ || tb == TQ { return kot_cmp(mut g, op, ta, sa, tb, line) }
     if (ta == TW && tb != TS && tb != TA) || (tb == TW && ta != TS && ta != TA) { return w_bin(mut g, op, ta, sa, tb, line)? }
     let scal_b = tb == TN || tb == TB || tb == TS
     let scal_a = ta == TN || ta == TB || ta == TS
@@ -7051,12 +7216,42 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             to_text(mut g, t)
             TS
         },
+        "kot" => {
+            need_n(nargs, 1, name, line)?
+            let an = g.nodes[nd.kids[1]].clone()
+            if an.kind == "str" {
+                let k: f64 = if an.text == "true" { 1.0 } else if an.text == "false" { 2.0 } else if an.text == "both" { 3.0 } else if an.text == "none" { 0.0 } else { -1.0 }
+                if k < 0.0 { fail err(line, "kot of this text is not available in native builds yet (use xampl run)") }
+                movsd_rd(mut g.a, 0, rd_f64(mut g.a, k))
+                return TQ
+            }
+            if an.kind == "nil" {
+                movsd_rd(mut g.a, 0, g.c_zero)
+                return TQ
+            }
+            let t = gen_expr(mut g, nd.kids[1])?
+            // a text is read (true, false, both, none) by xampl run
+            if t == TS && g.last { g.nokot = line }
+            nkot_bits(mut g, t, line)
+            TQ
+        },
+        "join" | "meet" => {
+            need_n(nargs, 2, name, line)?
+            let ta = gen_expr(mut g, nd.kids[1])?
+            nkot_bits(mut g, ta, line)
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            let tb = gen_expr(mut g, nd.kids[2])?
+            nkot_bits(mut g, tb, line)
+            kot_op(mut g, name, sa)
+            TQ
+        },
         "kind" => {
             // the kind as a fixed text: known from the type when it is sure, else read off the
             // box (a list's tensor mark, bit 1, makes it a tensor, as xampl run says)
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
-            let fixed = if t == TN { "num" } else if t == TB { "bool" } else if t == TS { "str" } else if t == TK { "kosh" } else if t == TW { "u256" } else if t == TV { "nil" } else if t == TN + TL { "tensor" } else { "" }
+            let fixed = if t == TN { "num" } else if t == TQ { "kot" } else if t == TB { "bool" } else if t == TS { "str" } else if t == TK { "kosh" } else if t == TW { "u256" } else if t == TV { "nil" } else if t == TN + TL { "tensor" } else { "" }
             if fixed != "" {
                 let nm = fixed
                 let sv = new_slot(mut g)
@@ -7374,6 +7569,7 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     let kinds: Vec<u8> = []
     for i in 0..n {
         let t0 = gen_expr(mut g, nd.kids[i])?
+        if t0 == TQ && g.last { g.nokot = nd.line }
         // an item from a call that gives no value is nil (a box)
         // (a u256 is kept in a box: lists hold u256 only boxed)
         if t0 == TV || t0 == TW { coerce(mut g, t0, TA, "", nd.line) }
