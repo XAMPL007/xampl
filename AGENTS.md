@@ -188,7 +188,9 @@ Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`, the 
 a std/kut.xa word names that word's line, not the caller's.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more
-than once is remembered automatically: identical results, repeated work skipped.
+than once is remembered automatically: identical results, repeated work skipped. A memory written
+as cases is remembered too when every case (fixed values, guards, bodies) is pure: `fib(0)`,
+`fib(1)`, `fib(n)` gives fib(90) at once, run and native.
 
 ## Rules of thumb for agents
 
