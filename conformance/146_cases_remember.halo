@@ -1,0 +1,39 @@
+# 146: memories written as cases remember answers only when every case is pure: cases that change a
+# top-level value, print, or choose by a guard on a changing top-level value are worked out each time
+#! native
+#! out 0 31
+#! out big zerozerozerozero
+#! out big big
+#! out h 2
+#! out h 1
+#! out h 1
+#! out 4
+#! out 655 656 0
+#! out 1 3 1
+calls := 0
+mem p(0) -> num { ^ 0 }
+mem p(n: num) -> num { calls <- calls + 1
+    ^ p(n - 1) + p(n - 1) }
+say(p(5), calls)
+lim := 3
+mem g(n: num) on n > lim -> str { ^ "big" }
+mem g(n: num) -> str {
+    on n <= 0 { ^ "zero" }
+    ^ g(n - 1) + g(n - 1)
+}
+say(g(5), g(2))
+lim <- 0
+say(g(5), g(2))
+mem h(0) -> num { ^ 1 }
+mem h(n: num) -> num {
+    say("h", n)
+    ^ h(n - 1) + h(n - 1)
+}
+say(h(2))
+mem w(0) -> num { ^ 0 }
+mem w(n: num) on n % 2 == 0 -> num { ^ w(n - 1) + w(n / 2) }
+mem w(n: num) -> num { ^ w(n - 1) + 1 }
+say(w(40), w(41), w(0))
+mem s("a") -> num { ^ 1 }
+mem s(t: str) -> num { ^ len(t) }
+say(s("a"), s("abc"), s("a"))

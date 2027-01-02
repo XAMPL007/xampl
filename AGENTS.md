@@ -140,7 +140,6 @@ area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text
 ```
 Cases, guards, sut and roles are native too (a role value that must be worked out out of order, or roles for a memory with cases, still needs `xampl run`).
-Words not native yet (a build stops with X0500, use `xampl run`): the u256 words (`u256 band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`), the kot words (`kot join meet both none`), `quant rasa`.
 
 ## Built-in memories
 
@@ -185,7 +184,7 @@ i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kut_raw kut_mk kut_kind k
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` (and `s <- s + a + b + ...`) adds onto s in place when no other name shares it.
 Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`, the one-value math words on a tensor (`abs(xs)`, `exp(xs)`); so is `xs == ys`. Not yet native (use
-`xampl run`): ordering lists (`<`), quantization, `u256`, `kot`, `mudra`, and system words. A stop inside
+`xampl run`): ordering lists (`<`), quantization (`quant rasa`), `u256` and its words (`band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`), `kot` (`join meet both none`), and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more

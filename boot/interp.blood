@@ -162,6 +162,8 @@ pub struct Env {
     // functions that remember (the same rule as native builds): per memory node 0 not looked at,
     // 1 remembers, 2 does not, 3 being looked at; results keyed by [memory node, argument bits]
     memo_st: Vec<u8>,
+    // a memory with several cases whose cases are all pure remembers its answers (by name)
+    cmemo: Map<str, bool>,
     memo: Map<Vec<u64>, Val>,
     mkey: Vec<u64>,
     frames: Vec<u64>,
@@ -382,7 +384,7 @@ pub fn new_env_full(move nodes: Vec<Node>, run_tests: bool, move files: Vec<str>
         if id == names.len() { names.insert(nd.text.clone(), id) }
         nid.push(id)
     }
-    Env { nodes, glob: g, vn: [], vv: [], vtop: [], vprev: [], marks: [], kc, oc, nid, names, memo_st: [], memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], gwhy: "" }
+    Env { nodes, glob: g, vn: [], vv: [], vtop: [], vprev: [], marks: [], kc, oc, nid, names, memo_st: [], cmemo: Map.new(), memo: Map.new(), mkey: [], frames: [0], fns: Map.new(), out: "", files, json, lines: [], results: [], run_tests, passed: 0, failed: 0, depth: 0, meru: [], cases: Map.new(), cord: Map.new(), guarded: false, gupt: [], inbuf: [], ineof: false, gdirs: [], gprogs: [], gnet: true, rite: false, args: [], rng: 1, grip: grip_new(), keep: false, plain: [], promises: Map.new(), pro_on: run_tests, in_pro: false, appst: [], qf: [], qg: [], qsh: [], fgen: 1, lnames: Map.new(), lstamp: 0, nopen: 0, krama_on: false, kdisk: Map.new(), kfp: [], gcodes: [], gidx: [], gstamp: 0, gstack: [], gwhy: "" }
 }
 
 // s with every secret text of the run replaced by [gupt]
@@ -1596,6 +1598,44 @@ pub fn memo_pure(mut e: Env, n: u64, me: u64, params: Vec<u64>, locals: Vec<u64>
     true
 }
 
+// a memory of several cases remembers its answers when every case is pure (its fixed values,
+// guards and body), it takes 1 to 4 values and its cases call it twice or more in all: the same
+// values then always choose the same case, whose answer never changes
+pub fn cases_remember(mut e: Env, fname: str, all: Vec<u64>) -> bool {
+    let known: Option<bool> = e.cmemo.lookup(fname)
+    if known is .Some(b) { return b }
+    e.cmemo.insert(fname.clone(), false)
+    let ok = true
+    let selfs: u64 = 0
+    for x in all {
+        if !ok { break }
+        let ks = e.nodes[x].kids.len()
+        let np = case_np(e, x)
+        if np < 1 || np > 4 || ks < 2 { ok = false }
+        let params: Vec<u64> = []
+        for i in 0..ks - 1 {
+            let k = e.nodes[x].kids[i]
+            if e.nodes[k].kind == "param" { params.push(nid_at(e, k)) }
+        }
+        let body = e.nodes[x].kids[ks - 1]
+        let locals: Vec<u64> = []
+        memo_locals(e, body, mut locals)
+        for i in 0..ks - 1 {
+            let k = e.nodes[x].kids[i]
+            if !ok { break }
+            let kind = e.nodes[k].kind
+            if kind == "guard" || (kind == "param" && e.nodes[k].kids.len() > 0) {
+                if !memo_pure(mut e, e.nodes[k].kids[0], x, params, []) { ok = false }
+            } else if kind != "param" { ok = false }
+        }
+        if ok && !memo_pure(mut e, body, x, params, locals) { ok = false }
+        selfs += memo_self(e, body, fname)
+    }
+    let r = ok && selfs >= 2
+    e.cmemo.insert(fname.clone(), r)
+    r
+}
+
 // another memory is pure (its own remembering aside): checked the same way
 pub fn remembers_or_pure(mut e: Env, g: u64) -> bool {
     while e.memo_st.len() < e.nodes.len() { e.memo_st.push(0) }
@@ -2202,6 +2242,20 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
     }
     e.depth += 1
     if e.depth > 2000 { fail err(line, "too much recursion in '$fname'") }
+    // pure cases with number values: an answer already worked out is given back
+    let ckey: Vec<u64> = []
+    if all.len() > 1 && cases_remember(mut e, fname, all) {
+        let nums = true
+        ckey.push(all[0])
+        for a in args { if a is .Num(x) { ckey.push(x.to_bits()) } else { nums = false } }
+        if !nums { ckey.clear() } else {
+            let hit: Option<u64> = e.memo.index_of_slice_opt(ckey.view_of())
+            if hit is .Some(hi) {
+                e.depth -= 1
+                return e.memo.values_view()[hi].clone()
+            }
+        }
+    }
     // choose the case: try the most specific first; among equals the later one
     let fnode: u64 = NO
     let fmn: Vec<u64> = []
@@ -2270,6 +2324,7 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
             let v = if fl is .Ret(v) { v } else { Val.Nil }
             if e.nodes[fnode].ty != "" { check_result(e.nodes[fnode].ty, v.clone(), "the result of '$fname'", line)? }
             if e.pro_on && !e.in_pro && e.promises.contains(fname) { keep_promises(mut e, fname, args, v.clone(), line)? }
+            if ckey.len() > 0 { e.memo.insert(ckey, v.clone()) }
             v
         },
         .Err(x) => fail x,
