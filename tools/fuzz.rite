@@ -232,6 +232,19 @@ mem program() -> str {
     out <- push(out, "    on a == b { ^ str(a) + \"=\" }")
     out <- push(out, "    ^ [b, a]")
     out <- push(out, "}")
+    # a memory written as cases: a fixed value, a guard that is pure or reads a top-level value
+    # (which must keep it from remembering), and a case that calls itself twice
+    out <- push(out, "climit := " + rand(8))
+    out <- push(out, "mem cf(0) -> num { ^ " + rand(5) + " }")
+    on rand(2) == 0 {
+        out <- push(out, "mem cf(n: num) on n > climit -> num { ^ n * 2 }")
+    } el {
+        out <- push(out, "mem cf(n: num) on n > " + rand(8) + " -> num { ^ n * 3 }")
+    }
+    out <- push(out, "mem cf(n: num) -> num { ^ cf(n - 1) + cf(n - 1) % 7 }")
+    out <- push(out, "say(cf(" + rand(14) + "), cf(" + rand(14) + "))")
+    out <- push(out, "climit <- " + rand(8))
+    out <- push(out, "say(cf(" + rand(14) + "), cf(" + rand(14) + "))")
     names := []
     rep g in 0..(rand(3) + 1) {
         out <- push(out, "g" + g + " := " + expr(names, 0))
