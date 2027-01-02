@@ -7055,8 +7055,10 @@ pub fn gen_arr(mut g: Gen, nd: Node, node: u64) -> u8 fails { XErr } {
     // items of different kinds: boxes (the kind of items is learned in the silent passes)
     let hk = "@arr$node"
     let h = g.lt_hint.lookup(hk) ?? TU
+    // room for exactly its items (a push grows it: from 0 to 4, then doubling), so a tree's
+    // nodes and leaves take the smallest blocks
     bs(mut g.a, [0xB9])
-    d32(mut g.a, std.num.max(n, 4).to_i64())
+    d32(mut g.a, n.to_i64())
     call_label(mut g.a, g.l_lnew)
     let sl = new_slot(mut g)
     rbp_op(mut g.a, [0x48, 0x89], 0, sl)
