@@ -1,0 +1,14 @@
+# 137: check names every mistake at once, also past a character the reader does not know (x += v,
+# a lone =, 'text'): each is named where it stands, and the names used after it are still checked
+#! err X0001 9
+#! err X0001 10
+#! err X0001 12
+#! err X0202 13
+#! err X0200 14
+n := 0
+n += 1
+m = 2
+say(n)
+s := 'b'
+say(lenght(s))
+say(None)

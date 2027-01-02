@@ -43,7 +43,9 @@ pub fn read_one(move src: Vec<u8>, file: u64, recover: bool) -> Front {
     let f = new_front([], file)
     let ok = lex_front(mut f, src)
     f.src = src
-    if ok { parse_front(mut f, recover) }
+    // check (recover) reads on past a bad character, so every mistake is named at once
+    // (only when the reader got to the end: text never closed stops it with no tokens)
+    if ok || (recover && f.tline.len() > 0 && f.tline.len() == f.tk.len()) { parse_front(mut f, recover) }
     f
 }
 

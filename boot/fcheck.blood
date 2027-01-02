@@ -736,16 +736,31 @@ pub fn edit_distance(a: str, b: str) -> u64 {
     prev[y.len()]
 }
 
+// an error's place as one number that orders by file, then line, then column (the line word
+// keeps the column in its top bits, which would order by column first)
+pub fn err_place(w: u64) -> u64 {
+    (((w >> 32) & 65535) << 44) | ((w & 4294967295) << 12) | std.num.min(w >> 48, 4095)
+}
+
 pub fn sort_errs(mut e: Vec<XErr>) {
     for i in 1..e.len() {
         let j = i
-        while j > 0 && e[j - 1].line > e[j].line {
+        while j > 0 && err_place(e[j - 1].line) > err_place(e[j].line) {
             let t = e[j - 1].clone()
             e[j - 1] = e[j].clone()
             e[j] = t
             j -= 1
         }
     }
+    // a syntax error at the very place of a bad character is about the stand-in token read there
+    // (a lone = read as :=): the bad character's own error says it
+    let keep: Vec<XErr> = []
+    for i in 0..e.len() {
+        let x = e[i].clone()
+        let echo = i > 0 && e[i - 1].code == "X0001" && (x.code == "X0100" || x.code == "X0101") && err_place(e[i - 1].line) == err_place(x.line)
+        if !echo { keep.push(x) }
+    }
+    if keep.len() != e.len() { e = keep }
 }
 
 // one front, checked on its own (used by `xampl speed` and for small files)

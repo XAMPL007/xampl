@@ -281,6 +281,7 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
     let ti: Vec<u32> = Vec.with_capacity(guess)
     let i: u64 = 0
     let line: u64 = f.line0 + 1
+    let bad = false
     while i < n {
         let c = b[i]
         if c == 10 {
@@ -393,8 +394,41 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
             if c == 39 { x.hint = "text is written in double quotes: \"a\"" }
             if c == 96 { x.hint = "text is written in double quotes; join values in with +: \"n=\" + n" }
             f.errs.push(x)
-            f.tk = tk
-            return false
+            // reading goes on so check can name every mistake at once: a stand-in token takes
+            // the character's place (x += v as x <- v, a lone = as :=, 'a' as text), else it is
+            // passed over; the reader still says it failed
+            bad = true
+            if c == 61 {
+                let last = if tk.len() > 0 { tk.len() - 1 } else { 0 }
+                let opk = if tk.len() > 0 { tk[last] } else { 0u8 }
+                if i > 0 && tk.len() > 0 && ts[last].to_u64() == i - 1 && (opk == K_PLUS || opk == K_MINUS || opk == K_STAR || opk == K_SLASH || opk == K_PCT) {
+                    tk[last] = K_SET
+                    te[last] = (i + 1).to_u32()
+                } else {
+                    tk.push(K_KEEP)
+                    ts.push((i).to_u32())
+                    te.push((i + 1).to_u32())
+                    tl.push((line).to_u32())
+                    ti.push(0u32)
+                }
+                i += 1
+                continue
+            }
+            if c == 39 || c == 96 {
+                let j = i + 1
+                while j < n && b[j] != c && b[j] != 10 { j += 1 }
+                if j < n && b[j] == c {
+                    tk.push(K_STR)
+                    ts.push((i + 1).to_u32())
+                    te.push((j).to_u32())
+                    tl.push((line).to_u32())
+                    ti.push(0u32)
+                    i = j + 1
+                    continue
+                }
+            }
+            i += clen
+            continue
         }
         tk.push(k1)
             ts.push((s).to_u32())
@@ -417,7 +451,7 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
     f.tline = tl
     f.tid = ti
     f.nlines = line - 1 - f.line0
-    true
+    !bad
 }
 
 // ---------------------------------------------------------------- parser
