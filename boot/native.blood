@@ -1722,7 +1722,10 @@ pub fn emit_any_helpers(mut g: Gen) {
     place(mut g.a, b_loop)
     bs(mut g.a, [0x48, 0x8B, 0x45, 0xF0, 0x48, 0x8B, 0x4D, 0x10, 0x48, 0x3B, 0x01])
     jcc(mut g.a, 3, b_done)
+    // texts, koshes and lists have owners: each new box is one more
     bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC1, 0x10, 0x48, 0x8B, 0x55, 0x18, 0x48, 0x83, 0xFA, 0x03])
+    jcc(mut g.a, 4, b_inc)
+    bs(mut g.a, [0x48, 0x83, 0xFA, 0x06])
     jcc(mut g.a, 4, b_inc)
     bs(mut g.a, [0x48, 0x83, 0xFA, 0x10])
     jcc(mut g.a, 2, b_noinc)
@@ -3013,7 +3016,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
                     .Some(a) => a,
                     .None => {
                         let q = list_prefix(g, nd.kids[0])
-                        if q == NONE && list_prefix_any(g, nd.kids[0]) != NONE {
+                        if q == NONE && (list_prefix_any(g, nd.kids[0]) != NONE || path_calls(g, nd.kids[0])) {
                             // indexes that call memories: worked out once, first (not kept in
                             // kosh_lower: the tree names this pass's slots)
                             gen_setat_keep(mut g, nd)?
@@ -5620,6 +5623,20 @@ pub fn list_prefix(g: Gen, target: u64) -> u64 {
     q
 }
 
+// does an index on the path to a changed part call a memory or read the changed name (its key
+// would be worked out twice by part_put(part_get(..)) otherwise)
+pub fn path_calls(g: Gen, target: u64) -> bool {
+    let p = target
+    while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" { p = g.nodes[p].kids[0] }
+    let base = g.nodes[p].text.clone()
+    let r = target
+    while g.nodes[r].kind == "index" || g.nodes[r].kind == "field" {
+        if g.nodes[r].kind == "index" && reads_name_or_calls(g, g.nodes[r].kids[1], base) { return true }
+        r = g.nodes[r].kids[0]
+    }
+    false
+}
+
 // list_prefix with any indexes (they may call memories or read the name)
 pub fn list_prefix_any(g: Gen, target: u64) -> u64 {
     let p = target
@@ -5676,8 +5693,8 @@ pub fn gen_setat_keep(mut g: Gen, nd: Node) fails { XErr } {
     let vn = slot_node(mut g, sv, tv, nd.line)
     let tgt = keep_keys(mut g, nd.kids[0], base, mut kept, mut kt)?
     let q = list_prefix(g, tgt)
-    if q == NONE { fail err(nd.line, "internal: a kept path is not a list part") }
-    let a = lower_setat_to(mut g, tgt, vn, q, nd.line)
+    // a path from a kosh (t.a[f()].b <- v): the kosh parts all by part_put, each key once
+    let a = if q != NONE { lower_setat_to(mut g, tgt, vn, q, nd.line) } else { lower_setat(mut g, tgt, vn, nd.line) }
     gen_stmt(mut g, a)?
     for i in 0..kept.len() { drop_slot(mut g, kt[i], kept[i]) }
 }

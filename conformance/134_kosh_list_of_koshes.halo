@@ -1,0 +1,59 @@
+# 134: a kosh whose field holds a list of only koshes, changed through the path (t.kids[0].v <- v,
+# t.kids[0] <- {..}) and a recursive walk over it; a copy taken before keeps its values (the
+# boxed list once took no owner of its koshes: heap damage)
+#! native
+#! out true [1, 2, 3] [] ["a", "b", "c"]
+#! out F C B A A
+#! out 24 10
+#! out {"0": "v0", "10": "v1", "20": "v2", "30": "v3", "40": "v4"} v2 v3 true ["0", "10", "20", "30", "40"]
+#! out {"0": "v0", "20": "v2", "30": "v3", "40": "v4"} 4
+#! out 10 3 {"v":1,"kids":[{"v":2,"kids":[]},{"v":3,"kids":[{"v":4,"kids":[]}]}]}
+#! out 46
+#! out etsaman 7 ["a", "b", "c"] x_y_z
+#! out {kids: [{v: 5}]} {kids: [{v: 2}]}
+mem qs(xs) {
+    on len(xs) <= 1 { ^ xs }
+    p := xs[0]
+    lo := []
+    hi := []
+    rep i in 1..len(xs) { on xs[i] < p { lo <- push(lo, xs[i]) } el { hi <- push(hi, xs[i]) } }
+    ^ jod(push(qs(lo), p), qs(hi))
+}
+seed(3)
+ys := []
+rep i in 0..30 { ys <- push(ys, rand(100)) }
+say(qs(ys) == sort(ys), qs([3, 1, 2]), qs([]), qs(["b", "a", "c"]))
+mem grade(0..40) -> str { ^ "F" }
+mem grade(40..60) -> str { ^ "C" }
+mem grade(60..80) -> str { ^ "B" }
+mem grade(s: num) -> str { ^ "A" }
+say(grade(10), grade(40), grade(79), grade(80), grade(100))
+mem box(w: num, h: num, d: num) -> num { ^ w * h * d }
+say(box(d: 2, w: 3, h: 4), box(1, d: 5, h: 2))
+m := {}
+rep i in 0..5 { m[i * 10] <- "v" + str(i) }
+say(m, m[20], m["30"], has(m, 40), keys(m))
+rep k in keys(m) { on k == "10" { m <- drop(m, k) } }
+say(m, len(m))
+tree := {v: 1, kids: [{v: 2, kids: []}, {v: 3, kids: [{v: 4, kids: []}]}]}
+mem total(t) {
+    s := t.v
+    rep k in t.kids { s <- s + total(k) }
+    ^ s
+}
+mem depth(t) {
+    d := 0
+    rep k in t.kids { d <- max(d, depth(k)) }
+    ^ d + 1
+}
+say(total(tree), depth(tree), json(tree))
+tree.kids[1].kids[0].v <- 40
+say(total(tree))
+s := ""
+rep c in "namaste" { s <- c + s }
+say(s, len(s), split("a--b--c", "--"), glue(split("x y  z", " "), "_"))
+w := {kids: [{v: 2}]}
+c := w
+w.kids[0].v <- 40
+w.kids[0] <- {v: 5}
+say(w, c)

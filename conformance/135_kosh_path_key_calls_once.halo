@@ -1,0 +1,23 @@
+# 135: a change through a kosh path whose index calls a memory (d.kids[f()].v <- v) works the key
+# out once, as xampl run (part_put(part_get(..)) once worked it out twice)
+#! native
+#! out f 1
+#! out f 2
+#! out f 3
+#! out {kids: [{v: 2}, {v: 9}], m: {a: [1, 2, 7]}} 3
+#! out f 4
+#! out X0401 index 4 is outside 0..2
+#! out 4
+n := 0
+mem f() {
+    n <- n + 1
+    say("f", n)
+    ^ n
+}
+d := {kids: [{v: 1}, {v: 2}], m: {a: [1, 2, 3]}}
+d.kids[f() % 2].v <- 9
+d.m.a[f()] <- 7
+d.kids[f() - 3].v <- d.kids[0].v + 1
+say(d, n)
+bach { d.kids[f()].v <- 1 } or e { say(e.code, e.msg) }
+say(n)
