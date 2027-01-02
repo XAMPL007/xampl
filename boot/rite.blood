@@ -797,7 +797,10 @@ pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Clock, std.sys.
     let err = ""
     if failure is .Some(x) {
         code = 1.0
-        err = "error ${x.code}: ${err_text(x, pr.files)}\n"
+        // the column a stop has no own column for, found as xampl run finds it
+        let y = x.clone()
+        y.line = with_col(x.line, x.msg, pr.files)
+        err = "error ${y.code}: ${err_text(y, pr.files)}\n"
     } else if tests {
         out.push("tests: ${e.passed} passed, ${e.failed} failed\n")
         if e.failed > 0 { code = 1.0 }
