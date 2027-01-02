@@ -1,0 +1,30 @@
+# 164: native kosh lookups (kut_kat, kut_khash in registers) and the Kosha small-block store give
+# xampl run's answers: small and indexed koshes, missing keys, empty and non-ASCII keys, growth
+#! native
+#! out nil
+#! out 1 two nil 2
+#! out 0 1521 nil 1 42
+#! out seven 64
+#! out 12497500 4999 nil 5000
+#! out true false false
+#! out 5 5001
+#! out 1 2 nil
+m := {}
+say(m["x"])
+m["a"] <- 1
+m["b"] <- "two"
+say(m["a"], m["b"], m["c"], len(m))
+rep i in 0..40 { m["k" + i] <- i * i }
+say(m["k0"], m["k39"], m["k40"], m["a"], len(m))
+m["k7"] <- "seven"
+say(m["k7"], m["k8"])
+big := {}
+rep i in 0..5000 { big["key" + i] <- i }
+s := 0
+rep i in 0..5000 { s <- s + big["key" + i] }
+say(s, big["key4999"], big["nokey"], len(big))
+say("key12" in big, "zz" in big, "" in big)
+big[""] <- 5
+say(big[""], len(big))
+t := {"é": 1, "ü": 2}
+say(t["é"], t["ü"], t["e"])

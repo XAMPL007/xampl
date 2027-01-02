@@ -1,0 +1,44 @@
+# 163: memories whose values nest themselves (trees) build natively: past 4 list levels their
+# kind becomes a box read while running, with xampl run's answers and stops
+#! native
+#! out 1 15 2047
+#! out [[[], []], [[], []]]
+#! out [[[0], 1, [0]], 2, [[0], 1, [0]]]
+#! out 57
+#! out [[["core"]]] 7
+#! out 2 2 [[], []]
+#! out list list str
+#! out X0300 indexed value should be a tensor but is str
+mem make(d: num) {
+    on d == 0 { ^ [] }
+    ^ [make(d - 1), make(d - 1)]
+}
+mem count(t) -> num {
+    on len(t) == 0 { ^ 1 }
+    ^ 1 + count(t[0]) + count(t[1])
+}
+mem leafy(d: num) {
+    on d == 0 { ^ [d] }
+    ^ [leafy(d - 1), d, leafy(d - 1)]
+}
+mem total(t) -> num {
+    on len(t) == 1 { ^ t[0] }
+    ^ total(t[0]) + t[1] + total(t[2])
+}
+mem wrap(d: num) {
+    on d == 0 { ^ "core" }
+    ^ [wrap(d - 1)]
+}
+mem depth(t) -> num {
+    on kind(t) == "str" { ^ 0 }
+    ^ 1 + depth(t[0])
+}
+say(count(make(0)), count(make(3)), count(make(10)))
+say(make(2))
+say(leafy(2))
+say(total(leafy(5)))
+say(wrap(3), depth(wrap(7)))
+x := make(3)
+say(len(x), len(x[0]), x[1][0])
+say(kind(make(1)), kind(wrap(2)), kind(wrap(0)))
+bach { say(count(wrap(2))) } or e { say(e.code, e.msg) }

@@ -690,6 +690,11 @@ mem kut_mk(xs) {
 
 #: a number for text k, the same every run (where its key starts looking in an index)
 mem kosh_h(k: str) -> num {
+    ^ kut_khash(k)
+}
+
+#: kosh_h's work (native builds do it in registers, the same numbers)
+mem kut_khash(k: str) -> num {
     h := 5381
     n := len(k)
     i := 0
@@ -730,6 +735,11 @@ mem kosh_ix(xs, o) {
 
 #: where key k stands in the pairs xs, or -1
 mem kosh_at(xs, k: str) -> num {
+    ^ kut_kat(xs, k)
+}
+
+#: kosh_at's work (native builds do it in registers: the same places)
+mem kut_kat(xs, k: str) -> num {
     n := len(xs)
     on n % 2 == 0 {
         i := 0

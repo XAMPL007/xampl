@@ -43,6 +43,18 @@ priv const TW: u8 = 7
 priv const TCLASH: u8 = 255
 
 pub fn is_list(t: u8) -> bool { t >= TL && t != TCLASH }
+
+// results and parameters nested 4 lists deep or more become boxes (TA)
+pub fn widen_deep(mut g: Gen) {
+    for nm in g.fn_names.clone() {
+        let r = g.fn_ret.lookup(nm) ?? TU
+        if is_list(r) && r >= 4 * TL { g.fn_ret.insert(nm.clone(), TA) }
+        let ps = g.fn_pty.lookup(nm) ?? []
+        let ch = false
+        for i in 0..ps.len() { if is_list(ps[i]) && ps[i] >= 4 * TL { ps[i] = TA; ch = true } }
+        if ch { g.fn_pty.insert(nm.clone(), ps) }
+    }
+}
 // values that live in memory with an owner count: text and lists
 pub fn is_rc(t: u8) -> bool { t == TS || t == TA || t == TK || t == TW || is_list(t) }
 
@@ -211,6 +223,11 @@ pub struct Gen {
     l_l2s: u64,
     l_jq: u64,
     l_tlen: u64,
+    l_alloc: u64,
+    l_free: u64,
+    l_realloc: u64,
+    l_msize: u64,
+    d_heap: u64,
     l_cut: u64,
     l_app: u64,
     c_neg1: u64,
@@ -242,7 +259,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -277,6 +294,10 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         gen_program(mut g, root)?
         pass += 1
         if !g.changed { break }
+        // a memory whose result (or parameter) nests itself (a tree: ^ [make(d - 1), make(d - 1)])
+        // grows a list level every pass: past 4 levels it becomes a box of any kind, whose kind
+        // is read while running (as xampl run does)
+        if pass >= 4 { widen_deep(mut g) }
         // kavach: types that never settle (a list nested one deeper on every pass) would be
         // guessed, and a wrong guess reads memory as the wrong kind of value: refuse instead
         if pass >= 12 { fail err(1, "the kinds of values never settle (a list that holds itself, nested deeper each time?): not native yet, use xampl run") }
@@ -371,7 +392,7 @@ pub fn cast_word(nm: str) -> bool {
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
         || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
-        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm" || nm == "kut_wmdiv"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm" || nm == "kut_wmdiv" || nm == "kut_khash" || nm == "kut_kat"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -467,6 +488,15 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_inc = new_label(mut g.a)
     g.l_dec = new_label(mut g.a)
     g.l_new = new_label(mut g.a)
+    g.l_alloc = new_label(mut g.a)
+    g.l_free = new_label(mut g.a)
+    g.l_realloc = new_label(mut g.a)
+    g.l_msize = new_label(mut g.a)
+    // Kosha: the heads of the small-block lists (10 sizes of 16 bytes), made once
+    if g.d_heap == 0 {
+        g.d_heap = g.g_next
+        g.g_next += 88
+    }
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
     g.l_lnew = new_label(mut g.a)
@@ -910,6 +940,36 @@ pub fn acc_int(mut g: Gen, li: u64, checked: bool, a: f64, b: f64, koff: u64, le
     jmp(mut g.a, l_epi)
 }
 
+// std/kut.xa kosh_h on the text in slot st, in registers: h = h * 33 + byte from 5381, brought down
+// % 16777213 once past 2^46, % 16777213 at the end (whole numbers below 2^53: the same as xampl
+// run's); the answer in rax
+pub fn khash_code(mut g: Gen, st: i64) {
+    rbp_op(mut g.a, [0x48, 0x8B], 1, st)
+    call_label(mut g.a, g.l_tlen)
+    bs(mut g.a, [0x49, 0x89, 0xC0])
+    rbp_op(mut g.a, [0x48, 0x8B], 1, st)
+    // r9 = 0, rax = 5381, r10 = 2^46, r11 = 16777213
+    bs(mut g.a, [0x45, 0x31, 0xC9, 0xB8, 0x05, 0x15, 0x00, 0x00])
+    bs(mut g.a, [0x49, 0xBA, 0, 0, 0, 0, 0, 0x40, 0, 0])
+    bs(mut g.a, [0x49, 0xC7, 0xC3, 0xFD, 0xFF, 0xFF, 0x00])
+    let l_top = new_label(mut g.a)
+    let l_end = new_label(mut g.a)
+    let l_skip = new_label(mut g.a)
+    place(mut g.a, l_top)
+    bs(mut g.a, [0x4D, 0x39, 0xC1])
+    jcc(mut g.a, 3, l_end)
+    // movzx edx, byte [rcx + r9]; imul rax, rax, 33; add rax, rdx
+    bs(mut g.a, [0x42, 0x0F, 0xB6, 0x14, 0x09, 0x48, 0x6B, 0xC0, 0x21, 0x48, 0x01, 0xD0])
+    bs(mut g.a, [0x4C, 0x39, 0xD0])
+    jcc(mut g.a, 6, l_skip)
+    bs(mut g.a, [0x31, 0xD2, 0x49, 0xF7, 0xF3, 0x48, 0x89, 0xD0])
+    place(mut g.a, l_skip)
+    bs(mut g.a, [0x49, 0xFF, 0xC1])
+    jmp(mut g.a, l_top)
+    place(mut g.a, l_end)
+    bs(mut g.a, [0x31, 0xD2, 0x49, 0xF7, 0xF3, 0x48, 0x89, 0xD0])
+}
+
 // after a call into Xampl code: the kept parameters' registers read back from their slots
 // a call from a shared runtime helper into a std/kut.xa memory, whose code uses xmm8..15 for its
 // own numbers: the helper cannot know which of them its caller keeps numbers in (loop counters),
@@ -1276,17 +1336,116 @@ pub fn emit_rc_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF0])
     place(mut g.a, d_free)
     bs(mut g.a, [0x48, 0x8D, 0x49, 0xF0])
-    call_imp(mut g.a, I_FREE)
+    call_label(mut g.a, g.l_free)
     bs(mut g.a, [0xF2, 0x0F, 0x10, 0x45, 0xF8, 0xC9])
     place(mut g.a, d_done)
     bs(mut g.a, [0xC3])
     // new(size in rcx) -> rax: count 1
     place(mut g.a, g.l_new)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83, 0xC1, 0x10])
-    call_imp(mut g.a, I_MALLOC)
+    call_label(mut g.a, g.l_alloc)
     oom_check(mut g)
     bs(mut g.a, [0x48, 0xC7, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0x08, 0x00, 0x00, 0x00, 0x00,
                  0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+    emit_kosha(mut g)
+}
+
+// Kosha (the store): the program's own small-block keeper in front of the C runtime's malloc. A
+// block of n bytes gets 16 more in front: its size class (n + 16 rounded up to 16, in 16s; 0 for a
+// big block) and, while free, the next free block of its class. Blocks up to 160 bytes are taken
+// from and given back to their class's list (no call into the C runtime); bigger ones go to
+// malloc/free/realloc/_msize as before. Native programs run one thread, so the lists need no lock.
+// alloc(n in rcx) -> rax (0 when memory ran out); free(block in rcx); realloc(block in rcx, n in
+// rdx) -> rax; msize(block in rcx) -> rax: the bytes the block can hold
+pub fn emit_kosha(mut g: Gen) {
+    let fl = g.d_heap
+    // alloc
+    place(mut g.a, g.l_alloc)
+    let a_big = new_label(mut g.a)
+    let a_fresh = new_label(mut g.a)
+    let a_none = new_label(mut g.a)
+    // rax = (n + 31) >> 4 (the class); > 10: big
+    bs(mut g.a, [0x48, 0x8D, 0x41, 0x1F, 0x48, 0xC1, 0xE8, 0x04, 0x48, 0x83, 0xF8, 0x0A])
+    jcc(mut g.a, 7, a_big)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_DATA, fl)
+    // r8 = head; none: a fresh one
+    bs(mut g.a, [0x4C, 0x8B, 0x04, 0xC2, 0x4D, 0x85, 0xC0])
+    jcc(mut g.a, 4, a_fresh)
+    // head = [r8 + 8]; rax = r8 + 16
+    bs(mut g.a, [0x4D, 0x8B, 0x48, 0x08, 0x4C, 0x89, 0x0C, 0xC2, 0x49, 0x8D, 0x40, 0x10, 0xC3])
+    place(mut g.a, a_fresh)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x45, 0xF8,
+                 0x48, 0x89, 0xC1, 0x48, 0xC1, 0xE1, 0x04])
+    call_imp(mut g.a, I_MALLOC)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, a_none)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x89, 0x08, 0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+    place(mut g.a, a_big)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x83, 0xC1, 0x10])
+    call_imp(mut g.a, I_MALLOC)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, a_none)
+    bs(mut g.a, [0x48, 0xC7, 0x00, 0, 0, 0, 0, 0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+    place(mut g.a, a_none)
+    bs(mut g.a, [0x31, 0xC0, 0xC9, 0xC3])
+    // free
+    place(mut g.a, g.l_free)
+    let f_big = new_label(mut g.a)
+    // r8 = block - 16; rax = class
+    bs(mut g.a, [0x4C, 0x8D, 0x41, 0xF0, 0x49, 0x8B, 0x00, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, f_big)
+    rip_op(mut g.a, [0x48, 0x8D], 2, SEC_DATA, fl)
+    // [r8 + 8] = head; head = r8
+    bs(mut g.a, [0x4C, 0x8B, 0x0C, 0xC2, 0x4D, 0x89, 0x48, 0x08, 0x4C, 0x89, 0x04, 0xC2, 0xC3])
+    place(mut g.a, f_big)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x4C, 0x89, 0xC1])
+    call_imp(mut g.a, I_FREE)
+    bs(mut g.a, [0xC9, 0xC3])
+    // realloc
+    place(mut g.a, g.l_realloc)
+    let r_small = new_label(mut g.a)
+    let r_none = new_label(mut g.a)
+    let r_copy = new_label(mut g.a)
+    let r_done = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x40,
+                 0x48, 0x89, 0x4D, 0xF8, 0x48, 0x89, 0x55, 0xF0, 0x48, 0x8B, 0x41, 0xF0, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 5, r_small)
+    // big: realloc(block - 16, n + 16) + 16 (the class word 0 moves with it)
+    bs(mut g.a, [0x48, 0x83, 0xE9, 0x10, 0x48, 0x83, 0xC2, 0x10])
+    call_imp(mut g.a, I_REALLOC)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, r_none)
+    bs(mut g.a, [0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+    place(mut g.a, r_small)
+    // [rbp-24] = bytes to copy: min(class * 16 - 16, n)
+    bs(mut g.a, [0x48, 0xC1, 0xE0, 0x04, 0x48, 0x83, 0xE8, 0x10, 0x48, 0x3B, 0x45, 0xF0,
+                 0x48, 0x0F, 0x47, 0x45, 0xF0, 0x48, 0x89, 0x45, 0xE8, 0x48, 0x8B, 0x4D, 0xF0])
+    call_label(mut g.a, g.l_alloc)
+    bs(mut g.a, [0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, r_none)
+    // copy [rbp-24] bytes from the old block
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x8B, 0x55, 0xF8, 0x31, 0xC9])
+    place(mut g.a, r_copy)
+    bs(mut g.a, [0x48, 0x3B, 0x4D, 0xE8])
+    jcc(mut g.a, 3, r_done)
+    bs(mut g.a, [0x44, 0x8A, 0x04, 0x0A, 0x44, 0x88, 0x04, 0x08, 0x48, 0xFF, 0xC1])
+    jmp(mut g.a, r_copy)
+    place(mut g.a, r_done)
+    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8])
+    call_label(mut g.a, g.l_free)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xE0, 0xC9, 0xC3])
+    place(mut g.a, r_none)
+    bs(mut g.a, [0x31, 0xC0, 0xC9, 0xC3])
+    // msize
+    place(mut g.a, g.l_msize)
+    let m_big = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x8B, 0x41, 0xF0, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, m_big)
+    bs(mut g.a, [0x48, 0xC1, 0xE0, 0x04, 0x48, 0x83, 0xE8, 0x10, 0xC3])
+    place(mut g.a, m_big)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x83, 0xE9, 0x10])
+    call_imp(mut g.a, I_MSIZE)
+    bs(mut g.a, [0x48, 0x83, 0xE8, 0x10, 0xC9, 0xC3])
 }
 
 // release the text in xmm0 (xmm0 is kept)
@@ -2334,7 +2493,7 @@ pub fn emit_list_helpers(mut g: Gen) {
     jmp(mut g.a, a_cap)
     place(mut g.a, a_ms)
     bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x83, 0xE9, 0x10])
-    call_imp(mut g.a, I_MSIZE)
+    call_label(mut g.a, g.l_msize)
     place(mut g.a, a_cap)
     bs(mut g.a, [0x48, 0x8B, 0x55, 0xE8, 0x48, 0x03, 0x55, 0xE0, 0x48, 0x83, 0xC2, 0x11, 0x48, 0x39, 0xC2])
     jcc(mut g.a, 6, a_room)
@@ -2346,7 +2505,7 @@ pub fn emit_list_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0xFF, 0xC8, 0x48, 0x0F, 0xBD, 0xC0, 0x48, 0x89, 0xC1, 0xB8, 0x02, 0, 0, 0, 0x48, 0xD3, 0xE0,
                  0x48, 0xC7, 0x45, 0xD8, 0x02, 0, 0, 0])
     bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x83, 0xE9, 0x10])
-    call_imp(mut g.a, I_REALLOC)
+    call_label(mut g.a, g.l_realloc)
     oom_check(mut g)
     bs(mut g.a, [0x48, 0x83, 0xC0, 0x10, 0x48, 0x89, 0x45, 0xF8])
     place(mut g.a, a_room)
@@ -2498,7 +2657,7 @@ pub fn emit_list_helpers(mut g: Gen) {
     // no copy), else it moves; the cells move as they are, so no owner changes
     bs(mut g.a, [0x48, 0x89, 0x55, 0xE0, 0x48, 0x8D, 0x14, 0xD5, 0x20, 0, 0, 0,
                  0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8D, 0x49, 0xF0])
-    call_imp(mut g.a, I_REALLOC)
+    call_label(mut g.a, g.l_realloc)
     oom_check(mut g)
     bs(mut g.a, [0x48, 0x8D, 0x48, 0x10, 0x48, 0x8B, 0x55, 0xE0, 0x48, 0x89, 0x51, 0x08])
     jmp(mut g.a, p_add)
@@ -4995,6 +5154,115 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t = gen_expr(mut g, nd.kids[1])?
             coerce(mut g, t, TK, "this", line)
             return TA + TL
+        },
+        "kut_khash" => {
+            // std/kut.xa kosh_h: h = h * 33 + byte from 5381, brought down % 16777213 once past
+            // 2^46, % 16777213 at the end: whole numbers below 2^53, so the same as xampl run's
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            want(g, t, TS, "kut_khash's text", line)?
+            let st = new_slot(mut g)
+            movsd_store(mut g.a, 0, st)
+            khash_code(mut g, st)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            let sr = new_slot(mut g)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, TS, st)
+            movsd_load(mut g.a, 0, sr)
+            return TN
+        },
+        "kut_kat" => {
+            // std/kut.xa kosh_at: where key k stands in the pairs xs (its index at item 0 when the
+            // length is odd), or -1; keys are boxes of text, compared by their bytes
+            need_n(nargs, 2, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            if !is_list(t0) { fail err(line, "internal: kut_kat's pairs are not a list") }
+            let sx = new_slot(mut g)
+            movsd_store(mut g.a, 0, sx)
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            want(g, t1, TS, "kut_kat's key", line)?
+            let sk = new_slot(mut g)
+            movsd_store(mut g.a, 0, sk)
+            let s_t = new_slot(mut g)
+            let s_m = new_slot(mut g)
+            let s_j = new_slot(mut g)
+            let s_q = new_slot(mut g)
+            let sr = new_slot(mut g)
+            g.max_out = std.num.max(g.max_out, 32)
+            let l_lin = new_label(mut g.a)
+            let l_probe = new_label(mut g.a)
+            let l_next = new_label(mut g.a)
+            let l_found = new_label(mut g.a)
+            let l_none = new_label(mut g.a)
+            let l_out = new_label(mut g.a)
+            let l_ltop = new_label(mut g.a)
+            let l_lnext = new_label(mut g.a)
+            // n odd: the index (a box holding a number list) at item 0
+            rbp_op(mut g.a, [0x48, 0x8B], 0, sx)
+            bs(mut g.a, [0x48, 0x8B, 0x08, 0xF6, 0xC1, 0x01])
+            jcc(mut g.a, 4, l_lin)
+            bs(mut g.a, [0x48, 0x8B, 0x50, 0x10, 0x48, 0x8B, 0x52, 0x08])
+            rbp_op(mut g.a, [0x48, 0x89], 2, s_t)
+            bs(mut g.a, [0x48, 0x8B, 0x0A])
+            rbp_op(mut g.a, [0x48, 0x89], 1, s_m)
+            khash_code(mut g, sk)
+            // j = h % m (m a power of two)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
+            bs(mut g.a, [0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
+            rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
+            place(mut g.a, l_probe)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, s_t)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, s_j)
+            // q = t[j]: movsd xmm0, [rdx + rcx*8 + 16]; cvttsd2si rax, xmm0
+            bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xCA, 0x10, 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x85, 0xC0])
+            jcc(mut g.a, 4, l_none)
+            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
+            bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
+            jcc(mut g.a, 5, l_next)
+            bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
+            call_imp(mut g.a, I_STRCMP)
+            bs(mut g.a, [0x85, 0xC0])
+            jcc(mut g.a, 4, l_found)
+            place(mut g.a, l_next)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, s_j)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
+            bs(mut g.a, [0x48, 0xFF, 0xC0, 0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
+            rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
+            jmp(mut g.a, l_probe)
+            // n even: each key in turn
+            place(mut g.a, l_lin)
+            bs(mut g.a, [0x31, 0xC0])
+            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+            place(mut g.a, l_ltop)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
+            bs(mut g.a, [0x48, 0x3B, 0x02])
+            jcc(mut g.a, 3, l_none)
+            bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
+            jcc(mut g.a, 5, l_lnext)
+            bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
+            call_imp(mut g.a, I_STRCMP)
+            bs(mut g.a, [0x85, 0xC0])
+            jcc(mut g.a, 4, l_found)
+            place(mut g.a, l_lnext)
+            rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
+            bs(mut g.a, [0x48, 0x83, 0xC0, 0x02])
+            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+            jmp(mut g.a, l_ltop)
+            place(mut g.a, l_found)
+            rbp_op(mut g.a, [0xF2, 0x48, 0x0F, 0x2A], 0, s_q)
+            jmp(mut g.a, l_out)
+            place(mut g.a, l_none)
+            movsd_rd(mut g.a, 0, g.c_neg1)
+            place(mut g.a, l_out)
+            movsd_store(mut g.a, 0, sr)
+            drop_slot(mut g, t0, sx)
+            drop_slot(mut g, TS, sk)
+            movsd_load(mut g.a, 0, sr)
+            return TN
         },
         "kut_strtod" => {
             // a checked text -> its number, correctly rounded (strtod)
