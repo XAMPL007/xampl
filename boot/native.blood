@@ -249,6 +249,8 @@ pub struct Gen {
     l_bgrow: u64,
     byte_lists: Map<str, bool>,
     d_heap: u64,
+    // a scratch text block (16-byte head + 80 bytes) for keys made only to look with (K4)
+    d_ks: u64,
     l_cut: u64,
     l_app: u64,
     c_neg1: u64,
@@ -285,7 +287,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, mir_refs: [], mir_floor: 8, mir_swaps: [], cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -533,6 +535,10 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     if g.d_heap == 0 {
         g.d_heap = g.g_next
         g.g_next += 88
+    }
+    if g.d_ks == 0 {
+        g.d_ks = g.g_next
+        g.g_next += 96
     }
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
@@ -7494,8 +7500,9 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     let bk = g.nodes[nd.kids[0]].clone()
     let kk = g.nodes[nd.kids[1]].clone()
     let key_b = can_borrow(g, nd.kids[1]) && (kk.kind == "var" && kind_of_var(g, kk.text) == TS || kk.kind == "index" && kind_of_var(g, g.nodes[kk.kids[0]].text) == TL + TS)
+    let key_s = !key_b && scratch_key(g, nd.kids[1])
     if bk.kind == "var" && can_borrow(g, nd.kids[0]) && kind_of_var(g, bk.text) == TK && (key_b || call_free(g, nd.kids[1])) {
-        let tk: u8 = if key_b { gen_borrow(mut g, nd.kids[1])? } else {
+        let tk: u8 = if key_s { gen_scratch_key(mut g, nd.kids[1])?; TS } else if key_b { gen_borrow(mut g, nd.kids[1])? } else {
             let t0 = gen_expr(mut g, nd.kids[1])?
             nkosh_key(mut g, t0, nd.line)?
             TS
@@ -7520,7 +7527,7 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
         rbp_op(mut g.a, [0x48, 0x89], 0, sr)
         place(mut g.a, l_out)
-        if !key_b { drop_slot(mut g, tk, sk) }
+        if !key_b && !key_s { drop_slot(mut g, tk, sk) }
         movsd_load(mut g.a, 0, sr)
         return TA
     }
@@ -7685,6 +7692,90 @@ pub fn call_free(g: Gen, n: u64) -> bool {
     }
     if nd.kind == "index" { return can_borrow(g, n) }
     false
+}
+
+// "text" + number (a written text of up to 16 bytes, a number worked out with no call): a key
+// made only to look with, written into the scratch block, no text made or let go
+pub fn scratch_key(g: Gen, n: u64) -> bool {
+    let nd = g.nodes[n].clone()
+    if nd.kind != "bin" || nd.text != "+" || nd.kids.len() != 2 { return false }
+    let l = g.nodes[nd.kids[0]].clone()
+    if l.kind != "str" || l.text.len() > 16 || l.text.contains("\0") { return false }
+    num_kind(g, nd.kids[1]) && call_free(g, nd.kids[1])
+}
+
+// the key into the scratch block, xmm0 = the block: the text's bytes, then the number's digits
+// (a whole number below 1e15 written here as l_n2s writes it; any other made the usual way and
+// copied in, then let go); the block's owner count is kept high so nothing ever frees it
+pub fn gen_scratch_key(mut g: Gen, n: u64) fails { XErr } {
+    let nd = g.nodes[n].clone()
+    let lit = g.nodes[nd.kids[0]].text.clone()
+    let lb = std.bytes.of_str(lit)
+    let ks = g.d_ks
+    let t = gen_expr(mut g, nd.kids[1])?
+    if t != TN { fail err(nd.line, "internal: a scratch key's number changed kind") }
+    let l_slow = new_label(mut g.a)
+    let l_set = new_label(mut g.a)
+    // |x| < 1e15 and whole, else the usual way
+    movsd_rd(mut g.a, 1, g.c_abs)
+    bs(mut g.a, [0x66, 0x0F, 0x54, 0xC8])
+    sse_rip(mut g.a, 0x66, 0x2E, 1, SEC_RDATA, g.c_1e15)
+    jcc(mut g.a, 3, l_slow)
+    jcc(mut g.a, 0xA, l_slow)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l_slow)
+    jcc(mut g.a, 5, l_slow)
+    // r9 = the text's bytes; the written text put in, r8 just after it
+    rip_op(mut g.a, [0x4C, 0x8D], 1, SEC_DATA, ks + 16)
+    for i in 0..lb.len() {
+        bs(mut g.a, [0x41, 0xC6, 0x41, i, lb[i].to_u64()])
+    }
+    bs(mut g.a, [0x4D, 0x8D, 0x41, lb.len()])
+    // a sign, then digits backwards into [ks+72..ks+96) (q = hi(v * 0xCCCCCCCCCCCCCCCD) >> 3)
+    bs(mut g.a, [0x48, 0x85, 0xC0, 0x79, 0x0A, 0x41, 0xC6, 0x00, 0x2D, 0x49, 0xFF, 0xC0, 0x48, 0xF7, 0xD8])
+    rip_op(mut g.a, [0x4C, 0x8D], 2, SEC_DATA, ks + 96)
+    rip_op(mut g.a, [0x4C, 0x8D], 3, SEC_DATA, ks + 96)
+    let l_dig = new_label(mut g.a)
+    place(mut g.a, l_dig)
+    bs(mut g.a, [0x48, 0x89, 0xC1, 0x48, 0xBA, 0xCD, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+                 0x48, 0xF7, 0xE2, 0x48, 0xC1, 0xEA, 0x03, 0x48, 0x89, 0xD0, 0x48, 0x8D, 0x14, 0x92,
+                 0x48, 0x01, 0xD2, 0x48, 0x29, 0xD1, 0x80, 0xC1, 0x30, 0x49, 0xFF, 0xCA, 0x41, 0x88, 0x0A,
+                 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 5, l_dig)
+    // forwards after the text: mov dl,[r10]; mov [r8],dl; inc r8; inc r10; cmp r10,r11; jb
+    bs(mut g.a, [0x41, 0x8A, 0x12, 0x41, 0x88, 0x10, 0x49, 0xFF, 0xC0, 0x49, 0xFF, 0xC2, 0x4D, 0x39, 0xDA, 0x72, 0xEF])
+    jmp(mut g.a, l_set)
+    place(mut g.a, l_slow)
+    // the usual text of the number, copied in after the written text, then let go
+    to_text(mut g, TN)
+    let sq = new_slot(mut g)
+    movsd_store(mut g.a, 0, sq)
+    rip_op(mut g.a, [0x4C, 0x8D], 1, SEC_DATA, ks + 16)
+    for i in 0..lb.len() {
+        bs(mut g.a, [0x41, 0xC6, 0x41, i, lb[i].to_u64()])
+    }
+    bs(mut g.a, [0x4D, 0x8D, 0x41, lb.len()])
+    // rcx = the number's text (its length word may not be set yet): copied up to its 0 byte
+    // (at most 24 bytes: %.17g with a sign and an exponent)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sq)
+    let l_cp = new_label(mut g.a)
+    let l_cpd = new_label(mut g.a)
+    place(mut g.a, l_cp)
+    bs(mut g.a, [0x8A, 0x01, 0x84, 0xC0])
+    jcc(mut g.a, 4, l_cpd)
+    bs(mut g.a, [0x41, 0x88, 0x00, 0x48, 0xFF, 0xC1, 0x49, 0xFF, 0xC0])
+    jmp(mut g.a, l_cp)
+    place(mut g.a, l_cpd)
+    let sr8 = new_slot(mut g)
+    rbp_op(mut g.a, [0x4C, 0x89], 0, sr8)
+    drop_slot(mut g, TS, sq)
+    rbp_op(mut g.a, [0x4C, 0x8B], 0, sr8)
+    rip_op(mut g.a, [0x4C, 0x8D], 1, SEC_DATA, ks + 16)
+    // the end: a 0 byte, the length word, a high owner count; xmm0 = the block
+    place(mut g.a, l_set)
+    bs(mut g.a, [0x41, 0xC6, 0x00, 0x00, 0x4D, 0x29, 0xC8, 0x4A, 0x8D, 0x04, 0x85, 0x04, 0, 0, 0,
+                 0x49, 0x89, 0x41, 0xF8, 0x48, 0xB8, 0, 0, 0, 0, 0, 1, 0, 0, 0x49, 0x89, 0x41, 0xF0,
+                 0x66, 0x49, 0x0F, 0x6E, 0xC1])
 }
 
 pub fn can_borrow(g: Gen, n: u64) -> bool {

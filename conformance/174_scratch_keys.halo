@@ -1,0 +1,23 @@
+# 174: m["text" + n] made only to look is written into a scratch block (no text made or let go):
+# whole numbers, negatives, -0, halves, huge numbers, non-Latin text, the empty text
+#! native
+#! out 570
+#! out 55 7 nil nil 13 44
+#! out nil 0 nil
+#! out 39 3
+m := {}
+rep i in 0..20 { m["k" + i] <- i * 3 }
+m["k-5"] <- 55
+m["k0.5"] <- 7
+m["ab1e+15"] <- 9
+m["k1e+300"] <- 11
+m["ऋ12"] <- 13
+m[""+ 4] <- 44
+m["k"] <- 1
+s := 0
+rep i in 0..20 { s <- s + m["k" + i] }
+say(s)
+say(m["k" + (0 - 5)], m["k" + 0.5], m["ab" + 1000000000000000], m["k" + 1e300], m["ऋ" + 12], m["" + 4])
+say(m["k" + 99], m["k" + (0 - 0)], m["k" + 1e20])
+x := 7
+say(m["k" + (x * 2 - 1)], m["k" + x % 3])
