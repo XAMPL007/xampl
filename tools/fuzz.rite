@@ -194,6 +194,20 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 out <- push(out, pad + "say(" + l + "[" + expr(local, 2) + " % 5])")
             }
             on r == 2 { out <- push(out, pad + "say(xor32(" + expr(local, 2) + ", " + expr(local, 2) + " / 2))") }
+        } or k < 96 {
+            # work order: calls that leave a trace (se) in the keys, values and indexes of puts
+            # and reads; run and native must leave the same trace
+            o := fresh("o", local)
+            q := fresh("q", push(local, o))
+            e1 := expr(local, 2)
+            out <- push(out, pad + o + " := [[0, 0, 0], [0, 0, 0]]")
+            out <- push(out, pad + q + " := {}")
+            out <- push(out, pad + "tr <- \"\"")
+            out <- push(out, pad + o + "[se(" + e1 + " % 2)][se(" + expr(local, 2) + " % 3)] <- se(" + expr(local, 2) + ")")
+            out <- push(out, pad + q + "[\"k\" + se(" + expr(local, 2) + " % 4)] <- se(" + expr(local, 2) + ") + se(" + expr(local, 2) + ")")
+            out <- push(out, pad + q + "[\"k\" + se(" + expr(local, 2) + " % 4)] <- " + o + "[se(" + expr(local, 2) + " % 2)][se(" + expr(local, 2) + " % 3)] + se(" + expr(local, 2) + ")")
+            out <- push(out, pad + "bach { say(" + o + "[se(" + expr(local, 2) + ")][se(" + expr(local, 2) + ") % 3], " + q + "[\"k\" + se(" + expr(local, 2) + " % 4)]) } or e { say(e.code, e.msg) }")
+            out <- push(out, pad + "say(" + o + ", " + q + ", tr)")
         } el {
             out <- push(out, pad + "say(" + expr(local, 0) + ")")
         }
@@ -205,6 +219,12 @@ mem program() -> str {
     mems <- []
     arity <- []
     out := []
+    # a trace of the calls made, in the order they are made (work order checks)
+    out <- push(out, "tr := \"\"")
+    out <- push(out, "mem se(x: num) -> num {")
+    out <- push(out, "    tr <- tr + x + \",\"")
+    out <- push(out, "    ^ x")
+    out <- push(out, "}")
     rep m in 0..rand(4) {
         np := rand(2) + 1
         ps := []
