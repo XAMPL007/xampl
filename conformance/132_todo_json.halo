@@ -1,0 +1,47 @@
+# 132: a whole program: a to-do store read from json, changed, filtered, sorted by a field, shown
+# in a padded table, written back and read again; bad json caught; native prints what run prints
+#! native
+#! out file tax  | 1
+#! out read      | 1
+#! out fix bike  | 2
+#! out 3 open of 5
+#! out true 198 k {t: "read", p: 1, done: false}
+#! out bad X0801
+#! out bad X0801
+#! out bad X0801
+#! out ok {a: [1, {b: nil}]}
+#! out ok 125
+#! out ok true
+#! out ["alpha", "alpha", "bravo", "charlie", "delta", "echo"] alpha-alpha-bravo-charlie-delta-echo x y mixed
+#! out 2 true true el
+# a to-do store: json in and out, filters, sorting by a field, padded table
+src := "{\"items\": [{\"t\": \"buy milk\", \"p\": 2, \"done\": false}, {\"t\": \"file tax\", \"p\": 1, \"done\": false}, {\"t\": \"call amma\", \"p\": 3, \"done\": true}, {\"t\": \"fix bike\", \"p\": 2, \"done\": false}], \"owner\": \"k\"}"
+db := unjson(src)
+mem pad(t, n) {
+    s := "" + t
+    rep len(s) < n { s <- s + " " }
+    ^ s
+}
+mem by_p(items) {
+    out := []
+    rep p in 1..4 {
+        rep it in items { on it.p == p { out <- push(out, it) } }
+    }
+    ^ out
+}
+db.items <- push(db.items, {t: "read", p: 1, done: false})
+db.items[0].done <- true
+open := []
+rep it in db.items { on !it.done { open <- push(open, it) } }
+rep it in by_p(open) { say(pad(it.t, 10) + "| " + it.p) }
+say(len(open), "open of", len(db.items))
+back := json(db)
+db2 := unjson(back)
+say(db2 == db, len(back), db2.owner, db2.items[4])
+bad := ["{\"a\": 1", "[1, 2,", "\"x", "{\"a\": [1, {\"b\": null}]}", "12.5e1", "true"]
+rep b in bad {
+    bach { say("ok", unjson(b)) } or e { say("bad", e.code) }
+}
+words := split("delta alpha charlie bravo echo alpha", " ")
+say(sort(words), glue(sort(words), "-"), trim("  x y  "), low("MiXeD"))
+say(find("hello", "ll"), starts("hello", "he"), ends("hello", "lo"), cut("hello", 1, 3))
