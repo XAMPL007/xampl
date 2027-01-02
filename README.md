@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.png" width="120" alt="Xampl logo">
+<img src="docs/xampl-logo.png" width="120" alt="Xampl logo">
 
 # Xampl
 
