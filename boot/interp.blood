@@ -1111,6 +1111,12 @@ pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, st
                 return Flow.Next
             }
         }
+        // m[k] <- v on a kosh with a text or number key: put where it lies (one lookup)
+        if cur is .Kosh(_) && (iv is .Text(_) || iv is .Num(_)) {
+            let ks = kosh_key(iv, e.nodes[n].line)?
+            slot_put(mut e, p, e.nodes[vn].text, kosh_set(cur, ks, v))
+            return Flow.Next
+        }
         slot_put(mut e, p, e.nodes[vn].text, cur)
         let name = e.nodes[vn].text.clone()
         setat_rest(mut e, p, name, [iv], v, e.nodes[n].line)?
@@ -1131,6 +1137,17 @@ pub fn list_at_ok(cur: Val, i: f64) -> bool {
     match cur {
         .List(xs) => i >= 0.0 && is_int(i) && i.to_u64() < xs.len(),
         _ => false,
+    }
+}
+
+pub fn kosh_set(move cur: Val, key: str, move v: Val) -> Val {
+    match move cur {
+        .Kosh(k) => {
+            let kk = k
+            kosh_put(mut kk, key, v)
+            Val.Kosh(kk)
+        },
+        other => other,
     }
 }
 
@@ -1700,7 +1717,11 @@ pub fn index_path_in(base: Val, ks: [Val], i: u64, line: u64) -> Val fails { XEr
 }
 
 pub fn index_in(base: Val, kv: Val, line: u64) -> Val fails { XErr } {
-    if base is .Kosh(k) { return kosh_get(k, kosh_key(kv, line)?) }
+    if base is .Kosh(k) {
+        // a text key is looked up as it is (no copy of it)
+        if kv is .Text(t) { return kosh_get(k, t) }
+        return kosh_get(k, kosh_key(kv, line)?)
+    }
     let i = as_num(kv, "index", line)?
     if base is .List(xs) {
         if i < 0.0 || !is_int(i) || i.to_u64() >= xs.len() {
