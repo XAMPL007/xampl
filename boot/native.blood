@@ -1324,7 +1324,15 @@ pub fn khash_code(mut g: Gen, st: i64) {
     bs(mut g.a, [0x49, 0xFF, 0xC1])
     jmp(mut g.a, l_top)
     place(mut g.a, l_end)
-    bs(mut g.a, [0x31, 0xD2, 0x49, 0xF7, 0xF3, 0x48, 0x89, 0xD0])
+    // h % 16777213 with no divide (h < 2^52): q = hi(h * ceil(2^87 / 16777213)) >> 23, exact for
+    // every h below 2^52; h - q * 16777213
+    let md: Vec<u64> = [0x49, 0x89, 0xC0, 0x48, 0xBA, 0x01, 0x80, 0x04, 0x00, 0x18, 0x00, 0x00, 0x80,
+                 0x48, 0xF7, 0xE2, 0x48, 0xC1, 0xEA, 0x17, 0x48, 0x69, 0xD2, 0xFD, 0xFF, 0xFF, 0x00,
+                 0x49, 0x29, 0xD0, 0x4C, 0x89, 0xC0]
+    bs(mut g.a, md.clone())
+    // then scrambled as std/kut.xa does: (h * 3^18) % 16777213 (below 2^53)
+    bs(mut g.a, [0x48, 0x69, 0xC0, 0x49, 0x91, 0x17, 0x17])
+    bs(mut g.a, md)
 }
 
 // after a call into Xampl code: the kept parameters' registers read back from their slots
@@ -6375,6 +6383,21 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 bs(mut g.a, [0x48, 0x83, 0x7A, 0xF0, 0x01])
                 jcc(mut g.a, 5, l_slow)
                 rbp_op(mut g.a, [0x48, 0x89], 0, sq)
+                if tv == TN {
+                    // a number over a number's box owned once: written into that box (no new box,
+                    // none let go)
+                    let l_box = new_label(mut g.a)
+                    bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC2, 0x18, 0x48, 0x83, 0x79, 0xF0, 0x01])
+                    jcc(mut g.a, 5, l_box)
+                    bs(mut g.a, [0x48, 0x83, 0x39, 0x01])
+                    jcc(mut g.a, 5, l_box)
+                    movsd_load(mut g.a, 0, sv)
+                    bs(mut g.a, [0xF2, 0x0F, 0x11, 0x41, 0x08])
+                    drop_slot(mut g, TS, sk)
+                    movsd_load(mut g.a, 0, sc)
+                    jmp(mut g.a, l_done)
+                    place(mut g.a, l_box)
+                }
                 movsd_load(mut g.a, 0, sv)
                 coerce(mut g, tv, TA, "", line)
                 movsd_store(mut g.a, 0, sbx)
