@@ -432,7 +432,7 @@ pub fn cast_word(nm: str) -> bool {
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
         || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
-        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm" || nm == "kut_wmdiv" || nm == "kut_khash" || nm == "kut_kat"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm" || nm == "kut_wmdiv" || nm == "kut_khash" || nm == "kut_kat" || nm == "kut_zfill"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -6240,6 +6240,20 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t = gen_expr(mut g, nd.kids[1])?
             coerce(mut g, t, TK, "this", line)
             return TA + TL
+        },
+        "kut_zfill" => {
+            // std/kut.xa zeros' work: a number list of k zeros (none when k < 1), made at once
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            want(g, t, TN, "kut_zfill's count", line)?
+            let sn = new_slot(mut g)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8, 0x31, 0xD2, 0x48, 0x85, 0xC9, 0x48, 0x0F, 0x48, 0xCA])
+            rbp_op(mut g.a, [0x48, 0x89], 1, sn)
+            call_label(mut g.a, g.l_lnew)
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sn)
+            bs(mut g.a, [0x48, 0x89, 0x08, 0x57, 0x48, 0x8D, 0x78, 0x10, 0x48, 0x89, 0xC2, 0x31, 0xC0,
+                         0xF3, 0x48, 0xAB, 0x48, 0x89, 0xD0, 0x5F, 0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return TL + TN
         },
         "kut_khash" => {
             // std/kut.xa kosh_h: h = h * 33 + byte from 5381, brought down % 16777213 once past

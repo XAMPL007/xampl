@@ -322,8 +322,12 @@ mem kl(p, q) -> num {
 #: n zeros
 mem zeros(n: num) {
     on n > 100000000 { dosh("zeros: at most 100000000 values") }
+    ^ kut_zfill(floor(n))
+}
+
+#: zeros' work: a number list of k zeros (native builds make it at once)
+mem kut_zfill(k: num) {
     out := []
-    k := floor(n)
     rep i in 0..k { out <- push(out, 0) }
     ^ out
 }
@@ -721,7 +725,11 @@ mem kosh_ix(xs, o) {
     i := o
     rep i < len(xs) {
         j := kosh_h("" + xs[i]) % m
-        rep t[j] != 0 { j <- (j + 1) % m }
+        # the next place, round to 0 at m (no division a step)
+        rep t[j] != 0 {
+            j <- j + 1
+            on j == m { j <- 0 }
+        }
         t[j] <- i - o + 1
         i <- i + 2
     }
@@ -795,7 +803,10 @@ mem kosh_put(p, k: str, v) {
         ^ kut_mk(kosh_ix(xs, 1))
     }
     j := kosh_h(k) % m
-    rep t[j] != 0 { j <- (j + 1) % m }
+    rep t[j] != 0 {
+        j <- j + 1
+        on j == m { j <- 0 }
+    }
     t[j] <- n - 2
     xs[0] <- t
     ^ kut_mk(xs)
