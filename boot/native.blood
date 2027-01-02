@@ -1035,6 +1035,268 @@ pub fn uniq_inline(mut g: Gen) {
     place(mut g.a, l_ok)
 }
 
+// ---- whole-number loops (il_): a counting loop's body of number steps on whole numbers ----
+
+pub fn il_has(xs: Vec<str>, nm: str) -> bool {
+    for x in xs { if x == nm { return true } }
+    false
+}
+
+pub fn il_var(g: Gen, nm: str, mut vars: Vec<str>) -> bool {
+    let (_d, vt, depth) = lookup_local(g, nm)
+    if depth == NONE || vt != TN { return false }
+    if !il_has(vars, nm) { vars.push(nm.clone()) }
+    true
+}
+
+// registers an expression needs beyond rax (99: not whole-number steps)
+pub fn il_need(g: Gen, e: u64, iname: str, mut vars: Vec<str>) -> u64 {
+    let v = g.nodes[e].clone()
+    if v.kind == "num" {
+        if std.f64.floor(v.num) == v.num && v.num >= -2147483648.0 && v.num <= 2147483647.0 { return 0 }
+        return 99
+    }
+    if v.kind == "var" {
+        if v.text == iname { return 0 }
+        if il_var(g, v.text, mut vars) { return 0 }
+        return 99
+    }
+    if v.kind != "bin" || v.kids.len() != 2 { return 99 }
+    if v.text == "%" {
+        let r = g.nodes[v.kids[1]].clone()
+        if r.kind != "num" || std.f64.floor(r.num) != r.num || r.num < 1.0 || r.num > 2147483647.0 { return 99 }
+        return il_need(g, v.kids[0], iname, mut vars)
+    }
+    if v.text != "+" && v.text != "-" && v.text != "*" { return 99 }
+    let nl = il_need(g, v.kids[0], iname, mut vars)
+    let nr = il_need(g, v.kids[1], iname, mut vars)
+    if nl >= 99 || nr >= 99 { return 99 }
+    let rk = g.nodes[v.kids[1]].kind.clone()
+    if rk == "num" || rk == "var" { return nl }
+    std.num.max(nr, nl + 1)
+}
+
+pub fn il_plan(g: Gen, body: u64, iname: str, mut vars: Vec<str>, mut asg: Vec<str>) -> bool {
+    let b = g.nodes[body].clone()
+    if b.kind != "block" || b.kids.len() == 0 || b.kids.len() > 16 { return false }
+    for k in b.kids {
+        let st = g.nodes[k].clone()
+        if st.kind != "assign" || st.kids.len() != 1 || st.text == iname { return false }
+        if !il_var(g, st.text, mut vars) { return false }
+        if !il_has(asg, st.text) { asg.push(st.text.clone()) }
+        if il_need(g, st.kids[0], iname, mut vars) > 3 { return false }
+    }
+    vars.len() <= 6
+}
+
+pub fn rex_rr(r: u64, b: u64) -> u64 { 0x48 | (if r >= 8 { 4 } else { 0 }) | (if b >= 8 { 1 } else { 0 }) }
+pub fn mov_rr(mut g: Gen, dst: u64, src: u64) { bs(mut g.a, [rex_rr(src, dst), 0x89, 0xC0 | ((src & 7) << 3) | (dst & 7)]) }
+// op: 0x01 add, 0x29 sub, 0x31 xor, 0x39 cmp (dst op= src)
+pub fn alu_rr(mut g: Gen, op: u64, dst: u64, src: u64) { bs(mut g.a, [rex_rr(src, dst), op, 0xC0 | ((src & 7) << 3) | (dst & 7)]) }
+pub fn imul_rr(mut g: Gen, dst: u64, src: u64) { bs(mut g.a, [rex_rr(dst, src), 0x0F, 0xAF, 0xC0 | ((dst & 7) << 3) | (src & 7)]) }
+
+pub fn il_reg(vars: Vec<str>, nm: str, iname: str) -> u64 {
+    if nm == iname { return 8 }
+    let vr: Vec<u64> = [10, 11, 3, 6, 7, 12]
+    for i in 0..vars.len() { if vars[i] == nm { return vr[i] } }
+    0
+}
+
+// rax = |rax| checked below 2^53 (jump to bail when not)
+pub fn il_range(mut g: Gen, bits: u64, bail: u64) {
+    bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0xC1, 0xFA, bits, 0x48, 0xFF, 0xC2, 0x48, 0x83, 0xFA, 0x01])
+    jcc(mut g.a, 7, bail)
+}
+
+// the value into rax; gives a bound on its size (checks below 2^53 only where the bound passes it)
+pub fn il_eval(mut g: Gen, e: u64, iname: str, vars: Vec<str>, depth: u64, bail: u64) -> f64 {
+    let v = g.nodes[e].clone()
+    if v.kind == "num" {
+        bs(mut g.a, [0x48, 0xC7, 0xC0])
+        d32(mut g.a, v.num.to_i64())
+        return std.f64.abs(v.num)
+    }
+    if v.kind == "var" {
+        mov_rr(mut g, 0, il_reg(vars, v.text, iname))
+        return if v.text == iname { 4503599627370496.0 } else { 9007199254740992.0 }
+    }
+    let r = g.nodes[v.kids[1]].clone()
+    if v.text == "%" {
+        // floor remainder by k > 0: idiv, then a negative remainder + k
+        let _ = il_eval(mut g, v.kids[0], iname, vars, depth, bail)
+        let k = r.num.to_u64()
+        if k == 1 {
+            bs(mut g.a, [0x31, 0xC0])
+            return 0.0
+        }
+        let l_ok = new_label(mut g.a)
+        let l_slow = new_label(mut g.a)
+        if k <= 4096 {
+            // 0 <= a < 2^52: a - k * hi(a * ceil(2^64 / k)), exact for k this small
+            let magic = 18446744073709551615 / k + 1
+            bs(mut g.a, [0x48, 0x89, 0xC1, 0x48, 0x89, 0xC2, 0x48, 0xC1, 0xEA, 0x34])
+            jcc(mut g.a, 5, l_slow)
+            bs(mut g.a, [0x48, 0xBA])
+            for q in 0..8 { b1(mut g.a, (magic >> (8 * q)) & 255) }
+            bs(mut g.a, [0x48, 0xF7, 0xE2, 0x48, 0x69, 0xD2])
+            d32(mut g.a, k.to_i64())
+            bs(mut g.a, [0x48, 0x29, 0xD1, 0x48, 0x89, 0xC8])
+            jmp(mut g.a, l_ok)
+            place(mut g.a, l_slow)
+        }
+        bs(mut g.a, [0x48, 0x99, 0x48, 0xC7, 0xC1])
+        d32(mut g.a, k.to_i64())
+        bs(mut g.a, [0x48, 0xF7, 0xF9, 0x48, 0x89, 0xD0, 0x48, 0x85, 0xC0])
+        jcc(mut g.a, 9, l_ok)
+        bs(mut g.a, [0x48, 0x01, 0xC8])
+        place(mut g.a, l_ok)
+        return r.num
+    }
+    let tr: Vec<u64> = [13, 14, 15]
+    let lk = g.nodes[v.kids[0]].kind.clone()
+    if (v.text == "+" || v.text == "*") && r.kind != "num" && r.kind != "var" && (lk == "num" || lk == "var") {
+        // a + (..) is (..) + a: the compound side first, no spare register
+        let sw = Node { kind: "bin", text: v.text.clone(), ty: v.ty.clone(), num: 0.0, kids: [v.kids[1], v.kids[0]], line: v.line }
+        g.nodes.push(sw)
+        let ni = g.nodes.len() - 1
+        let b = il_eval(mut g, ni, iname, vars, depth, bail)
+        g.nodes.truncate(ni)
+        return b
+    }
+    let isimm = r.kind == "num"
+    let imm: i64 = if isimm { r.num.to_i64() } else { 0 }
+    let src: u64 = 0
+    let bl = 0.0
+    let br = std.f64.abs(imm.to_f64())
+    if isimm {
+        bl = il_eval(mut g, v.kids[0], iname, vars, depth, bail)
+    } else if r.kind == "var" {
+        src = il_reg(vars, r.text, iname)
+        br = if r.text == iname { 4503599627370496.0 } else { 9007199254740992.0 }
+        bl = il_eval(mut g, v.kids[0], iname, vars, depth, bail)
+    } else {
+        br = il_eval(mut g, v.kids[1], iname, vars, depth, bail)
+        src = tr[depth]
+        mov_rr(mut g, src, 0)
+        bl = il_eval(mut g, v.kids[0], iname, vars, depth + 1, bail)
+    }
+    let bo = if v.text == "*" { bl * br } else { bl + br }
+    if v.text == "+" {
+        if isimm { bs(mut g.a, [0x48, 0x05]); d32(mut g.a, imm) } else { alu_rr(mut g, 0x01, 0, src) }
+    } else if v.text == "-" {
+        if isimm { bs(mut g.a, [0x48, 0x2D]); d32(mut g.a, imm) } else { alu_rr(mut g, 0x29, 0, src) }
+    } else {
+        if !isimm || imm <= 0 { mov_rr(mut g, 2, 0) }
+        if isimm { bs(mut g.a, [0x48, 0x69, 0xC0]); d32(mut g.a, imm) } else { imul_rr(mut g, 0, src) }
+        if bo >= 4611686018427387904.0 { jcc(mut g.a, 0, bail) }
+        // a zero product with a negative side is -0 in floats: back to them
+        if isimm {
+            if imm == 0 {
+                bs(mut g.a, [0x48, 0x85, 0xD2])
+                jcc(mut g.a, 8, bail)
+            } else if imm < 0 {
+                bs(mut g.a, [0x48, 0x85, 0xD2])
+                jcc(mut g.a, 4, bail)
+            }
+        } else {
+            let l_nz = new_label(mut g.a)
+            bs(mut g.a, [0x48, 0x85, 0xC0])
+            jcc(mut g.a, 5, l_nz)
+            alu_rr(mut g, 0x31, 2, src)
+            jcc(mut g.a, 8, bail)
+            place(mut g.a, l_nz)
+        }
+    }
+    if bo > 9007199254740992.0 {
+        il_range(mut g, 53, bail)
+        return 9007199254740992.0
+    }
+    bo
+}
+
+// the number in slot into reg: whole, not -0, within 2^52 (else to bail); ceil: rounded up first
+pub fn il_load(mut g: Gen, reg: u64, slot: i64, ceil: bool, bail: u64) {
+    movsd_load(mut g.a, 0, slot)
+    if ceil { bs(mut g.a, [0x66, 0x0F, 0x3A, 0x0B, 0xC0, 0x0A]) }
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, bail)
+    jcc(mut g.a, 5, bail)
+    if !ceil {
+        let l_nz = new_label(mut g.a)
+        bs(mut g.a, [0x48, 0x85, 0xC0])
+        jcc(mut g.a, 5, l_nz)
+        bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC2, 0x48, 0x85, 0xD2])
+        jcc(mut g.a, 8, bail)
+        place(mut g.a, l_nz)
+    }
+    il_range(mut g, 52, bail)
+    mov_rr(mut g, reg, 0)
+}
+
+// the changed names and the counter back into their slots (and registers xmm8.. mirroring them)
+pub fn il_back(mut g: Gen, vars: Vec<str>, asg: Vec<str>, iname: str, sc: i64) {
+    for nm in asg {
+        let r = il_reg(vars, nm, iname)
+        let (d, _t, _dp) = lookup_local(g, nm)
+        bs(mut g.a, [0xF2, rex_rr(0, r), 0x0F, 0x2A, 0xC0 | (r & 7)])
+        movsd_store(mut g.a, 0, d)
+    }
+    bs(mut g.a, [0xF2, 0x49, 0x0F, 0x2A, 0xC0])
+    movsd_store(mut g.a, 0, sc)
+}
+
+pub fn il_emit(mut g: Gen, body: u64, iname: str, sc: i64, se: i64, vars: Vec<str>, asg: Vec<str>, l_top: u64, l_end: u64, labs: Vec<u64>) {
+    let vr: Vec<u64> = [10, 11, 3, 6, 7, 12]
+    let used: Vec<u64> = [13, 14, 15]
+    for i in 0..vars.len() { used.push(vr[i]) }
+    let kr: Vec<u64> = []
+    let ks: Vec<i64> = []
+    for r in used {
+        if r == 3 || r == 6 || r == 7 || r >= 12 {
+            let s = new_slot(mut g)
+            kr.push(r)
+            ks.push(s)
+            rbp_op(mut g.a, [rex_rr(r, 0), 0x89], r, s)
+        }
+    }
+    let l_pre = new_label(mut g.a)
+    il_load(mut g, 8, sc, false, l_pre)
+    il_load(mut g, 9, se, true, l_pre)
+    for i in 0..vars.len() {
+        let (d, _t, _dp) = lookup_local(g, vars[i])
+        il_load(mut g, vr[i], d, false, l_pre)
+    }
+    let kids = g.nodes[body].kids.clone()
+    let stubs: Vec<u64> = []
+    for _k in kids.clone() { stubs.push(new_label(mut g.a)) }
+    let l_it = new_label(mut g.a)
+    let l_done = new_label(mut g.a)
+    while g.a.code.len() % 16 != 0 { b1(mut g.a, 0x90) }
+    place(mut g.a, l_it)
+    alu_rr(mut g, 0x39, 8, 9)
+    jcc(mut g.a, 0xD, l_done)
+    for q in 0..kids.len() {
+        let st = g.nodes[kids[q]].clone()
+        let _ = il_eval(mut g, st.kids[0], iname, vars, 0, stubs[q])
+        mov_rr(mut g, il_reg(vars, st.text, iname), 0)
+    }
+    bs(mut g.a, [0x49, 0xFF, 0xC0])
+    jmp(mut g.a, l_it)
+    place(mut g.a, l_done)
+    il_back(mut g, vars, asg, iname, sc)
+    for i in 0..kr.len() { rbp_op(mut g.a, [rex_rr(kr[i], 0), 0x8B], kr[i], ks[i]) }
+    jmp(mut g.a, l_end)
+    for q in 0..kids.len() {
+        place(mut g.a, stubs[q])
+        il_back(mut g, vars, asg, iname, sc)
+        for i in 0..kr.len() { rbp_op(mut g.a, [rex_rr(kr[i], 0), 0x8B], kr[i], ks[i]) }
+        jmp(mut g.a, labs[q])
+    }
+    place(mut g.a, l_pre)
+    for i in 0..kr.len() { rbp_op(mut g.a, [rex_rr(kr[i], 0), 0x8B], kr[i], ks[i]) }
+    jmp(mut g.a, l_top)
+}
+
 // std/kut.xa kosh_h on the text in slot st, in registers: h = h * 33 + byte from 5381, brought down
 // % 16777213 once past 2^46, % 16777213 at the end (whole numbers below 2^53: the same as xampl
 // run's); the answer in rax
@@ -4280,6 +4542,17 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             g.sc_ty[top].insert(nd.text.clone(), TN)
             let l_top = new_label(mut g.a)
             let l_end = new_label(mut g.a)
+            // a body of whole-number steps (+ - * and % by a fixed number on number names): run on
+            // whole numbers in registers first, back to this loop at the statement where a value
+            // would stop being exact (past 2^53, -0)
+            let ivars: Vec<str> = []
+            let iasg: Vec<str> = []
+            let iok = same_ct && il_plan(g, nd.kids[2], nd.text, mut ivars, mut iasg)
+            let labs: Vec<u64> = []
+            if iok {
+                for _k in g.nodes[nd.kids[2]].kids.clone() { labs.push(new_label(mut g.a)) }
+                il_emit(mut g, nd.kids[2], nd.text, sc, se, ivars, iasg, l_top, l_end, labs)
+            }
             place(mut g.a, l_top)
             let mc = mir_of(g.a, sc)
             let me = mir_of(g.a, se)
@@ -4292,7 +4565,19 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             }
             jcc(mut g.a, 3, l_end)
             if !same_ct { movsd_store(mut g.a, 0, si) }
-            gen_stmt(mut g, nd.kids[2])?
+            if iok {
+                // each statement marked, for a return from the whole-number loop
+                g.sc_disp.push(Map.new())
+                g.sc_ty.push(Map.new())
+                let bk = g.nodes[nd.kids[2]].kids.clone()
+                for q in 0..bk.len() {
+                    place(mut g.a, labs[q])
+                    gen_stmt(mut g, bk[q])?
+                }
+                pop_scope(mut g)
+            } else {
+                gen_stmt(mut g, nd.kids[2])?
+            }
             let mc2 = mir_of(g.a, sc)
             if mc2 != NONE {
                 // the counter moves on in its register (addsd xmm(8+m), [1]); its slot follows

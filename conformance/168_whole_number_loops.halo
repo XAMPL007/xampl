@@ -1,0 +1,68 @@
+# 168: counting loops whose body is whole-number steps run on 64-bit registers natively and come back
+# to float steps exactly where xampl run's values leave 2^53 or become -0 (mid-round too); % floors
+#! native
+#! out 2998 1.4780882941434595e38 35 0 0 6.5 8 30 4.5035996278695e15 -212768
+#! out 32703254
+mem a(n: num) -> num {
+    s := 0
+    rep i in 0..n { s <- s + i * 2 % 7 }
+    ^ s
+}
+mem b() -> num {
+    x := 1
+    rep i in 0..80 { x <- x * 3 }
+    ^ x
+}
+mem c() -> num {
+    s := 0
+    t := 5
+    rep i in -10..10 { s <- s + (i - t) % 4
+        t <- t * -1 }
+    ^ s + t
+}
+mem d() -> num {
+    z := 0
+    rep i in 0..3 { z <- z * -2 }
+    ^ z
+}
+mem e() -> num {
+    z := 7
+    rep i in 0..3 { z <- 0 * z - 0 }
+    ^ z
+}
+mem f() -> num {
+    s := 0.5
+    rep i in 0..4 { s <- s + i }
+    ^ s
+}
+mem h() -> num {
+    s := 0
+    rep i in 0.5..4.2 { s <- s + i }
+    ^ s
+}
+mem k() -> num {
+    s := 0
+    rep j in 0..5 {
+        rep i in 0..j { s <- s + i * j - (s % 3) }
+    }
+    ^ s
+}
+mem m() -> num {
+    s := 4503599627370000
+    rep i in 0..1000 { s <- s + i }
+    ^ s
+}
+mem p() -> num {
+    x := 2
+    y := 3
+    rep i in 0..30 { x <- (x * y + i) % 1000003
+        y <- y + x * (i + 1) - (y * 2) }
+    ^ x + y
+}
+say(a(1000), b(), c(), d(), e(), f(), h(), k(), m(), p())
+mem q() -> num {
+    s := 0
+    rep i in 0..5000 { s <- s + (i * 999983) % 4093 + (i * 7) % 4096 + (i * 3 - 9000) % 13 + i % 1 + (i * 131) % 5000 }
+    ^ s
+}
+say(q())
