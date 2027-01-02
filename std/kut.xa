@@ -673,7 +673,7 @@ mem kosh_at(xs, k: str) -> num {
         }
         ^ -1
     }
-    t := xs[0]
+    t := kut_tens(xs[0])
     m := len(t)
     j := kosh_h(k) % m
     rep true {
@@ -708,13 +708,16 @@ mem kosh_put(p, k: str, v) {
         on n >= 32 { ^ kut_mk(kosh_ix(xs, 0)) }
         ^ kut_mk(xs)
     }
-    m := len(xs[0])
-    on (n - 1) > m { ^ kut_mk(kosh_ix(xs, 1)) }
-    j := kosh_h(k) % m
-    rep xs[0][j] != 0 { j <- (j + 1) % m }
     # the index is taken out of the list first, so its change needs no copy
-    t := xs[0]
+    t := kut_tens(xs[0])
     xs[0] <- 0
+    m := len(t)
+    on (n - 1) > m {
+        xs[0] <- t
+        ^ kut_mk(kosh_ix(xs, 1))
+    }
+    j := kosh_h(k) % m
+    rep t[j] != 0 { j <- (j + 1) % m }
     t[j] <- n - 2
     xs[0] <- t
     ^ kut_mk(xs)
@@ -831,6 +834,11 @@ mem kut_kind(x) -> num {
     on c == 123 { ^ 6 }
     on t == "true" || t == "false" { ^ 2 }
     ^ 1
+}
+
+#: x (a tensor in a box) as a tensor (native builds open the box; here nothing changes)
+mem kut_tens(x) {
+    ^ x
 }
 
 #: x (a list) as a list of boxes (native builds open the box; here nothing changes)

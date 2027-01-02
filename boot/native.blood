@@ -354,7 +354,7 @@ pub fn kut_only(g: Gen, name: str) -> bool {
 
 // std/kut.xa words that native builds do themselves (their Xampl bodies are for xampl run)
 pub fn cast_word(nm: str) -> bool {
-    nm == "kut_raw" || nm == "kut_mk" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
+    nm == "kut_raw" || nm == "kut_mk" || nm == "kut_tens" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -4271,6 +4271,14 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             }
             box_as_list(mut g, "this", line)
             return TA + TL
+        },
+        "kut_tens" => {
+            // a box holding a tensor -> that tensor (one more owner, no copy; stops when it holds
+            // anything else): a kosh's index read as numbers where it lies
+            need_n(nargs, 1, name, line)?
+            let t = gen_expr(mut g, nd.kids[1])?
+            if t == TA { coerce(mut g, TA, TN + TL, "the index", line) }
+            return TN + TL
         },
         "kut_mk" => {
             need_n(nargs, 1, name, line)?
