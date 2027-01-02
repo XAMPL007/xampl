@@ -1,3 +1,5 @@
 # .gitattributes: store all text with LF line endings.
 * text=auto eol=lf
 *.png binary
+# the rival programs Xampl is measured against are not the project's own code
+tools/versus/** linguist-vendored
