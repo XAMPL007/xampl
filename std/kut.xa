@@ -1869,7 +1869,7 @@ mem w_div(a: u256, b: u256) -> u256 {
     on lb == 0 { dosh("division by zero") }
     k := kut_wblen(a) - lb
     on k < 0 { ^ kut_wnum(0) }
-    ^ kut_wdiv(a, b, kut_wshr(a, k + 1), k)
+    ^ kut_wdiv(a, b)
 }
 
 mem w_mod(a: u256, b: u256) -> u256 {
@@ -1877,7 +1877,7 @@ mem w_mod(a: u256, b: u256) -> u256 {
     on lb == 0 { dosh("division by zero") }
     k := kut_wblen(a) - lb
     on k < 0 { ^ a }
-    ^ kut_wmod(a, b, kut_wshr(a, k + 1), k)
+    ^ kut_wmod(a, b)
 }
 
 mem w_cmp(a: u256, b: u256) -> num {
@@ -1952,11 +1952,11 @@ mem kut_wblen(a: u256) -> num {
     ^ blen(a)
 }
 
-mem kut_wdiv(a: u256, b: u256, r0: u256, k: num) -> u256 {
+mem kut_wdiv(a: u256, b: u256) -> u256 {
     ^ a / b
 }
 
-mem kut_wmod(a: u256, b: u256, r0: u256, k: num) -> u256 {
+mem kut_wmod(a: u256, b: u256) -> u256 {
     ^ a % b
 }
 

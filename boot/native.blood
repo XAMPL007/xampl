@@ -202,6 +202,7 @@ pub struct Gen {
     m_index: u64,
     lt_hint: Map<str, u8>,
     l_lnew: u64,
+    l_wdiv: u64,
     l_clone: u64,
     l_uniq: u64,
     l_lpush: u64,
@@ -239,7 +240,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -460,6 +461,8 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
     g.l_lnew = new_label(mut g.a)
+    // made on first use (kut_wdiv/kut_wmod), after the memories; each pass starts without it
+    g.l_wdiv = 0
     g.l_clone = new_label(mut g.a)
     g.l_uniq = new_label(mut g.a)
     g.l_lpush = new_label(mut g.a)
@@ -540,6 +543,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         }
         if !more { break }
     }
+    if g.l_wdiv != 0 { emit_wdiv(mut g) }
     if g.w_boxed { fail err(0, "a u256 kept with values of other kinds (a mixed list, an untyped memory) is not native yet (use xampl run)") }
     g.a.data_len = g.g_next
     entry
@@ -2766,6 +2770,222 @@ pub fn w_new(mut g: Gen) -> i64 {
     sp
 }
 
+// [base + idx * sc + disp32] with REX.W (idx 99: none); pre before the REX (a mandatory prefix)
+pub fn mop(mut a: Asm, pre: Vec<u64>, op: Vec<u64>, reg: u64, base: u64, idx: u64, sc: u64, disp: i64) {
+    bs(mut a, pre)
+    let xi: u64 = if idx != 99 { (idx >> 3) & 1 } else { 0 }
+    b1(mut a, 0x48 | (((reg >> 3) & 1) << 2) | (xi << 1) | ((base >> 3) & 1))
+    bs(mut a, op)
+    if idx == 99 && (base & 7) != 4 {
+        b1(mut a, 0x80 | ((reg & 7) << 3) | (base & 7))
+    } else {
+        b1(mut a, 0x84 | ((reg & 7) << 3))
+        let ss: u64 = if sc == 8 { 3 } else if sc == 4 { 2 } else if sc == 2 { 1 } else { 0 }
+        b1(mut a, (ss << 6) | ((if idx == 99 { 4 } else { idx & 7 }) << 3) | (base & 7))
+    }
+    d32(mut a, disp)
+}
+
+// register to register with REX.W: op /r, reg field and rm field
+pub fn rr(mut a: Asm, pre: Vec<u64>, op: Vec<u64>, reg: u64, rm: u64) {
+    bs(mut a, pre)
+    b1(mut a, 0x48 | (((reg >> 3) & 1) << 2) | ((rm >> 3) & 1))
+    bs(mut a, op)
+    b1(mut a, 0xC0 | ((reg & 7) << 3) | (rm & 7))
+}
+
+// u256 long division by 64-bit words (the divisor has 2 or more): wdiv(a in rcx, m in rdx, quotient
+// block in r8, remainder block in r9), both blocks 0 on entry. The divisor's top bit is moved to the
+// top of its word (a moves the same, into 5 words); each quotient word is guessed from the top two
+// words over the divisor's top word, made smaller at most twice against the next word, then
+// q * divisor is taken off (added back once if it was one too many); the remainder moves back down.
+pub fn emit_wdiv(mut g: Gen) {
+    let ax: u64 = 0
+    let cx: u64 = 1
+    let dx: u64 = 2
+    let bx: u64 = 3
+    let bp: u64 = 5
+    let si: u64 = 6
+    let di: u64 = 7
+    let no: u64 = 99
+    let uu: i64 = -128
+    let vv: i64 = -168
+    let qp: i64 = -176
+    let rp: i64 = -184
+    let ss: i64 = -192
+    place(mut g.a, g.l_wdiv)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC])
+    d32(mut g.a, 0x98)
+    mop(mut g.a, [], [0x89], 8, bp, no, 1, qp)
+    mop(mut g.a, [], [0x89], 9, bp, no, 1, rp)
+    rr(mut g.a, [], [0x89], cx, si)
+    rr(mut g.a, [], [0x89], dx, di)
+    // n: the divisor's pieces (2..4) in r12
+    let l_n = new_label(mut g.a)
+    rr(mut g.a, [], [0xC7], 0, 12)
+    d32(mut g.a, 4)
+    mop(mut g.a, [], [0x83], 7, di, no, 1, 40)
+    b1(mut g.a, 0)
+    jcc(mut g.a, 5, l_n)
+    rr(mut g.a, [], [0xC7], 0, 12)
+    d32(mut g.a, 3)
+    mop(mut g.a, [], [0x83], 7, di, no, 1, 32)
+    b1(mut g.a, 0)
+    jcc(mut g.a, 5, l_n)
+    rr(mut g.a, [], [0xC7], 0, 12)
+    d32(mut g.a, 2)
+    place(mut g.a, l_n)
+    // s: leading zeros of the top piece (cl, kept at ss)
+    mop(mut g.a, [], [0x8B], ax, di, 12, 8, 8)
+    rr(mut g.a, [0xF3], [0x0F, 0xBD], cx, ax)
+    mop(mut g.a, [], [0x89], cx, bp, no, 1, ss)
+    // v = m << s, u = a << s (5 words)
+    for i in 0..4 {
+        mop(mut g.a, [], [0x8B], ax, di, no, 1, (16 + 8 * i).to_i64())
+        if i > 0 { mop(mut g.a, [], [0x8B], dx, di, no, 1, (8 + 8 * i).to_i64()) } else { bs(mut g.a, [0x31, 0xD2]) }
+        rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
+        mop(mut g.a, [], [0x89], ax, bp, no, 1, vv + (8 * i).to_i64())
+    }
+    bs(mut g.a, [0x31, 0xC0])
+    mop(mut g.a, [], [0x8B], dx, si, no, 1, 40)
+    rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
+    mop(mut g.a, [], [0x89], ax, bp, no, 1, uu + 32)
+    for k in 0..4 {
+        let i = 3 - k
+        mop(mut g.a, [], [0x8B], ax, si, no, 1, (16 + 8 * i).to_i64())
+        if i > 0 { mop(mut g.a, [], [0x8B], dx, si, no, 1, (8 + 8 * i).to_i64()) } else { bs(mut g.a, [0x31, 0xD2]) }
+        rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
+        mop(mut g.a, [], [0x89], ax, bp, no, 1, uu + (8 * i).to_i64())
+    }
+    // vt (r13) and vs (r14): the top two pieces of v
+    mop(mut g.a, [], [0x8B], 13, bp, 12, 8, vv - 8)
+    mop(mut g.a, [], [0x8B], 14, bp, 12, 8, vv - 16)
+    // j (r15) from 4 - n down to 0; rbx = j + n
+    rr(mut g.a, [], [0xC7], 0, 15)
+    d32(mut g.a, 4)
+    rr(mut g.a, [], [0x29], 12, 15)
+    let l_j = new_label(mut g.a)
+    place(mut g.a, l_j)
+    rr(mut g.a, [], [0x89], 15, bx)
+    rr(mut g.a, [], [0x01], 12, bx)
+    // the guess: qh in rsi, rh in rdi, r8 = 1 when rh no longer fits a word
+    let l_small = new_label(mut g.a)
+    let l_guessed = new_label(mut g.a)
+    mop(mut g.a, [], [0x8B], ax, bp, bx, 8, uu)
+    rr(mut g.a, [], [0x39], 13, ax)
+    jcc(mut g.a, 2, l_small)
+    rr(mut g.a, [], [0xC7], 0, si)
+    d32(mut g.a, -1)
+    mop(mut g.a, [], [0x8B], di, bp, bx, 8, uu - 8)
+    rr(mut g.a, [], [0xC7], 0, 8)
+    d32(mut g.a, 0)
+    rr(mut g.a, [], [0x01], 13, di)
+    bs(mut g.a, [0x49, 0x83, 0xD0, 0x00])
+    jmp(mut g.a, l_guessed)
+    place(mut g.a, l_small)
+    rr(mut g.a, [], [0x89], ax, dx)
+    mop(mut g.a, [], [0x8B], ax, bp, bx, 8, uu - 8)
+    rr(mut g.a, [], [0xF7], 6, 13)
+    rr(mut g.a, [], [0x89], ax, si)
+    rr(mut g.a, [], [0x89], dx, di)
+    rr(mut g.a, [], [0xC7], 0, 8)
+    d32(mut g.a, 0)
+    place(mut g.a, l_guessed)
+    // made smaller at most twice while qh * vs > (rh, u[j+n-2])
+    let l_corr = new_label(mut g.a)
+    let l_cdone = new_label(mut g.a)
+    let l_dec = new_label(mut g.a)
+    rr(mut g.a, [], [0xC7], 0, 9)
+    d32(mut g.a, 2)
+    place(mut g.a, l_corr)
+    rr(mut g.a, [], [0x85], 8, 8)
+    jcc(mut g.a, 5, l_cdone)
+    rr(mut g.a, [], [0x85], 9, 9)
+    jcc(mut g.a, 4, l_cdone)
+    rr(mut g.a, [], [0x89], si, ax)
+    rr(mut g.a, [], [0xF7], 4, 14)
+    rr(mut g.a, [], [0x39], di, dx)
+    jcc(mut g.a, 7, l_dec)
+    jcc(mut g.a, 2, l_cdone)
+    mop(mut g.a, [], [0x3B], ax, bp, bx, 8, uu - 16)
+    jcc(mut g.a, 6, l_cdone)
+    place(mut g.a, l_dec)
+    bs(mut g.a, [0x48, 0xFF, 0xCE])
+    rr(mut g.a, [], [0x01], 13, di)
+    bs(mut g.a, [0x49, 0x83, 0xD0, 0x00, 0x49, 0xFF, 0xC9])
+    jmp(mut g.a, l_corr)
+    place(mut g.a, l_cdone)
+    // u[j..j+n] -= qh * v: r10 the product's carry, r11 the borrow, r9 = i
+    rr(mut g.a, [], [0xC7], 0, 10)
+    d32(mut g.a, 0)
+    rr(mut g.a, [], [0xC7], 0, 11)
+    d32(mut g.a, 0)
+    rr(mut g.a, [], [0xC7], 0, 9)
+    d32(mut g.a, 0)
+    let l_ms = new_label(mut g.a)
+    place(mut g.a, l_ms)
+    rr(mut g.a, [], [0x89], si, ax)
+    mop(mut g.a, [], [0xF7], 4, bp, 9, 8, vv)
+    rr(mut g.a, [], [0x01], 10, ax)
+    bs(mut g.a, [0x48, 0x83, 0xD2, 0x00])
+    rr(mut g.a, [], [0x89], dx, 10)
+    rr(mut g.a, [], [0x89], 15, cx)
+    rr(mut g.a, [], [0x01], 9, cx)
+    mop(mut g.a, [], [0x8B], dx, bp, cx, 8, uu)
+    rr(mut g.a, [], [0x29], 11, dx)
+    rr(mut g.a, [], [0xC7], 0, 11)
+    d32(mut g.a, 0)
+    bs(mut g.a, [0x49, 0x83, 0xD3, 0x00])
+    rr(mut g.a, [], [0x29], ax, dx)
+    bs(mut g.a, [0x49, 0x83, 0xD3, 0x00])
+    mop(mut g.a, [], [0x89], dx, bp, cx, 8, uu)
+    bs(mut g.a, [0x49, 0xFF, 0xC1])
+    rr(mut g.a, [], [0x39], 12, 9)
+    jcc(mut g.a, 2, l_ms)
+    // the top word: u[j+n] -= borrow + carry; gone below 0 means one too many
+    mop(mut g.a, [], [0x8B], dx, bp, bx, 8, uu)
+    rr(mut g.a, [], [0x29], 11, dx)
+    rr(mut g.a, [], [0xC7], 0, 11)
+    d32(mut g.a, 0)
+    bs(mut g.a, [0x49, 0x83, 0xD3, 0x00])
+    rr(mut g.a, [], [0x29], 10, dx)
+    bs(mut g.a, [0x49, 0x83, 0xD3, 0x00])
+    mop(mut g.a, [], [0x89], dx, bp, bx, 8, uu)
+    let l_store = new_label(mut g.a)
+    rr(mut g.a, [], [0x85], 11, 11)
+    jcc(mut g.a, 4, l_store)
+    // add v back once (adc through the words: lea and dec keep the carry)
+    rr(mut g.a, [], [0xC7], 0, 9)
+    d32(mut g.a, 0)
+    rr(mut g.a, [], [0x89], 12, cx)
+    bs(mut g.a, [0xF8])
+    let l_ab = new_label(mut g.a)
+    place(mut g.a, l_ab)
+    bs(mut g.a, [0x4B, 0x8D, 0x14, 0x0F])
+    mop(mut g.a, [], [0x8B], ax, bp, 9, 8, vv)
+    mop(mut g.a, [], [0x11], ax, bp, dx, 8, uu)
+    bs(mut g.a, [0x4D, 0x8D, 0x49, 0x01, 0x48, 0xFF, 0xC9])
+    jcc(mut g.a, 5, l_ab)
+    mop(mut g.a, [], [0x83], 2, bp, bx, 8, uu)
+    b1(mut g.a, 0)
+    bs(mut g.a, [0x48, 0xFF, 0xCE])
+    place(mut g.a, l_store)
+    mop(mut g.a, [], [0x8B], ax, bp, no, 1, qp)
+    mop(mut g.a, [], [0x89], si, ax, 15, 8, 16)
+    bs(mut g.a, [0x49, 0xFF, 0xCF])
+    jcc(mut g.a, 9, l_j)
+    // the remainder: u moved back down by s
+    mop(mut g.a, [], [0x8B], cx, bp, no, 1, ss)
+    mop(mut g.a, [], [0x8B], 8, bp, no, 1, rp)
+    for i in 0..4 {
+        mop(mut g.a, [], [0x8B], ax, bp, no, 1, uu + (8 * i).to_i64())
+        mop(mut g.a, [], [0x8B], dx, bp, no, 1, uu + (8 * i + 8).to_i64())
+        rr(mut g.a, [], [0x0F, 0xAD], dx, ax)
+        mop(mut g.a, [], [0x89], ax, 8, no, 1, (16 + 8 * i).to_i64())
+    }
+    bs(mut g.a, [0x48, 0x8D, 0x65, 0xC8, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0x5D, 0xC3])
+}
+
 pub fn line_word(line: u64) -> i64 {
     let c = std.num.min(col_of(line), 2047)
     (std.num.min(line_of(line), 1048575) | (c << 20)).to_i64()
@@ -4504,10 +4724,8 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         },
         "kut_wdiv" | "kut_wmod" => {
             // a / m or a % m (m not 0, std/kut.xa checked): by one 64-bit divisor with div from the
-            // top piece down; else shift and subtract from quotient bit k down, the remainder (in
-            // r8..r11) starting as r0 = a >> (k + 1) (std/kut.xa gives k = blen(a) - blen(m), so only
-            // the bits that can subtract are stepped)
-            need_n(nargs, 4, name, line)?
+            // top piece down; else by words (emit_wdiv)
+            need_n(nargs, 2, name, line)?
             let t0 = gen_expr(mut g, nd.kids[1])?
             want(g, t0, TW, "$name's value", line)?
             let sa = new_slot(mut g)
@@ -4516,14 +4734,6 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             want(g, t1, TW, "$name's divisor", line)?
             let sm = new_slot(mut g)
             movsd_store(mut g.a, 0, sm)
-            let t2 = gen_expr(mut g, nd.kids[3])?
-            want(g, t2, TW, "$name's start", line)?
-            let sr0 = new_slot(mut g)
-            movsd_store(mut g.a, 0, sr0)
-            let t3 = gen_expr(mut g, nd.kids[4])?
-            want(g, t3, TN, "$name's top bit", line)?
-            let sk = new_slot(mut g)
-            movsd_store(mut g.a, 0, sk)
             let sp = w_new(mut g)
             let div = name == "kut_wdiv"
             let l_slow = new_label(mut g.a)
@@ -4543,40 +4753,19 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             if !div { bs(mut g.a, [0x49, 0x89, 0x51, 0x10]) }
             jmp(mut g.a, l_done)
             place(mut g.a, l_slow)
-            let l_loop = new_label(mut g.a)
-            let l_keep = new_label(mut g.a)
-            let l_next = new_label(mut g.a)
-            // the divisor in r12..r15, a in rsi, the result in rdi (saved around the loop: it calls nothing)
-            bs(mut g.a, [0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x56, 0x57])
+            // two or more pieces of divisor: the long division by words (emit_wdiv), the quotient
+            // into sp and the remainder into a second block, the one not asked for let go
+            let so = w_new(mut g)
+            if g.l_wdiv == 0 { g.l_wdiv = new_label(mut g.a) }
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
             rbp_op(mut g.a, [0x48, 0x8B], 2, sm)
-            bs(mut g.a, [0x4C, 0x8B, 0x62, 0x10, 0x4C, 0x8B, 0x6A, 0x18, 0x4C, 0x8B, 0x72, 0x20, 0x4C, 0x8B, 0x7A, 0x28])
-            rbp_op(mut g.a, [0x48, 0x8B], 6, sa)
-            rbp_op(mut g.a, [0x48, 0x8B], 7, sp)
-            rbp_op(mut g.a, [0x48, 0x8B], 2, sr0)
-            bs(mut g.a, [0x4C, 0x8B, 0x42, 0x10, 0x4C, 0x8B, 0x4A, 0x18, 0x4C, 0x8B, 0x52, 0x20, 0x4C, 0x8B, 0x5A, 0x28])
-            movsd_load(mut g.a, 0, sk)
-            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8])
-            place(mut g.a, l_loop)
-            bs(mut g.a, [0x31, 0xC0, 0x49, 0x0F, 0xBA, 0xE3, 0x3F, 0x0F, 0x92, 0xC0,
-                         0x4D, 0x0F, 0xA4, 0xD3, 0x01, 0x4D, 0x0F, 0xA4, 0xCA, 0x01, 0x4D, 0x0F, 0xA4, 0xC1, 0x01, 0x49, 0xD1, 0xE0,
-                         0x48, 0x0F, 0xA3, 0x4E, 0x10, 0x49, 0x83, 0xD0, 0x00,
-                         0x4D, 0x29, 0xE0, 0x4D, 0x19, 0xE9, 0x4D, 0x19, 0xF2, 0x4D, 0x19, 0xFB])
-            jcc(mut g.a, 3, l_keep)
-            bs(mut g.a, [0x84, 0xC0])
-            jcc(mut g.a, 5, l_keep)
-            bs(mut g.a, [0x4D, 0x01, 0xE0, 0x4D, 0x11, 0xE9, 0x4D, 0x11, 0xF2, 0x4D, 0x11, 0xFB])
-            jmp(mut g.a, l_next)
-            place(mut g.a, l_keep)
-            bs(mut g.a, [0x48, 0x0F, 0xAB, 0x4F, 0x10])
-            place(mut g.a, l_next)
-            bs(mut g.a, [0x48, 0xFF, 0xC9])
-            jcc(mut g.a, 9, l_loop)
-            if !div { bs(mut g.a, [0x4C, 0x89, 0x47, 0x10, 0x4C, 0x89, 0x4F, 0x18, 0x4C, 0x89, 0x57, 0x20, 0x4C, 0x89, 0x5F, 0x28]) }
-            bs(mut g.a, [0x5F, 0x5E, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C])
+            rbp_op(mut g.a, [0x4C, 0x8B], 0, if div { sp } else { so })
+            rbp_op(mut g.a, [0x4C, 0x8B], 1, if div { so } else { sp })
+            call_label(mut g.a, g.l_wdiv)
+            drop_slot(mut g, TW, so)
             place(mut g.a, l_done)
             drop_slot(mut g, TW, sa)
             drop_slot(mut g, TW, sm)
-            drop_slot(mut g, TW, sr0)
             movsd_load(mut g.a, 0, sp)
             return TW
         },
