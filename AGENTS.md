@@ -140,7 +140,7 @@ area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text
 ```
 Cases, guards, sut and roles are native too (a role value that must be worked out out of order, or roles for a memory with cases, still needs `xampl run`).
-Words not native yet (a build stops with X0500, use `xampl run`): the u256 words (`u256 band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`), the kot words (`kot join meet both none`), `quant rasa mudra`.
+Words not native yet (a build stops with X0500, use `xampl run`): the u256 words (`u256 band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`), the kot words (`kot join meet both none`), `quant rasa`.
 
 ## Built-in memories
 
@@ -157,7 +157,7 @@ Words not native yet (a build stops with X0500, use `xampl run`): the u256 words
 | u256 | `u256(x)` from num or text (decimal, `0x`, `0b`), `band bor bxor shl shr gcd inv ncr` (2 values), `bnot ones tz blen pnext hex idx` (1 value), `mulmod powmod kut pat` (3 values) |
 | 32-bit words | `and32 or32 xor32 shl32 shr32 rotr32` (2 values), `not32` (1): on plain whole numbers taken mod 2^32, answers 0..2^32-1 (hashes, checksums) |
 | kot | `kot(x)`, `join(a, b)`, `meet(a, b)`, constants `both none` |
-| Text | `json(v) unjson(t) low(t) mudra(t)` (escapes `\n \t \r \0`), `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t) ank(t, i)` (`cut` never splits a letter; `ank` is the byte at i, -1 outside) |
+| Text | `json(v) unjson(t) low(t)` (escapes `\n \t \r \0`), `mudra(v)` (the 64-bit FNV-1a fingerprint of v's text, 16 hex digits), `split(t, sep) lines(t) trim(t) find(t, s) cut(t, a, b) starts(t, p) ends(t, p) val(t) ank(t, i)` (`cut` never splits a letter; `ank` is the byte at i, -1 outside) |
 | Kosh | `{x: 1}`, `p.x`, `p["k"]`, `keys(p) has(p, k) drop(p, k) len`, `rep k in p {}` (keys in first-set order) |
 | Kinds | `kind(x)` the kind as text, in the words stops use: `nil num bool str list tensor kosh u256 kot fn` (`[]` and lists of numbers are tensors; a push of anything else makes a list) |
 | Lists | `["a", 1]` any values; `push(xs, v) jod(a, b) sort(xs) glue(xs, sep) len xs[i] in` (`jod`, जोड़ join: the items of a then of b, a new list; `+` on lists is tensor math, not joining), `rep x in xs {}`; `seed(n) rand(n)` (repeatable, for tests), `guptbytes(n)` n bytes 0..255 from the system's secure random source (for keys and secrets; native too, by rand_s) |

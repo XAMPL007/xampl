@@ -1,0 +1,17 @@
+# 142: mudra(v), the 64-bit FNV-1a fingerprint of v's text (written in Xampl in std/kut.xa for native
+# builds, four 16-bit parts): texts with escapes and other scripts, numbers, lists, koshes, a long text
+#! native
+#! out 72d83aea8af4dd81 697114a9bf369fb5 cbf29ce484222325 98021d90d0c72249
+#! out 07f89407b4ba0c0a b7e4128e27d56415 5b5c98ef514dbfa5 2146ba19257dc6ac 2a07c6fe1e2b3135 4298c53cd7016a62
+#! out 60741fff3acb5866 5690
+#! out 0 2000
+say(mudra("a\nb\tc\rd"), mudra("q\"x\\y"), mudra(""), mudra("नमः ñ 😀"))
+say(mudra(12), mudra(-0.5), mudra(true), mudra(nil), mudra([1, "a"]), mudra({k: [2]}))
+big := ""
+rep i in 0..3000 { big <- big + str(i % 97) }
+say(mudra(big), len(big))
+seen := {}
+dup := 0
+rep i in 0..2000 { h := mudra("key" + i)
+    on has(seen, h) { dup <- dup + 1 } el { seen[h] <- 1 } }
+say(dup, len(keys(seen)))
