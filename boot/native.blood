@@ -6178,6 +6178,11 @@ pub fn num_kind(g: Gen, n: u64) -> bool {
         let bn = g.nodes[nd.kids[0]].clone()
         return bn.kind == "var" && kind_of_var(g, bn.text) == TL + TN && num_kind(g, nd.kids[1])
     }
+    // len(x) is always a number (or a stop), so len(t) == 0 tests the flags with no 1 / 0 made
+    if nd.kind == "call" && nd.kids.len() == 2 {
+        let f = g.nodes[nd.kids[0]].clone()
+        return f.kind == "var" && f.text == "len" && !g.fn_node.contains("len") && lookup_local(g, "len").2 == NONE
+    }
     false
 }
 

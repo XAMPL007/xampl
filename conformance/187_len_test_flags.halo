@@ -1,0 +1,23 @@
+# 187: len(x) in a test jumps from the flags (no 1 / 0 made): every kind, && and rep, the stop on nil
+#! native
+#! stop X0300
+#! out = empty small big empty small big big
+#! out = yes
+#! out = xyz!!!
+#! out = three
+#! out = no keys
+mem k(v) -> str {
+    on len(v) == 0 { ^ "empty" }
+    on len(v) > 2 { ^ "big" }
+    ^ "small"
+}
+say("=", k([]), k([1]), k("abc"), k(""), k({a: 1}), k([1, [2], "x"]), k("héé"))
+t := "xyz"
+on len(t) == 3 && len([1, 2]) < 3 { say("= yes") }
+rep len(t) < 6 { t <- t + "!" }
+say("=", t)
+xs := [1, 2, 3]
+on len(xs) != 3 { say("= no") } el { say("= three") }
+m := {}
+on len(keys(m)) == 0 { say("= no keys") }
+say("=", k(nil))
