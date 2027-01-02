@@ -1375,6 +1375,7 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std
                     if oc == 1 { return Val.Num(x + y) }
                     if oc == 2 { return Val.Num(x - y) }
                     if oc == 3 { return Val.Num(x * y) }
+                    if oc == 5 && y != 0.0 { return Val.Num(x - y * floor(x / y)) }
                     return Val.Num(arith(op_name(oc), x, y, line)?)
                 }
             }

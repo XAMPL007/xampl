@@ -41,6 +41,7 @@ pub const G_LGET: u64 = 24   // a <- list b at index slot c (gives up unless a w
 pub const G_LSET: u64 = 25   // list a at index slot b <- slot c
 pub const G_LLEN: u64 = 26   // a <- len(list b)
 pub const G_LPUSH: u64 = 27  // slot c pushed onto list a
+pub const G_MODK: u64 = 28   // a <- b % consts[c] (a written number, not 0)
 
 pub struct Gk {
     code: Vec<u64>,
@@ -226,9 +227,7 @@ pub fn gc_stmt(mut e: Env, mut c: Gc, n: u64) {
         c.slots.push(iv)
         gc_stmt(mut e, mut c, e.nodes[n].kids[2])
         let one = gc_const(mut c, 1.0)
-        let t = gc_alloc(mut c)
-        gc_emit(mut c, G_CONST, t, one, 0)
-        gc_emit(mut c, G_ADD, cnt, cnt, t)
+        gc_emit(mut c, G_ADDK, cnt, cnt, one)
         gc_emit(mut c, G_JMP, 0, 0, top)
         c.code[jx + 3] = c.code.len()
         c.names.truncate(mark)
@@ -363,10 +362,10 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
         let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
         // x - 1: the written number goes in the step itself
         let rk = e.nodes[n].kids[1]
-        if (o == G_ADD || o == G_SUB || o == G_MUL) && e.nodes[rk].kind == "num" {
+        if (o == G_ADD || o == G_SUB || o == G_MUL || (o == G_MOD && e.nodes[rk].num != 0.0)) && e.nodes[rk].kind == "num" {
             let ki = gc_const(mut c, e.nodes[rk].num)
             let r = gc_alloc(mut c)
-            gc_emit(mut c, if o == G_ADD { G_ADDK } else if o == G_SUB { G_SUBK } else { G_MULK }, r, a, ki)
+            gc_emit(mut c, if o == G_ADD { G_ADDK } else if o == G_SUB { G_SUBK } else if o == G_MUL { G_MULK } else { G_MODK }, r, a, ki)
             return r
         }
         let b = gc_expr(mut e, mut c, rk)
@@ -481,96 +480,112 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
         let b = e.gcodes[ci].code[pc + 2]
         let d = e.gcodes[ci].code[pc + 3]
         pc += 4
-        if op == G_SUBK { e.gstack[base + a] = e.gstack[base + b] - e.gcodes[ci].consts[d]; continue }
-        if op == G_ADD { e.gstack[base + a] = e.gstack[base + b] + e.gstack[base + d]; continue }
-        if op == G_ADDK { e.gstack[base + a] = e.gstack[base + b] + e.gcodes[ci].consts[d]; continue }
-        if op == G_SUB { e.gstack[base + a] = e.gstack[base + b] - e.gstack[base + d]; continue }
-        if op == G_CONST { e.gstack[base + a] = e.gcodes[ci].consts[b]; continue }
-        if op == G_MOV { e.gstack[base + a] = e.gstack[base + b]; continue }
-        if op == G_JLT { if !(e.gstack[base + a] < e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JMP {
-            if d == 0xFFFFFFFF { return (0.0, false) }
-            pc = d
-            continue
-        }
-        if op == G_MULK { e.gstack[base + a] = e.gstack[base + b] * e.gcodes[ci].consts[d]; continue }
-        if op == G_MUL { e.gstack[base + a] = e.gstack[base + b] * e.gstack[base + d]; continue }
-        if op == G_RET { return (e.gstack[base + a], true) }
-        if op == G_CALL {
-            let g = e.gcodes[ci].callees[b]
-            // (compiled already: straight in, no lookups)
-            let gi = e.gidx[g]
-            let (v, ok) = if gi < NO - 1 { gk_exec(mut e, gi, base + a, depth + 1) } else { gk_run(mut e, g, base + a, depth + 1) }
-            if !ok { return (0.0, false) }
-            e.gstack[base + a] = v
-            continue
-        }
-        if op == G_JLE { if !(e.gstack[base + a] <= e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JGT { if !(e.gstack[base + a] > e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JGE { if !(e.gstack[base + a] >= e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JEQ { if !(e.gstack[base + a] == e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JNE { if !(e.gstack[base + a] != e.gstack[base + b]) { pc = d }; continue }
-        if op == G_JZ { if e.gstack[base + a] == 0.0 { pc = d }; continue }
-        if op == G_NEG { e.gstack[base + a] = 0.0 - e.gstack[base + b]; continue }
-        if op == G_DIV || op == G_MOD {
-            let x = e.gstack[base + b]
-            let y = e.gstack[base + d]
-            let r = try arith(if op == G_DIV { "/" } else { "%" }, x, y, 0)
-            match r {
-                .Ok(v) => e.gstack[base + a] = v,
-                .Err(_) => return (0.0, false),
-            }
-            continue
-        }
-        if op == G_GLOB {
-            if e.gcodes[ci].gseen.len() > b && e.gcodes[ci].gseen[b] == e.grun {
-                e.gstack[base + a] = e.gcodes[ci].gval[b]
+        match op {
+            22 => { e.gstack[base + a] = e.gstack[base + b] - e.gcodes[ci].consts[d]; continue },
+            2 => { e.gstack[base + a] = e.gstack[base + b] + e.gstack[base + d]; continue },
+            21 => { e.gstack[base + a] = e.gstack[base + b] + e.gcodes[ci].consts[d]; continue },
+            3 => { e.gstack[base + a] = e.gstack[base + b] - e.gstack[base + d]; continue },
+            0 => { e.gstack[base + a] = e.gcodes[ci].consts[b]; continue },
+            1 => { e.gstack[base + a] = e.gstack[base + b]; continue },
+            8 => { if !(e.gstack[base + a] < e.gstack[base + b]) { pc = d }; continue },
+            15 => {
+                if d == 0xFFFFFFFF { return (0.0, false) }
+                pc = d
                 continue
-            }
-            let nm = e.gcodes[ci].gnames[b].clone()
-            let gv: Option<Val> = e.glob.lookup(nm)
-            if gv is .Some(v) {
-                if v is .Num(x) {
-                    e.gstack[base + a] = x
-                    while e.gcodes[ci].gseen.len() <= b {
-                        e.gcodes[ci].gseen.push(0)
-                        e.gcodes[ci].gval.push(0.0)
-                    }
-                    e.gcodes[ci].gseen[b] = e.grun
-                    e.gcodes[ci].gval[b] = x
+            },
+            23 => { e.gstack[base + a] = e.gstack[base + b] * e.gcodes[ci].consts[d]; continue },
+            4 => { e.gstack[base + a] = e.gstack[base + b] * e.gstack[base + d]; continue },
+            18 => { return (e.gstack[base + a], true) },
+            17 => {
+                let g = e.gcodes[ci].callees[b]
+                // (compiled already: straight in, no lookups)
+                let gi = e.gidx[g]
+                let (v, ok) = if gi < NO - 1 { gk_exec(mut e, gi, base + a, depth + 1) } else { gk_run(mut e, g, base + a, depth + 1) }
+                if !ok { return (0.0, false) }
+                e.gstack[base + a] = v
+                continue
+            },
+            9 => { if !(e.gstack[base + a] <= e.gstack[base + b]) { pc = d }; continue },
+            10 => { if !(e.gstack[base + a] > e.gstack[base + b]) { pc = d }; continue },
+            11 => { if !(e.gstack[base + a] >= e.gstack[base + b]) { pc = d }; continue },
+            12 => { if !(e.gstack[base + a] == e.gstack[base + b]) { pc = d }; continue },
+            13 => { if !(e.gstack[base + a] != e.gstack[base + b]) { pc = d }; continue },
+            14 => { if e.gstack[base + a] == 0.0 { pc = d }; continue },
+            7 => { e.gstack[base + a] = 0.0 - e.gstack[base + b]; continue },
+            28 => {
+                let y = e.gcodes[ci].consts[d]
+                let x = e.gstack[base + b]
+                e.gstack[base + a] = x - y * floor(x / y)
+                continue
+            },
+            6 => {
+                // as arith's %: a - b * floor(a / b); by zero the tree walker says it
+                let y = e.gstack[base + d]
+                if y == 0.0 { return (0.0, false) }
+                let x = e.gstack[base + b]
+                e.gstack[base + a] = x - y * floor(x / y)
+                continue
+            },
+            5 => {
+                let x = e.gstack[base + b]
+                let y = e.gstack[base + d]
+                let r = try arith(if op == G_DIV { "/" } else { "%" }, x, y, 0)
+                match r {
+                    .Ok(v) => e.gstack[base + a] = v,
+                    .Err(_) => return (0.0, false),
+                }
+                continue
+            },
+            16 => {
+                if e.gcodes[ci].gseen.len() > b && e.gcodes[ci].gseen[b] == e.grun {
+                    e.gstack[base + a] = e.gcodes[ci].gval[b]
                     continue
                 }
-            }
-            return (0.0, false)
+                let nm = e.gcodes[ci].gnames[b].clone()
+                let gv: Option<Val> = e.glob.lookup(nm)
+                if gv is .Some(v) {
+                    if v is .Num(x) {
+                        e.gstack[base + a] = x
+                        while e.gcodes[ci].gseen.len() <= b {
+                            e.gcodes[ci].gseen.push(0)
+                            e.gcodes[ci].gval.push(0.0)
+                        }
+                        e.gcodes[ci].gseen[b] = e.grun
+                        e.gcodes[ci].gval[b] = x
+                        continue
+                    }
+                }
+                return (0.0, false)
+            },
+            24 => {
+                let x = e.gstack[base + d]
+                let iu = x.to_u64()
+                if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[b].len() { return (0.0, false) }
+                e.gstack[base + a] = e.glists[b][iu]
+                continue
+            },
+            25 => {
+                let x = e.gstack[base + b]
+                let iu = x.to_u64()
+                if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[a].len() { return (0.0, false) }
+                e.glists[a][iu] = e.gstack[base + d]
+                e.gldirty[a] = true
+                e.glset[a] = true
+                continue
+            },
+            26 => { e.gstack[base + a] = e.glists[b].len().to_f64(); continue },
+            27 => {
+                e.glists[a].push(e.gstack[base + d])
+                e.gldirty[a] = true
+                continue
+            },
+            19 => {
+                turns += 1
+                if turns > 100_000_000 { return (0.0, false) }
+                continue
+            },
+            _ => return (0.0, false),
         }
-        if op == G_LGET {
-            let x = e.gstack[base + d]
-            let iu = x.to_u64()
-            if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[b].len() { return (0.0, false) }
-            e.gstack[base + a] = e.glists[b][iu]
-            continue
-        }
-        if op == G_LSET {
-            let x = e.gstack[base + b]
-            let iu = x.to_u64()
-            if !(x >= 0.0) || iu.to_f64() != x || iu >= e.glists[a].len() { return (0.0, false) }
-            e.glists[a][iu] = e.gstack[base + d]
-            e.gldirty[a] = true
-            e.glset[a] = true
-            continue
-        }
-        if op == G_LLEN { e.gstack[base + a] = e.glists[b].len().to_f64(); continue }
-        if op == G_LPUSH {
-            e.glists[a].push(e.gstack[base + d])
-            e.gldirty[a] = true
-            continue
-        }
-        if op == G_LOOP {
-            turns += 1
-            if turns > 100_000_000 { return (0.0, false) }
-            continue
-        }
-        return (0.0, false)
     }
 }
 
