@@ -227,6 +227,7 @@ pub struct Gen {
     l_free: u64,
     l_realloc: u64,
     l_msize: u64,
+    l_catn: u64,
     d_heap: u64,
     l_cut: u64,
     l_app: u64,
@@ -259,7 +260,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -492,6 +493,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_free = new_label(mut g.a)
     g.l_realloc = new_label(mut g.a)
     g.l_msize = new_label(mut g.a)
+    g.l_catn = new_label(mut g.a)
     // Kosha: the heads of the small-block lists (10 sizes of 16 bytes), made once
     if g.d_heap == 0 {
         g.d_heap = g.g_next
@@ -940,6 +942,95 @@ pub fn acc_int(mut g: Gen, li: u64, checked: bool, a: f64, b: f64, koff: u64, le
     jmp(mut g.a, l_epi)
 }
 
+// kosh_at in registers: the place of key (text in slot sk) in the pairs (list in slot sx), or -1,
+// in rax; keys are boxes of text compared by their bytes
+pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
+    let s_t = new_slot(mut g)
+    let s_m = new_slot(mut g)
+    let s_j = new_slot(mut g)
+    let s_q = new_slot(mut g)
+    g.max_out = std.num.max(g.max_out, 32)
+    let l_lin = new_label(mut g.a)
+    let l_probe = new_label(mut g.a)
+    let l_next = new_label(mut g.a)
+    let l_found = new_label(mut g.a)
+    let l_none = new_label(mut g.a)
+    let l_ltop = new_label(mut g.a)
+    let l_lnext = new_label(mut g.a)
+    // n odd: the index (a box holding a number list) at item 0
+    rbp_op(mut g.a, [0x48, 0x8B], 0, sx)
+    bs(mut g.a, [0x48, 0x8B, 0x08, 0xF6, 0xC1, 0x01])
+    jcc(mut g.a, 4, l_lin)
+    bs(mut g.a, [0x48, 0x8B, 0x50, 0x10, 0x48, 0x8B, 0x52, 0x08])
+    rbp_op(mut g.a, [0x48, 0x89], 2, s_t)
+    bs(mut g.a, [0x48, 0x8B, 0x0A])
+    rbp_op(mut g.a, [0x48, 0x89], 1, s_m)
+    khash_code(mut g, sk)
+    // j = h % m (m a power of two)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
+    bs(mut g.a, [0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
+    place(mut g.a, l_probe)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, s_t)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, s_j)
+    // q = t[j]: movsd xmm0, [rdx + rcx*8 + 16]; cvttsd2si rax, xmm0
+    bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xCA, 0x10, 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 4, l_none)
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
+    bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
+    jcc(mut g.a, 5, l_next)
+    bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
+    call_imp(mut g.a, I_STRCMP)
+    bs(mut g.a, [0x85, 0xC0])
+    jcc(mut g.a, 4, l_found)
+    place(mut g.a, l_next)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, s_j)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
+    bs(mut g.a, [0x48, 0xFF, 0xC0, 0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
+    jmp(mut g.a, l_probe)
+    // n even: each key in turn
+    place(mut g.a, l_lin)
+    bs(mut g.a, [0x31, 0xC0])
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+    place(mut g.a, l_ltop)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
+    bs(mut g.a, [0x48, 0x3B, 0x02])
+    jcc(mut g.a, 3, l_none)
+    bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
+    jcc(mut g.a, 5, l_lnext)
+    bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
+    call_imp(mut g.a, I_STRCMP)
+    bs(mut g.a, [0x85, 0xC0])
+    jcc(mut g.a, 4, l_found)
+    place(mut g.a, l_lnext)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
+    bs(mut g.a, [0x48, 0x83, 0xC0, 0x02])
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
+    jmp(mut g.a, l_ltop)
+    place(mut g.a, l_found)
+    rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
+    let l_end = new_label(mut g.a)
+    jmp(mut g.a, l_end)
+    place(mut g.a, l_none)
+    bs(mut g.a, [0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF])
+    place(mut g.a, l_end)
+}
+
+// uniq (address of a list in rcx -> rax) with its common case here: a list owned once is used as
+// it is, no call; a shared one is copied by uniq
+pub fn uniq_inline(mut g: Gen) {
+    let l_ok = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x83, 0x78, 0xF0, 0x01])
+    jcc(mut g.a, 4, l_ok)
+    call_label(mut g.a, g.l_uniq)
+    place(mut g.a, l_ok)
+}
+
 // std/kut.xa kosh_h on the text in slot st, in registers: h = h * 33 + byte from 5381, brought down
 // % 16777213 once past 2^46, % 16777213 at the end (whole numbers below 2^53: the same as xampl
 // run's); the answer in rax
@@ -1348,6 +1439,57 @@ pub fn emit_rc_helpers(mut g: Gen) {
     bs(mut g.a, [0x48, 0xC7, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x40, 0x08, 0x00, 0x00, 0x00, 0x00,
                  0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
     emit_kosha(mut g)
+    emit_catn(mut g)
+}
+
+// catn(text in rcx, whole number in rdx, |n| < 10^15) -> rax: a new text, the text then the number's
+// digits (as num_to_str writes them), made at once: no text for the number on its own
+pub fn emit_catn(mut g: Gen) {
+    place(mut g.a, g.l_catn)
+    let l_pos = new_label(mut g.a)
+    let l_dig = new_label(mut g.a)
+    let l_nos = new_label(mut g.a)
+    let l_c1 = new_label(mut g.a)
+    let l_c1d = new_label(mut g.a)
+    let l_c2 = new_label(mut g.a)
+    let l_c2d = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x89, 0x4D, 0xF8,
+                 0x48, 0x89, 0xD0, 0x45, 0x31, 0xC9, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 9, l_pos)
+    bs(mut g.a, [0x41, 0xB9, 0x01, 0, 0, 0, 0x48, 0xF7, 0xD8])
+    place(mut g.a, l_pos)
+    // digits backwards from rbp-64
+    bs(mut g.a, [0x4C, 0x8D, 0x55, 0xC0, 0x41, 0xBB, 0x0A, 0, 0, 0])
+    place(mut g.a, l_dig)
+    bs(mut g.a, [0x31, 0xD2, 0x49, 0xF7, 0xF3, 0x80, 0xC2, 0x30, 0x49, 0xFF, 0xCA, 0x41, 0x88, 0x12, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 5, l_dig)
+    bs(mut g.a, [0x45, 0x85, 0xC9])
+    jcc(mut g.a, 4, l_nos)
+    bs(mut g.a, [0x49, 0xFF, 0xCA, 0x41, 0xC6, 0x02, 0x2D])
+    place(mut g.a, l_nos)
+    // [rbp-16] = first digit, [rbp-24] = digit count, [rbp-32] = the text's length
+    bs(mut g.a, [0x4C, 0x89, 0x55, 0xF0, 0x48, 0x8D, 0x45, 0xC0, 0x4C, 0x29, 0xD0, 0x48, 0x89, 0x45, 0xE8,
+                 0x48, 0x8B, 0x4D, 0xF8])
+    call_label(mut g.a, g.l_tlen)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE0, 0x48, 0x89, 0xC1, 0x48, 0x03, 0x4D, 0xE8, 0x48, 0xFF, 0xC1])
+    call_label(mut g.a, g.l_new)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xD8, 0x48, 0x8B, 0x55, 0xF8, 0x31, 0xC9])
+    place(mut g.a, l_c1)
+    bs(mut g.a, [0x48, 0x3B, 0x4D, 0xE0])
+    jcc(mut g.a, 3, l_c1d)
+    bs(mut g.a, [0x44, 0x8A, 0x04, 0x0A, 0x44, 0x88, 0x04, 0x08, 0x48, 0xFF, 0xC1])
+    jmp(mut g.a, l_c1)
+    place(mut g.a, l_c1d)
+    bs(mut g.a, [0x4C, 0x8D, 0x0C, 0x08, 0x48, 0x8B, 0x55, 0xF0, 0x31, 0xC9])
+    place(mut g.a, l_c2)
+    bs(mut g.a, [0x48, 0x3B, 0x4D, 0xE8])
+    jcc(mut g.a, 3, l_c2d)
+    bs(mut g.a, [0x44, 0x8A, 0x04, 0x0A, 0x45, 0x88, 0x04, 0x09, 0x48, 0xFF, 0xC1])
+    jmp(mut g.a, l_c2)
+    place(mut g.a, l_c2d)
+    // the closing 0 and the length word ((len + 1) * 4, so it is never counted again)
+    bs(mut g.a, [0x41, 0xC6, 0x04, 0x09, 0x00, 0x48, 0x8B, 0x4D, 0xE0, 0x48, 0x03, 0x4D, 0xE8,
+                 0x48, 0x8D, 0x0C, 0x8D, 0x04, 0, 0, 0, 0x48, 0x89, 0x48, 0xF8, 0xC9, 0xC3])
 }
 
 // Kosha (the store): the program's own small-block keeper in front of the C runtime's malloc. A
@@ -4616,6 +4758,29 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         }
     }
     // text joins: either side is text
+    let l_jdone = new_label(mut g.a)
+    let jfast = op == "+" && ta == TS && tb == TN
+    if jfast {
+        let sjr = new_slot(mut g)
+        // text + a whole number below 10^15: one new text (catn), no text for the number
+        let l_slow = new_label(mut g.a)
+        bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+        jcc(mut g.a, 0xA, l_slow)
+        jcc(mut g.a, 5, l_slow)
+        bs(mut g.a, [0x49, 0xB8])
+        let lim: i64 = 999999999999999
+        for q in 0..8 { b1(mut g.a, ((lim >> (8 * q).to_i64()) & 255).to_u64()) }
+        bs(mut g.a, [0x49, 0x89, 0xC1, 0x4D, 0x01, 0xC1, 0x4D, 0x89, 0xC2, 0x4D, 0x01, 0xC2, 0x4D, 0x39, 0xD1])
+        jcc(mut g.a, 7, l_slow)
+        bs(mut g.a, [0x48, 0x89, 0xC2])
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+        call_label(mut g.a, g.l_catn)
+        rbp_op(mut g.a, [0x48, 0x89], 0, sjr)
+        drop_slot(mut g, TS, sa)
+        movsd_load(mut g.a, 0, sjr)
+        jmp(mut g.a, l_jdone)
+        place(mut g.a, l_slow)
+    }
     if op == "+" && (ta == TS || tb == TS) {
         to_text(mut g, tb)
         let sb = new_slot(mut g)
@@ -4629,6 +4794,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         call_label(mut g.a, g.l_cat)
         drop_slot(mut g, TS, sa)
         drop_slot(mut g, TS, sb)
+        place(mut g.a, l_jdone)
         return TS
     }
     // tensor math: number lists with numbers or with number lists of one size (std/kut.xa)
@@ -5183,79 +5349,15 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             want(g, t1, TS, "kut_kat's key", line)?
             let sk = new_slot(mut g)
             movsd_store(mut g.a, 0, sk)
-            let s_t = new_slot(mut g)
-            let s_m = new_slot(mut g)
-            let s_j = new_slot(mut g)
-            let s_q = new_slot(mut g)
             let sr = new_slot(mut g)
-            g.max_out = std.num.max(g.max_out, 32)
-            let l_lin = new_label(mut g.a)
-            let l_probe = new_label(mut g.a)
-            let l_next = new_label(mut g.a)
-            let l_found = new_label(mut g.a)
-            let l_none = new_label(mut g.a)
+            let l_neg = new_label(mut g.a)
             let l_out = new_label(mut g.a)
-            let l_ltop = new_label(mut g.a)
-            let l_lnext = new_label(mut g.a)
-            // n odd: the index (a box holding a number list) at item 0
-            rbp_op(mut g.a, [0x48, 0x8B], 0, sx)
-            bs(mut g.a, [0x48, 0x8B, 0x08, 0xF6, 0xC1, 0x01])
-            jcc(mut g.a, 4, l_lin)
-            bs(mut g.a, [0x48, 0x8B, 0x50, 0x10, 0x48, 0x8B, 0x52, 0x08])
-            rbp_op(mut g.a, [0x48, 0x89], 2, s_t)
-            bs(mut g.a, [0x48, 0x8B, 0x0A])
-            rbp_op(mut g.a, [0x48, 0x89], 1, s_m)
-            khash_code(mut g, sk)
-            // j = h % m (m a power of two)
-            rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
-            bs(mut g.a, [0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
-            rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
-            place(mut g.a, l_probe)
-            rbp_op(mut g.a, [0x48, 0x8B], 2, s_t)
-            rbp_op(mut g.a, [0x48, 0x8B], 1, s_j)
-            // q = t[j]: movsd xmm0, [rdx + rcx*8 + 16]; cvttsd2si rax, xmm0
-            bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xCA, 0x10, 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x85, 0xC0])
-            jcc(mut g.a, 4, l_none)
-            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
-            rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
-            bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
-            jcc(mut g.a, 5, l_next)
-            bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
-            rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
-            call_imp(mut g.a, I_STRCMP)
-            bs(mut g.a, [0x85, 0xC0])
-            jcc(mut g.a, 4, l_found)
-            place(mut g.a, l_next)
-            rbp_op(mut g.a, [0x48, 0x8B], 0, s_j)
-            rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
-            bs(mut g.a, [0x48, 0xFF, 0xC0, 0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
-            rbp_op(mut g.a, [0x48, 0x89], 0, s_j)
-            jmp(mut g.a, l_probe)
-            // n even: each key in turn
-            place(mut g.a, l_lin)
-            bs(mut g.a, [0x31, 0xC0])
-            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
-            place(mut g.a, l_ltop)
-            rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
-            rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
-            bs(mut g.a, [0x48, 0x3B, 0x02])
-            jcc(mut g.a, 3, l_none)
-            bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
-            jcc(mut g.a, 5, l_lnext)
-            bs(mut g.a, [0x48, 0x8B, 0x4A, 0x08])
-            rbp_op(mut g.a, [0x48, 0x8B], 2, sk)
-            call_imp(mut g.a, I_STRCMP)
-            bs(mut g.a, [0x85, 0xC0])
-            jcc(mut g.a, 4, l_found)
-            place(mut g.a, l_lnext)
-            rbp_op(mut g.a, [0x48, 0x8B], 0, s_q)
-            bs(mut g.a, [0x48, 0x83, 0xC0, 0x02])
-            rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
-            jmp(mut g.a, l_ltop)
-            place(mut g.a, l_found)
-            rbp_op(mut g.a, [0xF2, 0x48, 0x0F, 0x2A], 0, s_q)
+            kat_code(mut g, sx, sk)
+            bs(mut g.a, [0x48, 0x85, 0xC0])
+            jcc(mut g.a, 8, l_neg)
+            bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0])
             jmp(mut g.a, l_out)
-            place(mut g.a, l_none)
+            place(mut g.a, l_neg)
             movsd_rd(mut g.a, 0, g.c_neg1)
             place(mut g.a, l_out)
             movsd_store(mut g.a, 0, sr)
@@ -5808,7 +5910,35 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 let _ = take_var(mut g, a0.text, TK)
                 let sc = new_slot(mut g)
                 movsd_store(mut g.a, 0, sc)
-                return call_mem(mut g, "kosh_put", [TK, TS, tv], [sc, sk, sv], line)?
+                // a key already there, in a kosh nothing else owns: its value's box swapped where it
+                // lies (kosh_put's xs[i + 1] <- v on a list owned once); else kosh_put
+                let sq = new_slot(mut g)
+                let sbx = new_slot(mut g)
+                let l_slow = new_label(mut g.a)
+                let l_done = new_label(mut g.a)
+                kat_code(mut g, sc, sk)
+                bs(mut g.a, [0x48, 0x85, 0xC0])
+                jcc(mut g.a, 8, l_slow)
+                rbp_op(mut g.a, [0x48, 0x8B], 2, sc)
+                bs(mut g.a, [0x48, 0x83, 0x7A, 0xF0, 0x01])
+                jcc(mut g.a, 5, l_slow)
+                rbp_op(mut g.a, [0x48, 0x89], 0, sq)
+                movsd_load(mut g.a, 0, sv)
+                coerce(mut g, tv, TA, "", line)
+                movsd_store(mut g.a, 0, sbx)
+                rbp_op(mut g.a, [0x48, 0x8B], 2, sc)
+                rbp_op(mut g.a, [0x48, 0x8B], 0, sq)
+                rbp_op(mut g.a, [0x4C, 0x8B], 0, sbx)
+                // mov rcx, [rdx + rax*8 + 24]; mov [rdx + rax*8 + 24], r8
+                bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC2, 0x18, 0x4C, 0x89, 0x44, 0xC2, 0x18])
+                call_label(mut g.a, g.l_dec)
+                drop_slot(mut g, TS, sk)
+                movsd_load(mut g.a, 0, sc)
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_slow)
+                let _ = call_mem(mut g, "kosh_put", [TK, TS, tv], [sc, sk, sv], line)?
+                place(mut g.a, l_done)
+                return TK
             }
             let tc = gen_expr(mut g, nd.kids[1])?
             let sc = new_slot(mut g)
@@ -6667,7 +6797,27 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         nkosh_key(mut g, tk, nd.line)?
         let sk = new_slot(mut g)
         movsd_store(mut g.a, 0, sk)
-        return call_mem(mut g, "kosh_get", [TK, TS], [sb, sk], nd.line)?
+        // kosh_get done here: the place found in registers, the value's box given one more owner
+        // (nil when the key is not there)
+        let sr = new_slot(mut g)
+        let l_none = new_label(mut g.a)
+        let l_out = new_label(mut g.a)
+        kat_code(mut g, sb, sk)
+        bs(mut g.a, [0x48, 0x85, 0xC0])
+        jcc(mut g.a, 8, l_none)
+        rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
+        bs(mut g.a, [0x48, 0x8B, 0x4C, 0xC2, 0x18])
+        rbp_op(mut g.a, [0x48, 0x89], 1, sr)
+        call_label(mut g.a, g.l_inc)
+        jmp(mut g.a, l_out)
+        place(mut g.a, l_none)
+        rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, g.c_nil)
+        rbp_op(mut g.a, [0x48, 0x89], 0, sr)
+        place(mut g.a, l_out)
+        drop_slot(mut g, TK, sb)
+        drop_slot(mut g, TS, sk)
+        movsd_load(mut g.a, 0, sr)
+        return TA
     }
     if tb == TA {
         let sb = new_slot(mut g)
@@ -7304,7 +7454,7 @@ pub fn gen_part_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     rbp_op(mut g.a, [0x48, 0x89], 0, sa)
     let sp = new_slot(mut g)
     rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
-    call_label(mut g.a, g.l_uniq)
+    uniq_inline(mut g)
     rbp_op(mut g.a, [0x48, 0x89], 0, sp)
     let ti = gen_expr(mut g, g.nodes[tgt].kids[1])?
     index_num(mut g, ti, nd.line)
@@ -7373,7 +7523,7 @@ pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
             return
         }
         rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
-        call_label(mut g.a, g.l_uniq)
+        uniq_inline(mut g)
         rbp_op(mut g.a, [0x48, 0x89], 0, sp)
         let ti = gen_expr(mut g, g.nodes[path[k]].kids[1])?
         index_num(mut g, ti, nd.line)

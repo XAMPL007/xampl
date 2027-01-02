@@ -1,0 +1,30 @@
+# 165: a kosh owned once changes a key's value where it lies (native), a shared one is copied
+# first: copies, a memory's own copy and new keys give xampl run's answers
+#! native
+#! out 20 39 20
+#! out 99 1
+#! out {x: 99, y: "t"} {x: 1, y: [1, 2]}
+#! out -1 6 30
+#! out 1 5
+m := {}
+rep i in 0..40 { m["k" + (i % 20)] <- i }
+say(m["k0"], m["k19"], len(m))
+a := {"x": 1, "y": [1, 2]}
+b := a
+a["x"] <- 99
+say(a["x"], b["x"])
+a["y"] <- "t"
+say(a, b)
+c := {}
+rep i in 0..30 { c["n" + i] <- "v" + i }
+rep i in 0..30 { c["n" + i] <- i * 2 }
+d := c
+c["n3"] <- -1
+say(c["n3"], d["n3"], len(c))
+mem upd(k) {
+    k["z"] <- 5
+    ^ k
+}
+e := {"z": 1}
+f := upd(e)
+say(e["z"], f["z"])

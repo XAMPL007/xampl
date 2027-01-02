@@ -1,0 +1,9 @@
+# 166: text + a whole number below 10^15 is made at once natively (catn); other numbers, -0,
+# huge and fractional ones, and letters beyond ASCII join as xampl run joins them
+#! native
+#! out k0 k7 k-12 999999999999999 a-999999999999999 b1e15 c0.5 d0 e1e20 é42
+#! out n012 4 true
+say("k" + 0, "k" + 7, "k" + -12, "" + 999999999999999, "a" + -999999999999999, "b" + 1000000000000000, "c" + 0.5, "d" + -0, "e" + 1e20, "é" + 42)
+x := "n"
+rep i in 0..3 { x <- x + i }
+say(x, len(x), "k" + 123 == "k123")
