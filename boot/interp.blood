@@ -90,7 +90,7 @@ pub fn place_own(e: Env, p: u64) -> Val {
 
 // an argument a call can lend: a name holding a list, or name[k] whose item is a list (k a number
 // or a name, so working it out here and again later changes nothing)
-pub fn lend_of(mut e: Env, an: u64) -> Option<Ref> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn lend_of(mut e: Env, an: u64) -> Option<Ref> needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let kc = kc_at(e, an)
     if kc == KC_VAR {
         let p = find_at(e, an)
@@ -970,7 +970,7 @@ pub fn flow_val(move f: Flow) -> Val {
     v
 }
 
-pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn run_block(mut e: Env, n: u64) -> Flow needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     scope_push(mut e)
     let nk = e.nodes[n].kids.len()
     for ki in 0..nk {
@@ -991,7 +991,7 @@ pub fn run_block(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdi
     Flow.Next
 }
 
-pub fn exec(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn exec(mut e: Env, n: u64) -> Flow needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     // the common statements are read in place (no copy of the node)
     let kc = kc_at(e, n)
     if kc == KC_BLOCK { return run_block(mut e, n)? }
@@ -1195,7 +1195,7 @@ pub fn setat_rest(mut e: Env, si: u64, name: str, keys: [Val], move v: Val, line
 }
 
 // every other statement (kept apart so the hot exec above stays small)
-pub fn exec_full(mut e: Env, n: u64) -> Flow needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn exec_full(mut e: Env, n: u64) -> Flow needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let nd = e.nodes[n].clone()
     match nd.kind {
         "block" => run_block(mut e, n)?,
@@ -1478,7 +1478,7 @@ pub fn arith(op: str, a: f64, b: f64, line: u64) -> f64 fails { XErr } {
     }
 }
 
-pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn eval(mut e: Env, n: u64) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     // the common nodes are read in place: no copy of the node, nothing made on the heap
     let kc = kc_at(e, n)
     if kc == KC_NUM { return Val.Num(e.nodes[n].num) }
@@ -1542,7 +1542,7 @@ pub fn len_of(v: Val) -> u64 {
 }
 
 // every other node (kept apart so the hot eval above stays small)
-pub fn eval_full(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn eval_full(mut e: Env, n: u64) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     // a list made here: its items read where the node lies (a copy of the node copied its kids)
     if e.nodes[n].kind == "arr" {
         let nk = e.nodes[n].kids.len()
@@ -1974,7 +1974,7 @@ pub fn quick_find(mut e: Env, n: u64, stamp: u64) {
     e.qf[n] = first
 }
 
-pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let c = e.nodes[n].kids[0]
     // F2: what this call node finds is worked out once per stamp (not by name every call)
     let stamp = (e.fgen << 32) | e.nodes.len()
@@ -2098,7 +2098,7 @@ pub fn call_quick(mut e: Env, n: u64) -> Option<Val> needs { std.sys.Clock, std.
     }
 }
 
-pub fn binop(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn binop(mut e: Env, nd: Node) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let op = nd.text.clone()
     // && and || stop early on a plain false / true: that is also right in four-valued logic
     if op == "&&" || op == "||" {
@@ -2336,7 +2336,7 @@ pub fn case_score(e: Env, f: u64) -> u64 {
 }
 
 // fits, with a fixed number or text compared where it lies
-pub fn fits_at(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn fits_at(mut e: Env, p: u64, v: Val) -> bool needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let kd = kc_at(e, p)
     if kd == KC_NUM {
         if v is .Num(x) { return x == e.nodes[p].num }
@@ -2345,7 +2345,7 @@ pub fn fits_at(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Clock, std.sy
 }
 
 // does value v fit the fixed value or range at node p?
-pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let nd = e.nodes[p].clone()
     if nd.kind == "range" {
         let a = eval(mut e, nd.kids[0])?
@@ -2357,7 +2357,7 @@ pub fn fits(mut e: Env, p: u64, v: Val) -> bool needs { std.sys.Clock, std.sys.S
 }
 
 // put values given by role in their places (vibhakti: the role says what a value is)
-pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn place_args(mut e: Env, f: u64, nd: Node) -> Vec<Val> needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let ps: Vec<u64> = []
     for k in e.nodes[f].kids { if e.nodes[k].kind == "param" { ps.push(k) } }
     let out: Vec<Option<Val>> = []
@@ -2436,7 +2436,7 @@ pub fn open_frame(mut e: Env, names: Vec<u64>, vals: Vec<Val>) {
 
 // has(k, key), len(x), ank(t, i), cut(t, a, b) and starts/ends(t, p) when the first value is a
 // kept name and the others call nothing: worked out on the value where it lies; .None: the full way
-pub fn peek_word(mut e: Env, name: str, nd: Node, line: u64) -> Option<Val> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn peek_word(mut e: Env, name: str, nd: Node, line: u64) -> Option<Val> needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let nk = nd.kids.len()
     let want: u64 = if name == "len" { 2 } else if name == "has" || name == "ank" || name == "starts" || name == "ends" { 3 } else if name == "cut" { 4 } else { 0 }
     if want == 0 || nk != want { return .None }
@@ -2505,7 +2505,7 @@ pub fn peek_has(v: Val, kv: Val, line: u64) -> Val fails { XErr } {
     Val.Flag(false)
 }
 
-pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn call(mut e: Env, nd: Node) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let line = nd.line
     let callee = e.nodes[nd.kids[0]].clone()
     let roles = has_roles(e, nd)
@@ -2625,7 +2625,7 @@ pub fn call(mut e: Env, nd: Node) -> Val needs { std.sys.Clock, std.sys.Stdio, s
 
 // invent 9: every promise about memory fname, with its values and result named as the promise
 // names them; a broken one stops with the promise's words at the call's line
-pub fn keep_promises(mut e: Env, fname: str, args: Vec<Val>, v: Val, line: u64) needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn keep_promises(mut e: Env, fname: str, args: Vec<Val>, v: Val, line: u64) needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     let ps: Vec<u64> = e.promises.lookup(fname) ?? []
     for p in ps {
         let pn = e.nodes[p].clone()

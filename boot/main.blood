@@ -143,8 +143,10 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
 }
 
 // 255 = not run natively (the caller runs the interpreter)
-pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, Kernel } fails { std.sys.IoError } {
-    if (std.os.env("XAMPL_INTERP") ?? "") != "" { return 255 }
+// the kept native build of a program (built now if it is not yet): the exe form when child, else
+// the DLL form, as a full path; none when it cannot be native
+pub fn tez_build(path: str, move pr: Prog, child: bool) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+    if (std.os.env("XAMPL_INTERP") ?? "") != "" { return .None }
     let all: Vec<u8> = []
     all.push_u64_le(BUILD_STAMP)
     for f in pr.files {
@@ -165,10 +167,9 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
     let pf = mudra_of(std.bytes.of_str(full ?? path.clone()))
     // the build is the DLL form, run inside this process (jobs.blood); XAMPL_CHILD=1 runs the exe
     // form as a child process instead
-    let child = (std.os.env("XAMPL_CHILD") ?? "") != ""
     let exe = if child { "$dir/$pf-$h.exe" } else { "$dir/$pf-$h.dll" }
     let no = "$dir/$pf-$h.no"
-    if std.sys.Fs.exists(no) ?? false { return 255 }
+    if std.sys.Fs.exists(no) ?? false { return .None }
     if !(std.sys.Fs.exists(exe) ?? false) {
         let _ = try std.sys.Fs.make_dir_all(dir)
         let old: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(dir)
@@ -181,19 +182,26 @@ pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs
             .Ok(bytes) => {
                 let tmp = "$exe.part"
                 let w = try std.sys.Fs.write(tmp, bytes)
-                if w is .Err(_) { return 255 }
+                if w is .Err(_) { return .None }
                 let m = try std.sys.Fs.rename(tmp, exe)
-                if m is .Err(_) { return 255 }
+                if m is .Err(_) { return .None }
             },
             .Err(_) => {
                 let _ = try std.sys.Fs.write(no, std.bytes.of_str("not native\n"))
-                return 255
+                return .None
             },
         }
     }
+    if child { return .Some(exe) }
+    let fe: Option<str> = try std.sys.Fs.resolve(exe)
+    .Some(fe ?? exe)
+}
+
+pub fn tez_run(path: str, move pr: Prog) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, Kernel } fails { std.sys.IoError } {
+    let child = (std.os.env("XAMPL_CHILD") ?? "") != ""
+    let exe = tez_build(path, pr, child) ?? { return 255 }
     if !child {
-        let full_exe: Option<str> = try std.sys.Fs.resolve(exe)
-        let j = job_run(full_exe ?? exe.clone()) ?? { return 255 }
+        let j = job_run(exe) ?? { return 255 }
         if j.code != 0 { return 255 }
         std.sys.Stdio.write_out(j.out)?
         if j.err.len() > 0 { std.sys.Stdio.write_err_bytes(j.err)? }
@@ -353,7 +361,7 @@ pub fn check_cmd(path: str, json: bool, use_cache: bool, timing: bool) -> u8 nee
     1
 }
 
-pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool, strict: bool, krama: bool) -> u8 needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { std.sys.IoError } {
+pub fn run_program(pr: Prog, tests: bool, json: bool, rargs: Vec<str>, grip: bool, strict: bool, krama: bool) -> u8 needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { std.sys.IoError } {
     let files = pr.files.clone()
     let e = new_env_full(pr.nodes.clone(), tests, files.clone(), json)
     e.rite = files.len() > 0 && files[0].ends_with(".rite")

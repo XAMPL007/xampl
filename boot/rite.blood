@@ -230,7 +230,7 @@ pub fn guard_check(e: Env, name: str, args: Vec<Val>, line: u64) needs { std.sys
 }
 
 // a system word, timed as one crossing of its junction (a batch counts once per program)
-pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn rite_word(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     if name == "guard" {
         if !e.rite {
             let x = err(line, "'guard' is a system word: it works only in .rite files")
@@ -275,7 +275,7 @@ pub fn started_badly(v: Val) -> bool {
     }
 }
 
-pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
+pub fn rite_word_raw(mut e: Env, name: str, args: Vec<Val>, line: u64) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } fails { XErr } {
     if is_sys_word(name) && !e.rite {
         let x = err(line, "'$name' is a system word: it works only in .rite files")
         x.code = "X0303"
@@ -807,13 +807,30 @@ pub fn is_rite_word(name: str) -> bool {
 // run (or test) a program inside this one, as `xampl run` / `xampl test` would, with no new
 // program started: [exit code, output, error output, milliseconds]. The program gets no system
 // words, whatever its name, so a script cannot be tricked into running one with more power.
-pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } {
+pub fn run_inside(path: str, tests: bool) -> Val needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } {
     let t0 = std.perf.now_ns()
     let pr = load_program(path, false)
     if pr.errs.len() > 0 {
         let errs = ""
         for x in pr.errs { errs.push("error ${x.code}: ${err_text(x, pr.files)}\n") }
         return Val.List([Val.Num(1.0), Val.Text(""), Val.Text(errs), ms_since(t0)])
+    }
+    // a run goes native inside this process when it can (as xampl run does); a stop there, or a
+    // program that cannot be native, runs in the walker, whose output is the same
+    if !tests {
+        let dll = tez_build(path, pr.clone(), false)
+        if dll is .Some(d) {
+            let j = job_run(d)
+            if j is .Some(x) {
+                if x.code == 0 {
+                    let o: Option<str> = try std.text.from_utf8(x.out)
+                    let er: Option<str> = try std.text.from_utf8(x.err)
+                    if o is .Some(os) {
+                        return Val.List([Val.Num(0.0), Val.Text(os), Val.Text(er ?? ""), ms_since(t0)])
+                    }
+                }
+            }
+        }
     }
     let e = new_env_full(pr.nodes.clone(), tests, pr.files.clone(), false)
     e.keep = true
@@ -839,7 +856,7 @@ pub fn run_inside(path: str, tests: bool) -> Val needs { std.sys.Clock, std.sys.
 // kavach S3: the most network handles one run may hold open
 pub const NET_OPEN_MAX: u64 = 512
 
-pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } {
+pub fn run_env(mut e: Env, root: u64) -> Option<XErr> needs { Kernel, std.sys.Clock, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Random } {
     let top = e.nodes[root].kids.clone()
     for k in top {
         if e.nodes[k].kind == "fn" { add_case(mut e, k) }
