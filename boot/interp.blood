@@ -1387,8 +1387,28 @@ pub fn eval(mut e: Env, n: u64) -> Val needs { std.sys.Clock, std.sys.Stdio, std
     if kc == KC_CALL {
         let q = call_quick(mut e, n)?
         if q is .Some(v) { return v }
+        // len(name) of the builtin len: the length read where the value lies (no copy of it)
+        if e.nodes[n].kids.len() == 2 && kc_at(e, e.nodes[n].kids[1]) == KC_VAR && e.nodes[e.nodes[n].kids[0]].text == "len"
+            && kc_at(e, e.nodes[n].kids[0]) == KC_VAR && find_at(e, e.nodes[n].kids[0]) == NO && !e.fns.contains("len") {
+            let p = find_at(e, e.nodes[n].kids[1])
+            if p != NO && p != GLOB {
+                let ln = len_of(e.vv[p])
+                if ln != NO { return Val.Num(ln.to_f64()) }
+            }
+        }
     }
     eval_full(mut e, n)?
+}
+
+// the length of a list, tensor, text or kosh where it lies (NO for any other value: len says why)
+pub fn len_of(v: Val) -> u64 {
+    match v {
+        .Ten(t) => t.data.len(),
+        .Text(s) => s.len(),
+        .List(xs) => xs.len(),
+        .Kosh(k) => k.keys.len(),
+        _ => NO,
+    }
 }
 
 // every other node (kept apart so the hot eval above stays small)
