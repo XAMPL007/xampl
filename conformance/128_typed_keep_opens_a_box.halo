@@ -1,0 +1,20 @@
+# 128: a value whose kind is known only while running, kept with a written type (n: num := xs[0]),
+# is checked when the line runs and opened; another kind stops there in xampl run's words
+#! native
+#! out 2 a! false [0, 5, 0] [0, 0, 0] [2, 4]
+#! out x?
+#! stop X0300: line 20, col 1: 'k' should be num but is str
+xs := [1, "a", true, zeros(3), [1, 2]]
+n: num := xs[0]
+u: str := xs[1]
+b: bool := xs[2]
+t: tensor := xs[3]
+t[1] <- 5
+w: tensor := xs[4]
+say(n + 1, u + "!", !b, t, xs[3], w * 2)
+mem g(ys) {
+    s: str := ys[0]
+    ^ s + "?"
+}
+say(g(["x", 1]))
+k: num := xs[1]

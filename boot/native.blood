@@ -2803,7 +2803,17 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
         "let" => {
             let t = gen_expr(mut g, nd.kids[0])?
             let at = ann_type(nd.ty, nd.line)?
-            if at != TU { want(g, t, at, "'${nd.text}'", nd.line)? }
+            let lc = if at != TU && n < g.cols.len() && col_of(nd.line) == 0 { g.cols[n] << 48 } else { 0 }
+            if at != TU && t == TA && (at == TN || at == TS || at == TB || at == TN + TL) {
+                // a value known only while running, kept with a written type: its kind is
+                // checked here (xampl run's words) and the box opened
+                let pk = g.plain_kind
+                g.plain_kind = true
+                coerce(mut g, TA, at, "'${nd.text}'", nd.line | lc)
+                g.plain_kind = pk
+                t = at
+            }
+            if at != TU { want(g, t, at, "'${nd.text}'", nd.line | lc)? }
             let ty = if at != TU { at } else { t }
             if at == TU {
                 // a name later given values of other kinds keeps a box from the start

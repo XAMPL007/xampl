@@ -207,10 +207,14 @@ pub fn call_cols(nodes: Vec<Node>, files: Vec<str>) -> Vec<u64> needs { std.sys.
         texts.push(b)
         starts.push(st)
     }
-    for nd in nodes {
-        if nd.kind != "call" || nd.kids.len() == 0 || col_of(nd.line) != 0 { continue }
-        let c = nodes[nd.kids[0]].clone()
-        if c.kind != "var" { continue }
+    for ni in 0..nodes.len() {
+        let nd = nodes[ni].clone()
+        // a call: its name's column (kept at the name's node); a := with a written type: its
+        // name's (a stop there, a box of another kind, points at it)
+        if col_of(nd.line) != 0 { continue }
+        let at = if nd.kind == "call" && nd.kids.len() > 0 && nodes[nd.kids[0]].kind == "var" { nd.kids[0] } else if nd.kind == "let" && nd.ty != "" { ni } else { NONE }
+        if at == NONE { continue }
+        let c = if nd.kind == "call" { nodes[nd.kids[0]].clone() } else { nd.clone() }
         let fi = file_of(nd.line)
         let ln = line_of(nd.line)
         if fi >= texts.len() || ln == 0 || ln > starts[fi].len() { continue }
@@ -225,7 +229,7 @@ pub fn call_cols(nodes: Vec<Node>, files: Vec<str>) -> Vec<u64> needs { std.sys.
             let same = true
             for k in 0..n { if b[p + k] != m[k] { same = false; break } }
             if same && (p == a || !word_byte(b[p - 1])) && (p + n == z || !word_byte(b[p + n])) {
-                out[nd.kids[0]] = col_at(b, p) >> 48
+                out[at] = col_at(b, p) >> 48
                 break
             }
             p += 1
