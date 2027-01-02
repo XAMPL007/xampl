@@ -2082,6 +2082,73 @@ mem w_idx(x: u256) -> u256 {
     ^ r
 }
 
+#: Navashesh's stop: an engine fault seen by the second look
+mem w_nava(what: str) {
+    dosh("navashesh: " + what + " failed its check by 9 and 2^64 - 1 (an engine fault)")
+}
+
+#: x's remainder by 9 as a number
+mem w_r9(x: u256) -> num {
+    ^ kut_w16(w_mod(x, kut_wnum(9)), 0)
+}
+
+#: a * b wrapped at 2^256, looked at twice (build --test, as xampl test): the whole 512-bit
+#: product from four exact 128 x 128-bit products must end in the same 256 bits, and leave by 9
+#: and by 2^64 - 1 what the two values' remainders give (2^256 leaves 7 by 9, 1 by 2^64 - 1)
+mem w_tmul(a: u256, b: u256) -> u256 {
+    p := kut_wmul(a, b)
+    half := kut_wsub(kut_wshl(kut_wnum(1), 128), kut_wnum(1))
+    a0 := kut_wand(a, half)
+    a1 := kut_wshr(a, 128)
+    b0 := kut_wand(b, half)
+    b1 := kut_wshr(b, 128)
+    ll := kut_wmul(a0, b0)
+    lh := kut_wmul(a0, b1)
+    mid := kut_wadd(lh, kut_wmul(a1, b0))
+    hi := kut_wadd(kut_wmul(a1, b1), kut_wshr(mid, 128))
+    on kut_wcmp(mid, lh) < 0 { hi <- kut_wadd(hi, kut_wshl(kut_wnum(1), 128)) }
+    lo := kut_wadd(ll, kut_wshl(mid, 128))
+    on kut_wcmp(lo, ll) < 0 { hi <- kut_wadd(hi, kut_wnum(1)) }
+    on kut_wcmp(lo, p) != 0 { w_nava("a u256 product") }
+    m1 := kut_wsub(kut_wshl(kut_wnum(1), 64), kut_wnum(1))
+    rp := w_mod(kut_wadd(w_mod(lo, m1), w_mod(hi, m1)), m1)
+    on kut_wcmp(rp, w_mod(kut_wmul(w_mod(a, m1), w_mod(b, m1)), m1)) != 0 { w_nava("a u256 product") }
+    on (7 * w_r9(hi) + w_r9(lo)) % 9 != (w_r9(a) * w_r9(b)) % 9 { w_nava("a u256 product") }
+    ^ p
+}
+
+#: (a * b) mod m looked at twice: the long division's answer against a second way (a's bits from
+#: the top, doubling and adding b, all mod m)
+mem w_tmulmod(a: u256, b: u256, m: u256) -> u256 {
+    r := w_mulmod(a, b, m)
+    bb := w_mod(b, m)
+    s := kut_wnum(0)
+    i := kut_wblen(a) - 1
+    rep i >= 0 {
+        t := kut_wsub(m, s)
+        on kut_wcmp(s, t) >= 0 { s <- kut_wsub(s, t) } el { s <- kut_wadd(s, s) }
+        on kut_wblen(kut_wand(kut_wshr(a, i), kut_wnum(1))) > 0 {
+            t2 := kut_wsub(m, bb)
+            on kut_wcmp(s, t2) >= 0 { s <- kut_wsub(s, t2) } el { s <- kut_wadd(s, bb) }
+        }
+        i <- i - 1
+    }
+    on kut_wcmp(r, m) >= 0 || kut_wcmp(r, s) != 0 { w_nava("mulmod") }
+    ^ r
+}
+
+pro "navashesh second looks agree with the plain words" {
+    seed(3)
+    i := 0
+    rep i < 40 {
+        a := u256(rand(1000000000)) * u256(rand(1000000000)) * u256(rand(1000000000)) * u256(rand(1000000000))
+        b := shl(a, rand(200)) + u256(rand(1000))
+        m := b + u256(1)
+        ok w_tmul(a, b) == a * b && w_tmulmod(a, b, m) == mulmod(a, b, m)
+        i <- i + 1
+    }
+}
+
 #: Kuttaka (the pulverizer): the smallest x with a * x = b (mod m), or nil when there is none
 mem w_kut(a: u256, b: u256, m: u256) {
     g := w_gcd(a, m)
@@ -2127,6 +2194,14 @@ mem w_aop(a, b, op: str) {
     on op == "<=" { ^ a <= b }
     on op == ">" { ^ a > b }
     ^ a >= b
+}
+
+#: w_aop in a build --test: a u256 product looked at twice (w_tmul)
+mem w_taop(a, b, op: str) {
+    on op == "*" && (kind(a) == "u256" || kind(b) == "u256") && kind(a) != "str" && kind(b) != "str" {
+        ^ w_tmul(w_any(a, "left side of *"), w_any(b, "right side of *"))
+    }
+    ^ w_aop(a, b, op)
 }
 
 #: a == b for boxes when either holds a u256: equal to a u256 of the same value, or to a whole

@@ -330,7 +330,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
     if nd.kind == "var" && w_word(nd.text) {
         for w in ["w_make", "w_of", "w_bad", "w_nbad", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec", "w_hex",
-                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod", "w_ncr", "w_pat", "w_idx", "w_nk", "w_mdiv", "w_tonum", "w_any", "w_aop", "w_aeq", "w_kut"] { out.insert(w.clone(), true) }
+                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod", "w_ncr", "w_pat", "w_idx", "w_nk", "w_mdiv", "w_tonum", "w_any", "w_aop", "w_aeq", "w_kut", "w_tmul", "w_tmulmod", "w_nava", "w_r9", "w_taop"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
@@ -2663,7 +2663,8 @@ pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fail
         movsd_store(mut g.a, 0, s2)
         slots.push(s2)
     }
-    let fname = match op { "+" => "w_add", "-" => "w_sub", "*" => "w_mul", "/" => "w_div", "%" => "w_mod", _ => "w_cmp" }
+    // (a build --test looks at every product twice, as xampl test does: std/kut.xa w_tmul)
+    let fname = match op { "+" => "w_add", "-" => "w_sub", "*" => if g.tests { "w_tmul" } else { "w_mul" }, "/" => "w_div", "%" => "w_mod", _ => "w_cmp" }
     if fname == "w_cmp" && !(op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") {
         fail err(line, "cannot use $op on u256")
     }
@@ -3983,7 +3984,7 @@ pub fn gen_bin(mut g: Gen, nd: Node) -> u8 fails { XErr } {
         rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, op))
         bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
         movsd_store(mut g.a, 0, so)
-        let _ = call_mem(mut g, "w_aop", [TA, TA, TS], [sa2, sb, so], line)?
+        let _ = call_mem(mut g, if g.tests { "w_taop" } else { "w_aop" }, [TA, TA, TS], [sa2, sb, so], line)?
         if op == "<" || op == "<=" || op == ">" || op == ">=" {
             coerce(mut g, TA, TB, "", line)
             return TB
@@ -5038,7 +5039,8 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                 ss.push(w_arg(mut g, t, whats[i].clone(), line)?)
                 ts.push(TW)
             }
-            return call_mem(mut g, "w_$name", ts, ss, line)?
+            let wn = if g.tests && name == "mulmod" { "w_tmulmod" } else { "w_$name" }
+            return call_mem(mut g, wn, ts, ss, line)?
         },
         "pnext" | "hex" => {
             need_n(nargs, 1, name, line)?

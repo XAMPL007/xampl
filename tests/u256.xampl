@@ -70,3 +70,17 @@ pro "modular math on a prime not near 2^256 (the BLS12-381 group order): Fermat 
     ok powmod(a % m, m - u256(1), m) == u256(1)
     ok mulmod(a, a, u256("0x1000000000000000000000000000000000")) == (a * a) % u256("0x1000000000000000000000000000000000")
 }
+
+pro "products and mulmod, looked at twice" {
+    seed(8)
+    x := u256("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f")
+    h := u256(0)
+    i := 0
+    rep i < 800 {
+        a := shl(u256(rand(4294967296)), rand(224)) + u256(rand(4294967296))
+        b := x - shl(u256(rand(4294967296)), rand(200))
+        h <- h + a * b + mulmod(a, b, x) + mulmod(b, a, u256(rand(4294967295) + 1))
+        i <- i + 1
+    }
+    ok h > u256(0)
+}

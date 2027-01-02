@@ -112,7 +112,7 @@ pro area(w, h) -> r {       # a promise about every call of area (its values, it
   names and that NAME is a memory taking that many values.
 
 - Values: numbers (64-bit float), text `"..."` (escapes `\n \t \" \\`), `true`/`false`, `nil`, tensors `[1, 2, 3]`, lists `["a", 1]`, koshes `{x: 1}`,
-  `u256` exact 256-bit whole numbers (`u256("0xff")`; `+ - *` wrap at 2^256, `/ %` exact; under `xampl test` and `run --strict` every u256 `*` and `mulmod` is looked at twice by its remainders mod 9 and mod 2^64 - 1, casting out nines, and stops if they disagree),
+  `u256` exact 256-bit whole numbers (`u256("0xff")`; `+ - *` wrap at 2^256, `/ %` exact; under `xampl test`, `run --strict` and a native `build --test` every u256 `*` and `mulmod` is looked at twice by its remainders mod 9 and mod 2^64 - 1, casting out nines, and stops if they disagree),
   `kot` four-valued truth: `true false both none` (`ok` fails on `both`/`none`).
 - Operators, low to high: `||` `&&` `== !=` `< <= > >=` `+ -` `* / %` then unary `-` `!`.
 - `+` joins text when either side is text: `"n=" + 5` gives `"n=5"`.
