@@ -1031,6 +1031,7 @@ pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
     let s_m = new_slot(mut g)
     let s_j = new_slot(mut g)
     let s_q = new_slot(mut g)
+    let s_h = new_slot(mut g)
     g.max_out = std.num.max(g.max_out, 32)
     let l_lin = new_label(mut g.a)
     let l_probe = new_label(mut g.a)
@@ -1048,6 +1049,7 @@ pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
     bs(mut g.a, [0x48, 0x8B, 0x0A])
     rbp_op(mut g.a, [0x48, 0x89], 1, s_m)
     khash_code(mut g, sk)
+    rbp_op(mut g.a, [0x48, 0x89], 0, s_h)
     // j = h % m (m a power of two)
     rbp_op(mut g.a, [0x48, 0x8B], 1, s_m)
     bs(mut g.a, [0x48, 0xFF, 0xC9, 0x48, 0x21, 0xC8])
@@ -1058,6 +1060,11 @@ pub fn kat_code(mut g: Gen, sx: i64, sk: i64) {
     // q = t[j]: movsd xmm0, [rdx + rcx*8 + 16]; cvttsd2si rax, xmm0
     bs(mut g.a, [0xF2, 0x0F, 0x10, 0x44, 0xCA, 0x10, 0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0x48, 0x85, 0xC0])
     jcc(mut g.a, 4, l_none)
+    // the cell is place + key number * 2^28: another key number goes on with no key read
+    bs(mut g.a, [0x48, 0x89, 0xC1, 0x48, 0xC1, 0xE9, 0x1C])
+    rbp_op(mut g.a, [0x48, 0x3B], 1, s_h)
+    jcc(mut g.a, 5, l_next)
+    bs(mut g.a, [0x25, 0xFF, 0xFF, 0xFF, 0x0F])
     rbp_op(mut g.a, [0x48, 0x89], 0, s_q)
     rbp_op(mut g.a, [0x48, 0x8B], 2, sx)
     bs(mut g.a, [0x48, 0x8B, 0x54, 0xC2, 0x10, 0x48, 0x83, 0x3A, 0x03])
@@ -1406,7 +1413,9 @@ pub fn khash_code(mut g: Gen, st: i64) {
     bs(mut g.a, md.clone())
     // then scrambled as std/kut.xa does: (h * 3^18) % 16777213 (below 2^53)
     bs(mut g.a, [0x48, 0x69, 0xC0, 0x49, 0x91, 0x17, 0x17])
-    bs(mut g.a, md)
+    // (that product reaches 6.5e15, past 2^52 where the multiply above is exact: a divide by
+    // r11 = 16777213, still set)
+    bs(mut g.a, [0x31, 0xD2, 0x49, 0xF7, 0xF3, 0x48, 0x89, 0xD0])
 }
 
 // after a call into Xampl code: the kept parameters' registers read back from their slots

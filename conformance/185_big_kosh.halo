@@ -1,0 +1,28 @@
+# 185: big koshes natively (index cells keep the key number: growth, updates, has, keys order,
+# drop, Unicode keys)
+#! native
+#! out = 20000 0 1 7639 nil
+#! out = 25000 24999 25003 true false
+#! out = 25000 w0 w7919 w24999
+#! out = 24998 false 25006 24998
+#! out = 328450 9802 100
+#! out = v2999 v0 3000
+m := {}
+rep i in 0..20000 { m["w" + (i * 7919 % 20011)] <- i }
+say("=", len(m), m["w0"], m["w7919"], m["w19999"], m["nope"])
+rep i in 0..30000 { m["w" + (i % 25000)] <- i }
+say("=", len(m), m["w24999"], m["w3"], has(m, "w20010"), has(m, "x"))
+ks := keys(m)
+say("=", len(ks), ks[0], ks[1], ks[len(ks) - 1])
+m <- drop(m, "w5")
+m <- drop(m, "w24999")
+say("=", len(m), has(m, "w5"), m["w6"], m["w24998"])
+n := {}
+rep i in 0..100 { n["" + i] <- i * i }
+rep i in 0..100 { n["" + i] <- n["" + i] + 1 }
+s := 0
+rep k in keys(n) { s <- s + n[k] }
+say("=", s, n["99"], len(n))
+u := {}
+rep i in 0..3000 { u["ü" + i + "→"] <- "v" + i }
+say("=", u["ü2999→"], u["ü0→"], len(u))
