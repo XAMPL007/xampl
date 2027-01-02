@@ -365,6 +365,7 @@ pub fn kut_only(g: Gen, name: str) -> bool {
 pub fn cast_word(nm: str) -> bool {
     nm == "kut_raw" || nm == "kut_mk" || nm == "kut_tens" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
+        || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -4276,6 +4277,78 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             place(mut g.a, l_done)
             rbp_op(mut g.a, [0x48, 0x8B], 0, sp)
             bs(mut g.a, [0x48, 0x89, 0x50, 0x10, 0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            return TW
+        },
+        "kut_wadd" | "kut_wsub" | "kut_wmul" | "kut_wcmp" => {
+            // two u256: + and - with the carry or borrow through the 4 pieces, * by columns of
+            // products (Urdhva: each column's products summed in three words, the low 256 bits
+            // kept), the order as -1, 0 or 1
+            need_n(nargs, 2, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            want(g, t0, TW, "$name's first value", line)?
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            want(g, t1, TW, "$name's second value", line)?
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            if name == "kut_wcmp" {
+                let l_lt = new_label(mut g.a)
+                let l_gt = new_label(mut g.a)
+                let l_done = new_label(mut g.a)
+                rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+                rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
+                for d in [40u64, 32, 24, 16] {
+                    bs(mut g.a, [0x4C, 0x8B, 0x41, d, 0x4C, 0x3B, 0x42, d])
+                    jcc(mut g.a, 2, l_lt)
+                    jcc(mut g.a, 7, l_gt)
+                }
+                movsd_rd(mut g.a, 0, g.c_zero)
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_lt)
+                movsd_rd(mut g.a, 0, rd_f64(mut g.a, -1.0))
+                jmp(mut g.a, l_done)
+                place(mut g.a, l_gt)
+                movsd_rd(mut g.a, 0, g.c_one)
+                place(mut g.a, l_done)
+                let sr = new_slot(mut g)
+                movsd_store(mut g.a, 0, sr)
+                drop_slot(mut g, TW, sa)
+                drop_slot(mut g, TW, sb)
+                movsd_load(mut g.a, 0, sr)
+                return TN
+            }
+            let sp = w_new(mut g)
+            if name == "kut_wmul" {
+                rbp_op(mut g.a, [0x4C, 0x8B], 0, sa)
+                rbp_op(mut g.a, [0x4C, 0x8B], 1, sb)
+                bs(mut g.a, [0x45, 0x31, 0xD2, 0x31, 0xC9, 0x45, 0x31, 0xDB])
+                for k in 0..4 {
+                    for i in 0..(k + 1) {
+                        let da = 16 + 8 * i
+                        let db = 16 + 8 * (k - i)
+                        bs(mut g.a, [0x49, 0x8B, 0x40, da])
+                        if k == 3 {
+                            bs(mut g.a, [0x49, 0x0F, 0xAF, 0x41, db, 0x49, 0x01, 0xC2])
+                        } else {
+                            bs(mut g.a, [0x49, 0xF7, 0x61, db, 0x49, 0x01, 0xC2, 0x48, 0x11, 0xD1, 0x49, 0x83, 0xD3, 0x00])
+                        }
+                    }
+                    rbp_op(mut g.a, [0x48, 0x8B], 0, sp)
+                    bs(mut g.a, [0x4C, 0x89, 0x50, 16 + 8 * k, 0x49, 0x89, 0xCA, 0x4C, 0x89, 0xD9, 0x45, 0x31, 0xDB])
+                }
+            } else {
+                rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+                rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
+                for j in 0..4 {
+                    let d = 16 + 8 * j
+                    let op: u64 = if name == "kut_wadd" { if j == 0 { 0x03 } else { 0x13 } } else { if j == 0 { 0x2B } else { 0x1B } }
+                    bs(mut g.a, [0x4C, 0x8B, 0x41, d, 0x4C, op, 0x42, d, 0x4C, 0x89, 0x40, d])
+                }
+            }
+            drop_slot(mut g, TW, sa)
+            drop_slot(mut g, TW, sb)
+            movsd_load(mut g.a, 0, sp)
             return TW
         },
         "kut_w16" => {
