@@ -4941,6 +4941,7 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             let known = false
             for w in builtin_names() { if w == name && w != "num" && w != "bool" && w != "tensor" { known = true } }
             if !known { fail err(line, "unknown function '$name'") }
+            if is_sys_word(name) { fail err(line, "'$name' is a system word: it works only in .rite files") }
             fail err(line, "'$name' is not available in native builds yet (use xampl run)")
         },
     }

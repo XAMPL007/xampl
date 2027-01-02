@@ -133,7 +133,8 @@ pro area(w, h) -> r {       # a promise about every call of area (its values, it
 ```
 mem fib(0) -> num { ^ 0 }                    # a case for a fixed value (or a range 1..5)
 mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
-mem sign(x: num) on x > 0 -> str { ^ "+" }   # a guard; the most specific fitting case wins
+mem sign(x: num) on x > 0 -> str { ^ "+" }   # a guard; the most specific fitting case wins,
+                                             # among equally specific ones the later one
 sut debug { mem log(t: str) { say(t) } }     # every mem inside also needs debug
 area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text

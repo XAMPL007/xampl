@@ -672,6 +672,7 @@ pub fn foreign_hint(w: str) -> str {
         "null" | "None" | "undefined" | "nullptr" => "Xampl's nothing is nil",
         "True" | "TRUE" => "Xampl writes true", "False" | "FALSE" => "Xampl writes false",
         "assert" => "Xampl checks with ok(cond)",
+        "throw" | "raise" | "panic" | "die" | "error" | "fail" | "abort" => "Xampl stops with ok cond (a failed ok stops; bach { ... } or e { ... } catches it)",
         "and" => "Xampl's and is &&", "not" => "Xampl's not is !",
         "num" | "int" | "float" | "parseInt" | "parseFloat" | "Number" | "atoi" | "atof" | "to_i" | "to_f" => "Xampl reads a number from text with val(t); floor(x) drops a fraction",
         "lower" | "lowercase" | "toLowerCase" | "downcase" | "tolower" => "Xampl lowers text with low(t)",
