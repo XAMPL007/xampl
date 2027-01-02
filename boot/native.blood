@@ -569,7 +569,7 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     let np = f.kids.len() - 1
     let rt = g.fn_ret.lookup(nm) ?? TU
     let memo = (g.fn_pure.lookup(nm) ?? false) && np >= 1 && np <= 4
-        && self_calls(g, f.kids[np], nm) >= 2 && !is_rc(rt) && rt != TV && !has_text(pts)
+        && case_self_calls(g, f.kids[np], nm) >= 2 && !is_rc(rt) && rt != TV && !has_text(pts)
     g.epi_plain = !memo
     // mend 4: up to 4 number parameters the memory never changes live in xmm8..: the first comes
     // in xmm0 from every call, so a base case such as fib's n < 2 reads no memory at all. xmm8..
@@ -697,6 +697,11 @@ pub fn name_changed(g: Gen, n: u64, name: str) -> bool {
 pub fn ends_in_ret(g: Gen, n: u64) -> bool {
     let nd = g.nodes[n].clone()
     if nd.kind == "ret" { return true }
+    // the "no case fits" stop that ends memory cases made into one never goes on
+    if nd.kind == "expr" && nd.kids.len() == 1 && g.nodes[nd.kids[0]].kind == "call" {
+        let c = g.nodes[nd.kids[0]].clone()
+        if c.kids.len() == 2 && g.nodes[c.kids[0]].text == "dosh" && g.case_msgs.contains(c.kids[1]) { return true }
+    }
     if nd.kind == "block" { return nd.kids.len() > 0 && ends_in_ret(g, nd.kids[nd.kids.len() - 1]) }
     if nd.kind == "if" { return nd.kids.len() > 2 && ends_in_ret(g, nd.kids[1]) && ends_in_ret(g, nd.kids[2]) }
     false
@@ -872,6 +877,9 @@ pub fn pure_node(g: Gen, n: u64, me: str, params: Map<str, bool>, locals: Map<st
                 false
             } else if c.text == me {
                 true
+            } else if c.text == "dosh" && nd.kids.len() == 2 && g.case_msgs.contains(nd.kids[1]) {
+                // the "no case fits" stop of memory cases made into one: a stop keeps no answer
+                true
             } else if g.fn_node.contains(c.text) {
                 g.fn_pure.lookup(c.text) ?? false
             } else {
@@ -887,6 +895,21 @@ pub fn pure_node(g: Gen, n: u64, me: str, params: Map<str, bool>, locals: Map<st
         if !pure_node(g, nd.kids[i], me, params, locals) { return false }
     }
     true
+}
+
+// the calls of memory me to itself; for memory cases made into one, those of its cases' bodies
+pub fn case_self_calls(g: Gen, body: u64, me: str) -> u64 {
+    let base = shown_name(me)
+    if !g.case_fns.contains(base) || me.contains("·case") || me.contains("·guard") { return self_calls(g, body, me) }
+    let c: u64 = 0
+    let ci: u64 = 0
+    while g.fn_node.contains("$base·case$ci") {
+        let k = g.fn_node.lookup("$base·case$ci") ?? 0
+        let cf = g.nodes[k].clone()
+        c += self_calls(g, cf.kids[cf.kids.len() - 1], base)
+        ci += 1
+    }
+    c
 }
 
 pub fn self_calls(g: Gen, n: u64, me: str) -> u64 {
@@ -5528,7 +5551,13 @@ pub fn lower_cases(mut g: Gen, root: u64) fails { XErr } {
         body.push(mk_node(mut g, "expr", "", [dosh], line))
         let dk = dps.clone()
         dk.push(mk_node(mut g, "block", "", body, line))
-        extra.push(mk_node(mut g, "fn", nm, dk, line))
+        let dn = mk_node(mut g, "fn", nm, dk, line)
+        // cases that all give one written type give it from the one memory too (its result is
+        // then known, and a pure one remembers its answers)
+        let rty = g.nodes[cs[0]].ty.clone()
+        for c in cs { if g.nodes[c].ty != rty { rty = "" } }
+        g.nodes[dn].ty = rty
+        extra.push(dn)
     }
     if extra.len() == 0 { return }
     let kept: Vec<u64> = []

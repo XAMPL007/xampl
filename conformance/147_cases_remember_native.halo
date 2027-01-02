@@ -1,0 +1,8 @@
+# 147: memory cases made into one memory remember their answers natively too when every case is pure
+# (its ending stop for no fitting case never goes on): case-style fib(90) ends at once
+#! native
+#! out 2.880067194370816e18
+mem fib(0) -> num { ^ 0 }
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }
+say(fib(90))
