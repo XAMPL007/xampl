@@ -145,7 +145,7 @@ pub fn cli() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.sys.Env
 // 255 = not run natively (the caller runs the interpreter)
 // the kept native build of a program (built now if it is not yet): the exe form when child, else
 // the DLL form, as a full path; none when it cannot be native
-pub fn tez_build(path: str, move pr: Prog, child: bool) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
+pub fn tez_build(path: str, move pr: Prog, child: bool) -> Option<str> needs { Kernel, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
     if (std.os.env("XAMPL_INTERP") ?? "") != "" { return .None }
     let all: Vec<u8> = []
     all.push_u64_le(BUILD_STAMP)
@@ -174,7 +174,16 @@ pub fn tez_build(path: str, move pr: Prog, child: bool) -> Option<str> needs { s
         let _ = try std.sys.Fs.make_dir_all(dir)
         let old: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(dir)
         if old is .Some(es) {
-            for x in es { if x.name.starts_with("$pf-") { let _ = try std.sys.Fs.remove("$dir/${x.name}") } }
+            for x in es {
+                if x.name.starts_with("$pf-") {
+                    // an old build this process still has mapped is let go first
+                    if x.name.ends_with(".dll") {
+                        let od: Option<str> = try std.sys.Fs.resolve("$dir/${x.name}")
+                        if od is .Some(p) { job_unload(p) }
+                    }
+                    let _ = try std.sys.Fs.remove("$dir/${x.name}")
+                }
+            }
         }
         let kf = add_kut(mut pr)
         let r = try compile_native_as(pr.nodes.clone(), pr.root, false, kf, call_cols(pr.nodes, pr.files), !child)

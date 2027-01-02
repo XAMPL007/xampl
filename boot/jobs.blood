@@ -12,11 +12,14 @@ namespace xampl
 //   - its output and errors in memory on that heap, copied out before the heap goes: no file,
 //     no handle. The host's stdout and stderr are never moved.
 // Only Windows' own loader maps the DLL (LoadLibraryW): no memory is written and then run.
-// The DLL is let go after every job (FreeLibrary), so a new build of the file can replace it.
+// The DLL stays mapped after a job (the next job of the same build maps nothing), once: a job
+// takes it by GetModuleHandleW when it is there, so its count never grows; job_unload lets it go
+// when a new build of the file replaces it, so old builds never pile up.
 
 extern service Kernel {
     fn load_lib(@ptr path: [u16]) -> u64 = "LoadLibraryW"
     fn free_lib(m: u64) -> i32 = "FreeLibrary"
+    fn module_of(@ptr path: [u16]) -> u64 = "GetModuleHandleW"
     fn proc_addr(m: u64, @ptr name: [u8]) -> u64 = "GetProcAddress"
     fn heap_create(opts: u32, first: u64, most: u64) -> u64 = "HeapCreate"
     fn heap_destroy(h: u64) -> i32 = "HeapDestroy"
@@ -119,19 +122,27 @@ fn u64_at(b: [u8], at: u64) -> u64 {
 }
 
 // runs the DLL at dll (a full path) once inside this process; none when it could not be started
+// the build at dll let go if this process has it mapped (before its file is removed)
+pub fn job_unload(dll: str) needs { Kernel } {
+    let w = utf16z(dll) ?? { return }
+    let m = Kernel.module_of(w)
+    if m != 0 { let _ = Kernel.free_lib(m) }
+}
+
 pub fn job_run(dll: str) -> Option<JobEnd> needs { Kernel } {
     let w = utf16z(dll) ?? { return .None }
-    let m = Kernel.load_lib(w)
+    let m0 = Kernel.module_of(w)
+    let m = if m0 != 0 { m0 } else { Kernel.load_lib(w) }
     if m == 0 { return .None }
     let nm = std.bytes.of_str("xampl_job")
     let nz: Vec<u8> = []
     for x in nm { nz.push(x) }
     nz.push(0)
     let start = Kernel.proc_addr(m, nz)
-    if start == 0 { let _ = Kernel.free_lib(m); return .None }
+    if start == 0 { return .None }
     // one thread uses the heap: no locking (HEAP_NO_SERIALIZE)
     let heap = Kernel.heap_create(1, 0, 0)
-    if heap == 0 { let _ = Kernel.free_lib(m); return .None }
+    if heap == 0 { return .None }
     // the block: the heap, then the job's output address and length and its errors' (zeroed)
     let block = Kernel.heap_alloc(heap, 8, 40)
     let ran = false
@@ -155,7 +166,6 @@ pub fn job_run(dll: str) -> Option<JobEnd> needs { Kernel } {
         }
     }
     let _ = Kernel.heap_destroy(heap)
-    let _ = Kernel.free_lib(m)
     if !ran { return .None }
     .Some(JobEnd { code: code, out: out, err: err })
 }
