@@ -1,0 +1,36 @@
+# 181: text words on Devanagari, emoji, accents, tabs: len, low, trim, split, find, cut, ank,
+# starts/ends, compare, json round trip
+#! native
+#! out =  0   [""] -1 -1 false false
+#! out =    -1 -1 
+#! out = true true "" true nil
+#! out = a 1 a a ["a"] -1 -1 false false
+#! out = a   97 97 a
+#! out = true true "a" true nil
+#! out = नमस्ते 18 नमस्ते नमस्ते ["नमस्ते"] -1 6 true false
+#! out =  नमस्ते  224 135 नमस्ते
+#! out = true false "नमस्ते" true nil
+#! out = 😀x😀 9 😀x😀 😀x😀 ["😀x😀"] 4 -1 false true
+#! out =  😀x😀  240 128 😀x😀
+#! out = true false "😀x😀" true nil
+#! out =   pad   7   pad   pad ["  pad  "] -1 -1 false false
+#! out =     pad    32 32   pad  
+#! out = true true "  pad  " true nil
+#! out = a,b,,c 6 a,b,,c a,b,,c ["a", "b", "", "c"] -1 -1 false false
+#! out = a, ,b,,c  97 99 a,b,,c
+#! out = true true "a,b,,c" true nil
+#! out = ÀÉÎ 6 àéî ÀÉÎ ["ÀÉÎ"] -1 -1 false false
+#! out = À ÀÉÎ  195 142 ÀÉÎ
+#! out = true false "ÀÉÎ" true nil
+#! out = ऋषि🚀 13 ऋषि🚀 ऋषि🚀 ["ऋषि🚀"] -1 -1 false false
+#! out =  ऋषि🚀  224 128 ऋषि🚀
+#! out = true false "ऋषि🚀" true nil
+#! out = tab	here 8 tab	here tab	here ["tab\there"] -1 -1 false false
+#! out = ta ab	here  116 101 tab	here
+#! out = true false "tab\there" true nil
+ts := ["", "a", "नमस्ते", "😀x😀", "  pad  ", "a,b,,c", "ÀÉÎ", "ऋषि🚀", "tab\there"]
+rep t in ts {
+    say("=", t, len(t), low(t), trim(t), split(t, ","), find(t, "x"), find(t, "स्"), starts(t, "न"), ends(t, "😀"))
+    say("=", cut(t, 0, 2), cut(t, 1, 100), cut(t, 2, 1), ank(t, 0), ank(t, len(t) - 1), glue(split(t, ""), "|"))
+    say("=", t + t == t + t, t < "m", json(t), unjson(json(t)) == t, kind(val(t)))
+}
