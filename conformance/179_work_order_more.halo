@@ -1,0 +1,58 @@
+# 179: more work order: push, max/min, deep kosh puts, loop conditions, reads inside a put
+#! native
+#! out [1, 5] 123
+#! out ${tn(1)}-${tn(2)} 
+#! out 4 1 4213
+#! out {p: {q: 5, r: 6}} 56rp
+#! out 3 0111213
+#! out 5 123
+#! out [5, 2, 3] 120
+#! out [[0, 0], [0, 8]] 00811
+#! out a1b a1b
+#! out 2 3.5 8372
+#! out {x1: "y2"} y2x1
+log := ""
+mem tn(x: num) -> num {
+    log <- log + x
+    ^ x
+}
+mem ts(x: str) -> str {
+    log <- log + x
+    ^ x
+}
+xs := []
+xs <- push(xs, tn(1))
+xs <- push(xs, tn(2) + tn(3))
+say(xs, log)
+log <- ""
+say("${tn(1)}-${tn(2)}", log)
+log <- ""
+say(max(tn(4), tn(2)), min(tn(1), tn(3)), log)
+log <- ""
+k := {p: {q: 1}}
+k.p.q <- tn(5)
+k[ts("p")][ts("r")] <- tn(6)
+say(k, log)
+log <- ""
+n := 0
+rep tn(n) < 3 && tn(1) > 0 { n <- n + 1 }
+say(n, log)
+log <- ""
+say(len([tn(1), tn(2)]) + tn(3), log)
+log <- ""
+ys := [1, 2, 3]
+ys[tn(0)] <- ys[tn(1)] + ys[tn(2)]
+say(ys, log)
+log <- ""
+zs := [[0, 0], [0, 0]]
+zs[tn(1)][tn(1)] <- zs[tn(0)][tn(0)] + tn(8)
+say(zs, log)
+log <- ""
+s := ts("a") + tn(1) + ts("b")
+say(s, log)
+log <- ""
+say(tn(8) % tn(3), tn(7) / tn(2), log)
+log <- ""
+q := {}
+q[ts("x") + tn(1)] <- ts("y") + tn(2)
+say(q, log)

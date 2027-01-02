@@ -1,0 +1,64 @@
+# 178: work order of calls in sums, lists, koshes, indexes, puts at every depth, conditions,
+# loops: native in xampl run's order (a put: the value, then its keys outermost first)
+#! native
+#! out 7 123
+#! out [1, 2, 3] 123
+#! out {a: 1, b: 2} 12
+#! out 25 15
+#! out [7, 20, 30] 70
+#! out abc abc
+#! out true 123455
+#! out {k: "v"} vk
+#! out 3 12
+#! out [[1, 2], [9, 4]] 901
+#! out -2 343
+#! out 1y
+#! out 02ii
+log := ""
+mem t(x) {
+    log <- log + x
+    ^ x
+}
+mem tn(x: num) -> num {
+    log <- log + x
+    ^ x
+}
+a := tn(1) + tn(2) * tn(3)
+say(a, log)
+log <- ""
+l := [tn(1), tn(2), tn(3)]
+say(l, log)
+log <- ""
+k := {a: tn(1), b: tn(2)}
+say(k, log)
+log <- ""
+xs := [10, 20, 30]
+say(xs[tn(1)] + tn(5), log)
+log <- ""
+xs[tn(0)] <- tn(7)
+say(xs, log)
+log <- ""
+say(t("a") + t("b") + t("c"), log)
+log <- ""
+say(tn(1) < tn(2) && tn(3) > tn(4) || tn(5) == tn(5), log)
+log <- ""
+m := {}
+m[t("k")] <- t("v")
+say(m, log)
+log <- ""
+mem two(p, q) {
+    ^ p + q
+}
+say(two(tn(1), tn(2)), log)
+log <- ""
+g := [[1, 2], [3, 4]]
+g[tn(1)][tn(0)] <- tn(9)
+say(g, log)
+log <- ""
+say(-tn(3) + tn(4) % tn(3), log)
+log <- ""
+on tn(1) == 1 { log <- log + "y" }
+say(log)
+log <- ""
+rep i in tn(0)..tn(2) { log <- log + "i" }
+say(log)

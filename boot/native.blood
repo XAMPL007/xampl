@@ -8400,6 +8400,29 @@ pub fn gen_part_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
 
 pub fn gen_setat(mut g: Gen, nd: Node) fails { XErr } {
     if gen_part_push(mut g, nd)? { return }
+    if path_calls(g, nd.kids[0]) {
+        // indexes that call or read the name: the value first, then those indexes outermost
+        // first (xampl run's order), kept in slots; the change made from the slots
+        let tv = gen_expr(mut g, nd.kids[1])?
+        let sv = new_slot(mut g)
+        movsd_store(mut g.a, 0, sv)
+        let kept: Vec<i64> = [sv]
+        let kt: Vec<u8> = [tv]
+        let p = nd.kids[0]
+        while g.nodes[p].kind == "index" || g.nodes[p].kind == "field" { p = g.nodes[p].kids[0] }
+        let base = g.nodes[p].text.clone()
+        let tgt = keep_keys(mut g, nd.kids[0], base, mut kept, mut kt)?
+        let vn = slot_node(mut g, sv, tv, nd.line)
+        let n2 = nd.clone()
+        n2.kids = [tgt, vn]
+        gen_setat_in(mut g, n2)?
+        for i in 0..kept.len() { drop_slot(mut g, kt[i], kept[i]) }
+        return
+    }
+    gen_setat_in(mut g, nd)?
+}
+
+pub fn gen_setat_in(mut g: Gen, nd: Node) fails { XErr } {
     let tv = gen_expr(mut g, nd.kids[1])?
     let sv = new_slot(mut g)
     movsd_store(mut g.a, 0, sv)
