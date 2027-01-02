@@ -1857,7 +1857,82 @@ mem w_cmp(a: u256, b: u256) -> num {
     ^ kut_wcmp(a, b)
 }
 
+#: anything but a u256 or a whole number where a u256 goes: xampl run's stop
+mem w_bad(x, what: str) -> u256 {
+    dosh(what + " should be u256 but is " + kind(x))
+    ^ kut_wnum(0)
+}
+
+#: anything but a number where a number goes (a bit count)
+mem w_nbad(x, what: str) -> num {
+    dosh(what + " should be a number but is " + kind(x))
+    ^ 0
+}
+
+#: shl / shr: n whole and >= 0 (more than 256 is 256, which gives 0)
+mem w_shift(a: u256, n: num, name: str, left: bool) -> u256 {
+    on n < 0 || n != floor(n) { dosh(name + "'s bit count should be a whole number >= 0") }
+    k := n
+    on k > 256 { k <- 256 }
+    on left { ^ kut_wshl(a, k) }
+    ^ kut_wshr(a, k)
+}
+
+#: the next number with as many 1 bits (0 after the last)
+mem w_pnext(x: u256) -> u256 {
+    one := kut_wnum(1)
+    z := kut_wnum(0)
+    on kut_wcmp(x, z) == 0 { ^ z }
+    t := kut_wor(x, kut_wsub(x, one))
+    t1 := kut_wadd(t, one)
+    on kut_wcmp(t1, z) == 0 { ^ z }
+    low := kut_wsub(kut_wand(kut_wnot(t), t1), one)
+    k := kut_wtz(x) + 1
+    on k > 256 { k <- 256 }
+    ^ kut_wor(t1, kut_wshr(low, k))
+}
+
+mem w_hex(a: u256) -> str {
+    ^ wt_hex(w_t(a))
+}
+
 # xampl run's bodies of the casts (a native build makes its own)
+mem kut_wand(a: u256, b: u256) -> u256 {
+    ^ band(a, b)
+}
+
+mem kut_wor(a: u256, b: u256) -> u256 {
+    ^ bor(a, b)
+}
+
+mem kut_wxor(a: u256, b: u256) -> u256 {
+    ^ bxor(a, b)
+}
+
+mem kut_wnot(a: u256) -> u256 {
+    ^ bnot(a)
+}
+
+mem kut_wones(a: u256) -> num {
+    ^ ones(a)
+}
+
+mem kut_wtz(a: u256) -> num {
+    ^ tz(a)
+}
+
+mem kut_wblen(a: u256) -> num {
+    ^ blen(a)
+}
+
+mem kut_wshl(a: u256, k: num) -> u256 {
+    ^ shl(a, k)
+}
+
+mem kut_wshr(a: u256, k: num) -> u256 {
+    ^ shr(a, k)
+}
+
 mem kut_wadd(a: u256, b: u256) -> u256 {
     ^ a + b
 }

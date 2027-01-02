@@ -184,7 +184,7 @@ i, -1 outside), `cut(t, a, b)`, and inside std/kut.xa `kut_raw kut_mk kut_kind k
 kut_strtod kut_chr`. A memory called with other types than before gets its own copy for those
 types. `s <- s + x` (and `s <- s + a + b + ...`) adds onto s in place when no other name shares it.
 Tensor math is native: `[1, 2] + 1`, `2 * xs`, `xs * ys` (one size), `-xs`, the one-value math words on a tensor (`abs(xs)`, `exp(xs)`); so is `xs == ys`. Not yet native (use
-`xampl run`): ordering lists (`<`), quantization (`quant rasa`), the `u256` words (`band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`) and a `u256` kept with other kinds (a mixed list, an untyped memory; `u256(x)`, its `+ - * / %`, orders and showing are native), `kot` (`join meet both none`), and system words. A stop inside
+`xampl run`): ordering lists (`<`), quantization (`quant rasa`), the `u256` words `mulmod powmod gcd inv kut ncr pat idx` and a `u256` kept with other kinds (a mixed list, an untyped memory; `u256(x)`, `+ - * / %`, orders, showing and `band bor bxor bnot shl shr ones tz blen pnext hex` are native), `kot` (`join meet both none`), and system words. A stop inside
 a std/kut.xa word names that word's line, not the caller's.
 
 A memory that is pure (no `say`, no top-level values, no `ok`) and calls itself more

@@ -326,8 +326,9 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     }
     if nd.kind == "bach" { out.insert("kut_code", true) }
     // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
-    if nd.kind == "var" && nd.text == "u256" {
-        for w in ["w_make", "w_of", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec"] { out.insert(w.clone(), true) }
+    if nd.kind == "var" && w_word(nd.text) {
+        for w in ["w_make", "w_of", "w_bad", "w_nbad", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec", "w_hex",
+                  "w_shift", "w_pnext"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
@@ -366,6 +367,8 @@ pub fn cast_word(nm: str) -> bool {
     nm == "kut_raw" || nm == "kut_mk" || nm == "kut_tens" || nm == "kut_kind" || nm == "kut_list" || nm == "kut_strtod" || nm == "kut_chr" || nm == "kut_rnd8"
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
+        || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -1854,7 +1857,7 @@ pub fn coerce_words_slow(mut g: Gen, want: u8, fmt: str, mode: i64, line: u64) {
 
 pub fn coerce(mut g: Gen, from: u8, to: u8, what: str, line: u64) {
     if from == to || to == TU || from == TU { return }
-    if from == TW || to == TW { g.w_boxed = true }
+    if (from == TW && to == TA) || (from == TA && to == TW) { g.w_boxed = true }
     if to == TA {
         if from == TV {
             // no value as a box: nil
@@ -2617,6 +2620,138 @@ pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fail
     // w_cmp gives -1, 0 or 1: compared with 0 by the same op
     bs(mut g.a, [0x66, 0x0F, 0x57, 0xC9])
     return num_op(mut g, op)
+}
+
+// u256 and the u256 words native builds do (std/kut.xa w_ words and casts)
+pub fn w_word(nm: str) -> bool {
+    nm == "u256" || nm == "band" || nm == "bor" || nm == "bxor" || nm == "bnot" || nm == "shl" || nm == "shr"
+        || nm == "ones" || nm == "tz" || nm == "blen" || nm == "pnext" || nm == "hex"
+}
+
+// the value in xmm0 (of type t) as a u256 in a slot, in xampl run's words: a u256 as it is, a whole
+// number 0..2^64 brought over (std/kut.xa w_of), anything else stops (w_bad); a box is refused
+pub fn w_arg(mut g: Gen, t: u8, what: str, line: u64) -> i64 fails { XErr } {
+    let s = new_slot(mut g)
+    movsd_store(mut g.a, 0, s)
+    if t == TW { return s }
+    if t == TA || t == TU { g.w_boxed = true; return s }
+    let w = new_slot(mut g)
+    rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, what))
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+    movsd_store(mut g.a, 0, w)
+    let _ = call_mem(mut g, if t == TN { "w_of" } else { "w_bad" }, [t, TS], [s, w], line)?
+    let s2 = new_slot(mut g)
+    movsd_store(mut g.a, 0, s2)
+    s2
+}
+
+// u256 casts on values already in slots: the 2-value and 1-value machine words
+pub fn w_op2(mut g: Gen, name: str, sa: i64, sb: i64) {
+    let sp = w_new(mut g)
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
+    for j in 0..4 {
+        let d = 16 + 8 * j
+        let op: u64 = if name == "kut_wadd" { if j == 0 { 0x03 } else { 0x13 } } else if name == "kut_wsub" { if j == 0 { 0x2B } else { 0x1B } }
+            else if name == "kut_wand" { 0x23 } else if name == "kut_wor" { 0x0B } else { 0x33 }
+        bs(mut g.a, [0x4C, 0x8B, 0x41, d, 0x4C, op, 0x42, d, 0x4C, 0x89, 0x40, d])
+    }
+    drop_slot(mut g, TW, sa)
+    drop_slot(mut g, TW, sb)
+    movsd_load(mut g.a, 0, sp)
+}
+
+// kut_wnot -> a u256; kut_wones kut_wtz kut_wblen -> a number
+pub fn w_op1(mut g: Gen, name: str, sa: i64) -> u8 {
+    if name == "kut_wnot" {
+        let sp = w_new(mut g)
+        rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+        for j in 0..4 {
+            let d = 16 + 8 * j
+            bs(mut g.a, [0x4C, 0x8B, 0x41, d, 0x49, 0xF7, 0xD0, 0x4C, 0x89, 0x40, d])
+        }
+        drop_slot(mut g, TW, sa)
+        movsd_load(mut g.a, 0, sp)
+        return TW
+    }
+    rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+    if name == "kut_wones" {
+        bs(mut g.a, [0x45, 0x31, 0xC0])
+        for j in 0..4 { bs(mut g.a, [0xF3, 0x4C, 0x0F, 0xB8, 0x49, 16 + 8 * j, 0x4D, 0x01, 0xC8]) }
+    } else {
+        let l_done = new_label(mut g.a)
+        let tz = name == "kut_wtz"
+        for jj in 0..4 {
+            let j: u64 = if tz { jj } else { 3 - jj }
+            let l_next = new_label(mut g.a)
+            bs(mut g.a, [0x4C, 0x8B, 0x41, 16 + 8 * j, 0x4D, 0x85, 0xC0])
+            jcc(mut g.a, 4, l_next)
+            if tz {
+                bs(mut g.a, [0xF3, 0x4D, 0x0F, 0xBC, 0xC0, 0x49, 0x81, 0xC0])
+                d32(mut g.a, (64 * j).to_i64())
+            } else {
+                bs(mut g.a, [0xF3, 0x4D, 0x0F, 0xBD, 0xC0, 0x49, 0xF7, 0xD8, 0x49, 0x81, 0xC0])
+                d32(mut g.a, (64 * (j + 1)).to_i64())
+            }
+            jmp(mut g.a, l_done)
+            place(mut g.a, l_next)
+        }
+        if tz { bs(mut g.a, [0x49, 0xC7, 0xC0, 0, 1, 0, 0]) } else { bs(mut g.a, [0x45, 0x31, 0xC0]) }
+        place(mut g.a, l_done)
+    }
+    bs(mut g.a, [0xF2, 0x49, 0x0F, 0x2A, 0xC0])
+    let sr = new_slot(mut g)
+    movsd_store(mut g.a, 0, sr)
+    drop_slot(mut g, TW, sa)
+    movsd_load(mut g.a, 0, sr)
+    TN
+}
+
+// kut_wshl / kut_wshr: a u256 moved by k bits (a whole number 0..256, 256 gives 0), piece by piece
+// with shld / shrd
+pub fn w_shift_code(mut g: Gen, left: bool, sa: i64, sk: i64) {
+    let sp = w_new(mut g)
+    let l_done = new_label(mut g.a)
+    movsd_load(mut g.a, 0, sk)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8, 0x48, 0x81, 0xF9])
+    d32(mut g.a, 256)
+    jcc(mut g.a, 3, l_done)
+    rbp_op(mut g.a, [0x48, 0x8B], 2, sa)
+    rbp_op(mut g.a, [0x4C, 0x8B], 0, sp)
+    bs(mut g.a, [0x49, 0x89, 0xC9, 0x49, 0xC1, 0xE9, 0x06, 0x83, 0xE1, 0x3F])
+    for ii in 0..4 {
+        let i: u64 = if left { 3 - ii } else { ii }
+        let l_skip = new_label(mut g.a)
+        let l_one = new_label(mut g.a)
+        bs(mut g.a, [0x49, 0xC7, 0xC2])
+        d32(mut g.a, i.to_i64())
+        if left {
+            bs(mut g.a, [0x4D, 0x29, 0xCA])
+            jcc(mut g.a, 8, l_skip)
+        } else {
+            bs(mut g.a, [0x4D, 0x01, 0xCA, 0x49, 0x83, 0xFA, 0x03])
+            jcc(mut g.a, 0xF, l_skip)
+        }
+        bs(mut g.a, [0x4A, 0x8B, 0x44, 0xD2, 0x10, 0x45, 0x31, 0xDB])
+        if left {
+            bs(mut g.a, [0x4D, 0x85, 0xD2])
+            jcc(mut g.a, 4, l_one)
+            bs(mut g.a, [0x4E, 0x8B, 0x5C, 0xD2, 0x08])
+            place(mut g.a, l_one)
+            bs(mut g.a, [0x4C, 0x0F, 0xA5, 0xD8])
+        } else {
+            bs(mut g.a, [0x49, 0x83, 0xFA, 0x03])
+            jcc(mut g.a, 4, l_one)
+            bs(mut g.a, [0x4E, 0x8B, 0x5C, 0xD2, 0x18])
+            place(mut g.a, l_one)
+            bs(mut g.a, [0x4C, 0x0F, 0xAD, 0xD8])
+        }
+        bs(mut g.a, [0x49, 0x89, 0x40, 16 + 8 * i])
+        place(mut g.a, l_skip)
+    }
+    place(mut g.a, l_done)
+    drop_slot(mut g, TW, sa)
+    movsd_load(mut g.a, 0, sp)
 }
 
 // a new u256 (4 cells, all 0, len 4): its pointer kept in a new slot (and left in rax)
@@ -4338,18 +4473,80 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
                     bs(mut g.a, [0x4C, 0x89, 0x50, 16 + 8 * k, 0x49, 0x89, 0xCA, 0x4C, 0x89, 0xD9, 0x45, 0x31, 0xDB])
                 }
             } else {
-                rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
-                rbp_op(mut g.a, [0x48, 0x8B], 2, sb)
-                for j in 0..4 {
-                    let d = 16 + 8 * j
-                    let op: u64 = if name == "kut_wadd" { if j == 0 { 0x03 } else { 0x13 } } else { if j == 0 { 0x2B } else { 0x1B } }
-                    bs(mut g.a, [0x4C, 0x8B, 0x41, d, 0x4C, op, 0x42, d, 0x4C, 0x89, 0x40, d])
-                }
+                drop_slot(mut g, TW, sp)
+                w_op2(mut g, name, sa, sb)
+                return TW
             }
             drop_slot(mut g, TW, sa)
             drop_slot(mut g, TW, sb)
             movsd_load(mut g.a, 0, sp)
             return TW
+        },
+        "kut_wand" | "kut_wor" | "kut_wxor" | "kut_wnot" | "kut_wones" | "kut_wtz" | "kut_wblen" | "kut_wshl" | "kut_wshr" => {
+            let two = name == "kut_wand" || name == "kut_wor" || name == "kut_wxor" || name == "kut_wshl" || name == "kut_wshr"
+            need_n(nargs, if two { 2 } else { 1 }, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            want(g, t0, TW, "$name's value", line)?
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            if !two { return w_op1(mut g, name, sa) }
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            if name == "kut_wshl" || name == "kut_wshr" {
+                want(g, t1, TN, "$name's bit count", line)?
+                w_shift_code(mut g, name == "kut_wshl", sa, sb)
+                return TW
+            }
+            want(g, t1, TW, "$name's second value", line)?
+            w_op2(mut g, name, sa, sb)
+            return TW
+        },
+        "band" | "bor" | "bxor" => {
+            need_n(nargs, 2, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let sa = w_arg(mut g, t0, "$name's first value", line)?
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            let sb = w_arg(mut g, t1, "$name's second value", line)?
+            w_op2(mut g, if name == "band" { "kut_wand" } else if name == "bor" { "kut_wor" } else { "kut_wxor" }, sa, sb)
+            return TW
+        },
+        "bnot" | "ones" | "tz" | "blen" => {
+            need_n(nargs, 1, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let sa = w_arg(mut g, t0, "$name's value", line)?
+            return w_op1(mut g, if name == "bnot" { "kut_wnot" } else { "kut_w$name" }, sa)
+        },
+        "pnext" | "hex" => {
+            need_n(nargs, 1, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let sa = w_arg(mut g, t0, "$name's value", line)?
+            return call_mem(mut g, "w_$name", [TW], [sa], line)?
+        },
+        "shl" | "shr" => {
+            need_n(nargs, 2, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            let sa = w_arg(mut g, t0, "$name's value", line)?
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            let sk = new_slot(mut g)
+            movsd_store(mut g.a, 0, sk)
+            let sn = new_slot(mut g)
+            rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, name))
+            bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+            movsd_store(mut g.a, 0, sn)
+            if t1 != TN {
+                if t1 == TA || t1 == TU { g.w_boxed = true }
+                let sn2 = new_slot(mut g)
+                rip_op(mut g.a, [0x48, 0x8D], 0, SEC_RDATA, rd_rcstr(mut g.a, "$name's bit count"))
+                bs(mut g.a, [0x66, 0x48, 0x0F, 0x6E, 0xC0])
+                movsd_store(mut g.a, 0, sn2)
+                let _ = call_mem(mut g, "w_nbad", [t1, TS], [sk, sn2], line)?
+                movsd_store(mut g.a, 0, sk)
+            }
+            let sl = new_slot(mut g)
+            movsd_rd(mut g.a, 0, if name == "shl" { g.c_one } else { g.c_zero })
+            movsd_store(mut g.a, 0, sl)
+            return call_mem(mut g, "w_shift", [TW, TN, TS, TB], [sa, sk, sn, sl], line)?
         },
         "kut_w16" => {
             // piece i (0..15, 16 bits each, lowest first) of a u256 as a number
@@ -4892,7 +5089,7 @@ pub fn gen_builtin(mut g: Gen, nd: Node, name: str, nargs: u64, line: u64) -> u8
             // box (a list's tensor mark, bit 1, makes it a tensor, as xampl run says)
             need_n(nargs, 1, name, line)?
             let t = gen_expr(mut g, nd.kids[1])?
-            let fixed = if t == TN { "num" } else if t == TB { "bool" } else if t == TS { "str" } else if t == TK { "kosh" } else if t == TV { "nil" } else if t == TN + TL { "tensor" } else { "" }
+            let fixed = if t == TN { "num" } else if t == TB { "bool" } else if t == TS { "str" } else if t == TK { "kosh" } else if t == TW { "u256" } else if t == TV { "nil" } else if t == TN + TL { "tensor" } else { "" }
             if fixed != "" {
                 let nm = fixed
                 let sv = new_slot(mut g)

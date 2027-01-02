@@ -1,0 +1,52 @@
+# 151: u256 bit words natively (band bor bxor bnot ones tz blen shl shr pnext hex) at every shift edge,
+# with xampl run's stops for bad bit counts and values
+#! native
+#! out 0x1030507090b0d0f0f0d0b09070503010 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f2f4f6f8fafcfef0fefcfaf8f6f4f2f0 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f00f 0xffffffffffffffffffffffffffffffffedcba9876543210f0123456789abcdef
+#! out 128 4 125 0 256 0 256
+#! out 0 0x123456789abcdef0fedcba9876543210 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+#! out 1 0x2468acf13579bde1fdb97530eca86420 0x7878787878787878787878787878787878787878787878787878787878787878
+#! out 63 0x91a2b3c4d5e6f787f6e5d4c3b2a19080000000000000000 0x1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+#! out 64 0x123456789abcdef0fedcba98765432100000000000000000 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+#! out 65 0x2468acf13579bde1fdb97530eca864200000000000000000 0x787878787878787878787878787878787878787878787878
+#! out 127 0x91a2b3c4d5e6f787f6e5d4c3b2a190800000000000000000000000000000000 0x1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1
+#! out 128 0x123456789abcdef0fedcba987654321000000000000000000000000000000000 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0
+#! out 200 0xdcba987654321000000000000000000000000000000000000000000000000000 0xf0f0f0f0f0f0f0
+#! out 255 0x0 0x1
+#! out 256 0x0 0x0
+#! out 300 0x0 0x0
+#! out 0x1f
+#! out 0x2f
+#! out 0x37
+#! out 0x3b
+#! out 0x3d
+#! out 0x3e
+#! out 0x4f
+#! out 0x57
+#! out 0x5b
+#! out 0x5d
+#! out 0x0 0x0 0x10000000000000000000000000 8
+#! out X0300 shl's bit count should be a whole number >= 0
+#! out X0300 shl's bit count should be a whole number >= 0
+#! out X0300 shl's bit count should be a number but is str
+#! out X0300 band's second value should be u256 but is str
+#! out X0300 hex's value should be u256 but is bool
+a := u256("0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0")
+b := u256("0x123456789abcdef0fedcba9876543210")
+say(hex(band(a, b)), hex(bor(a, b)), hex(bxor(a, 255)), hex(bnot(b)))
+say(ones(a), tz(b), blen(b), ones(u256(0)), tz(u256(0)), blen(u256(0)), blen(bnot(u256(0))))
+rep k in [0, 1, 63, 64, 65, 127, 128, 200, 255, 256, 300] {
+    say(k, hex(shl(b, k)), hex(shr(a, k)))
+}
+x := shl(u256(1), 5) - 1
+c := 0
+rep c < 10 {
+    say(hex(x))
+    x <- pnext(x)
+    c <- c + 1
+}
+say(hex(pnext(u256(0))), hex(pnext(bnot(u256(0)))), hex(shl(1, 100)), band(12, 10))
+bach { say(shl(b, -1)) } or e { say(e.code, e.msg) }
+bach { say(shl(b, 1.5)) } or e { say(e.code, e.msg) }
+bach { say(shl(b, "x")) } or e { say(e.code, e.msg) }
+bach { say(band(b, "x")) } or e { say(e.code, e.msg) }
+bach { say(hex(true)) } or e { say(e.code, e.msg) }
