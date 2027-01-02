@@ -1,0 +1,47 @@
+# 161: a memory of fib's shape (Sankalana, Pingala's ladder natively) gives the plain answers:
+# fractions, negatives, -0, a changing top-level k, sums past 2^52 fall back
+#! native
+#! out 0 1 1 832040 -3 2 0 0.25
+#! out 1822473 1 1 28
+#! out 328.5 0.5
+#! out 9349 4
+#! out 10946
+#! out -631
+#! out 0
+#! out 3e15 2.33e17 1.21393e20 -4038807 -3
+k := 2
+mem fib(n: num) -> num {
+    on n < k { ^ n }
+    ^ fib(n - 1) + fib(n - 2)
+}
+mem tri(n: num) -> num {
+    on n <= 3 { ^ 1 }
+    ^ tri(n - 3) + tri(n - 1)
+}
+mem w(n: num) -> num {
+    on n < k { ^ 0.5 }
+    ^ w(n - 2) + w(n - 5)
+}
+mem z(n: num) -> num {
+    on n < 1 { ^ 0 }
+    ^ z(n - 1) + z(n - 1)
+}
+say(fib(0), fib(1), fib(2), fib(30), fib(-3), fib(2.5), fib(-0), fib(0.25))
+say(tri(40), tri(3), tri(-7), tri(10.5))
+say(w(30), w(1))
+k <- 5
+say(fib(20), fib(4))
+k <- 2.5
+say(fib(20))
+k <- 0 - 3
+say(fib(6))
+say(z(20))
+mem g(n: num) -> num {
+    on n < 2 { ^ 1000000000000000 }
+    ^ g(n - 1) + g(n - 2)
+}
+mem h(n: num) -> num {
+    on n < 2 { ^ 0 - 3 }
+    ^ h(n - 1) + h(n - 2)
+}
+say(g(3), g(12), g(25), h(30), h(1))

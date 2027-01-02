@@ -203,6 +203,7 @@ pub struct Gen {
     lt_hint: Map<str, u8>,
     l_lnew: u64,
     l_wdiv: u64,
+    acc_busy: bool,
     l_wmm: u64,
     l_clone: u64,
     l_uniq: u64,
@@ -241,7 +242,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -569,6 +570,7 @@ pub fn new_slot(mut g: Gen) -> i64 {
 }
 
 pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
+    if !g.acc_busy && acc_fn(mut g, nm)? { return }
     let k = g.fn_node.lookup(nm) ?? 0
     let f = g.nodes[k].clone()
     let l = g.fn_label.lookup(nm) ?? 0
@@ -647,6 +649,265 @@ pub fn gen_fn(mut g: Gen, nm: str) fails { XErr } {
     g.a.mir_d.clear()
     bs(mut g.a, [0xC9, 0xC3])
     set_frame(mut g.a, fp, frame_size(g))
+}
+
+// the shape `mem f(n: num) -> num { on n < K { ^ E } ^ f(n - a) + f(n - b) }` (K a written number
+// or a top-level number, E n or a written number, a and b written numbers above 0, < or <=):
+// [a, b, K or -1 with the top-level name, E or nil marker, le]
+pub fn acc_shape(g: Gen, nm: str) -> (bool, f64, f64, f64, str, bool, f64, bool) {
+    let no: (bool, f64, f64, f64, str, bool, f64, bool) = (false, 0.0, 0.0, 0.0, "", false, 0.0, false)
+    let k = g.fn_node.lookup(nm) ?? 0
+    let f = g.nodes[k].clone()
+    if f.kids.len() != 2 { return no }
+    let pn = g.nodes[f.kids[0]].text.clone()
+    let body = g.nodes[f.kids[1]].clone()
+    if body.kind != "block" || body.kids.len() != 2 { return no }
+    let c = g.nodes[body.kids[0]].clone()
+    let r = g.nodes[body.kids[1]].clone()
+    if c.kind != "if" || c.kids.len() != 2 || r.kind != "ret" || r.kids.len() != 1 { return no }
+    let cd = g.nodes[c.kids[0]].clone()
+    if cd.kind != "bin" || (cd.text != "<" && cd.text != "<=") || cd.kids.len() != 2 { return no }
+    let cl = g.nodes[cd.kids[0]].clone()
+    let cr = g.nodes[cd.kids[1]].clone()
+    if cl.kind != "var" || cl.text != pn { return no }
+    let kv = 0.0
+    let kname = ""
+    if cr.kind == "num" { kv = cr.num } else if cr.kind == "var" && cr.text != pn && g.g_off.contains(cr.text) && (g.g_ty.lookup(cr.text) ?? TU) == TN {
+        kname = cr.text.clone()
+    } else { return no }
+    let tb = g.nodes[c.kids[1]].clone()
+    if tb.kind != "block" || tb.kids.len() != 1 { return no }
+    let br = g.nodes[tb.kids[0]].clone()
+    if br.kind != "ret" || br.kids.len() != 1 { return no }
+    let be = g.nodes[br.kids[0]].clone()
+    let base_n = be.kind == "var" && be.text == pn
+    if !base_n && be.kind != "num" { return no }
+    let sum = g.nodes[r.kids[0]].clone()
+    if sum.kind != "bin" || sum.text != "+" || sum.kids.len() != 2 { return no }
+    let steps: Vec<f64> = []
+    for ck in sum.kids {
+        let cn = g.nodes[ck].clone()
+        if cn.kind != "call" || cn.kids.len() != 2 || g.nodes[cn.kids[0]].kind != "var" || g.nodes[cn.kids[0]].text != nm { return no }
+        let ar = g.nodes[cn.kids[1]].clone()
+        if ar.kind != "bin" || ar.text != "-" || ar.kids.len() != 2 { return no }
+        let av = g.nodes[ar.kids[0]].clone()
+        let an = g.nodes[ar.kids[1]].clone()
+        if av.kind != "var" || av.text != pn || an.kind != "num" || !(an.num > 0.0) { return no }
+        steps.push(an.num)
+    }
+    let a = if steps[0] <= steps[1] { steps[0] } else { steps[1] }
+    let b = if steps[0] <= steps[1] { steps[1] } else { steps[0] }
+    (true, a, b, kv, kname, base_n, be.num, cd.text == "<=")
+}
+
+// a whole number within 2^52
+pub fn whole52(x: f64) -> bool { std.f64.floor(x) == x && x <= 4503599627370496.0 && x >= -4503599627370496.0 }
+
+// jump to l unless the number in xmm0 is whole with |x| <= 2^52 (sums of such stay exact)
+pub fn whole_guard(mut g: Gen, l: u64) {
+    movsd_rd(mut g.a, 1, rd_f64(mut g.a, 4503599627370496.0))
+    bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l)
+    jcc(mut g.a, 7, l)
+    movsd_rd(mut g.a, 1, rd_f64(mut g.a, -4503599627370496.0))
+    bs(mut g.a, [0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 2, l)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0, 0xF2, 0x48, 0x0F, 0x2A, 0xC8, 0x66, 0x0F, 0x2E, 0xC1])
+    jcc(mut g.a, 0xA, l)
+    jcc(mut g.a, 5, l)
+}
+
+// Sankalana (gathering): a memory of the shape above becomes one call and a loop that adds, as a
+// C compiler does: f(n) = f(n - a) + f(n - a - b) + ... + E. That adds in another order, the same
+// only while every value is a whole number within 2^52 (then no sum rounds): each is checked, and
+// on the first that is not, the memory's plain form (made beside it) gives the answer. The call
+// goes down by the smaller step, so the recursion is as deep as before (the same stop)
+pub fn acc_fn(mut g: Gen, nm: str) -> bool fails { XErr } {
+    let np_ok = (g.fn_pty.lookup(nm) ?? []).len() == 1 && (g.fn_pty.lookup(nm) ?? [])[0] == TN && (g.fn_ret.lookup(nm) ?? TU) == TN
+    if !np_ok || (g.fn_pure.lookup(nm) ?? false) { return false }
+    let (ok, a, b, kv, kname, base_n, bv, le) = acc_shape(g, nm)
+    if !ok { return false }
+    let k = g.fn_node.lookup(nm) ?? 0
+    let f = g.nodes[k].clone()
+    // the plain form, under its own label (its calls go to itself)
+    let l = g.fn_label.lookup(nm) ?? 0
+    let lp = new_label(mut g.a)
+    g.fn_label.insert(nm.clone(), lp)
+    g.acc_busy = true
+    gen_fn(mut g, nm)?
+    g.acc_busy = false
+    g.fn_label.insert(nm.clone(), l)
+    // the whole numbers must be sure first: a, b and a written K or E whole within 2^52
+    if !whole52(a) || !whole52(b) || (kname == "" && !whole52(kv)) || (!base_n && !whole52(bv)) {
+        // (not this form after all: the plain one stands under the memory's own label)
+        place(mut g.a, l)
+        jmp(mut g.a, lp)
+        return true
+    }
+    let koff = g.g_next
+    g.g_next += 8
+    let li = new_label(mut g.a)
+    let lu = new_label(mut g.a)
+    let l_plain = new_label(mut g.a)
+    // the door (xmm0 in, xmm0 out): n a whole number 0..2^52 (and K whole) goes to the whole-number
+    // form; anything else, or a sum past 2^52 there, to the plain form at this same depth
+    place(mut g.a, l)
+    let fp = prologue(mut g.a)
+    rip_op(mut g.a, [0x48, 0x3B], 4, SEC_DATA, D_SLIM)
+    let deep_ok = new_label(mut g.a)
+    jcc(mut g.a, 0x3, deep_ok)
+    emit_fail(mut g, f.line, rd_str(mut g.a, "too much recursion in '$nm'"), "X0404")
+    place(mut g.a, deep_ok)
+    g.a.mir_d.clear()
+    movsd_store(mut g.a, 0, -8)
+    bs(mut g.a, [0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85, 0xC0])
+    jcc(mut g.a, 8, l_plain)
+    whole_guard(mut g, l_plain)
+    if kname != "" {
+        rip_op(mut g.a, [0xF2, 0x0F, 0x10], 0, SEC_DATA, g.g_off.lookup(kname) ?? 0)
+        whole_guard(mut g, l_plain)
+    } else {
+        movsd_rd(mut g.a, 0, rd_f64(mut g.a, kv))
+    }
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC0])
+    rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, koff)
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2C, 0xC8])
+    // depth at most (n - K) / a + 2 calls of 80 bytes: when that fits above the stack floor the
+    // form that never looks is taken (the same answers, no stop possible)
+    let l_chk = new_label(mut g.a)
+    let l_got = new_label(mut g.a)
+    let l_pos = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x89, 0xC8])
+    rip_op(mut g.a, [0x48, 0x2B], 0, SEC_DATA, koff)
+    jcc(mut g.a, 0xD, l_pos)
+    bs(mut g.a, [0x31, 0xC0])
+    place(mut g.a, l_pos)
+    bs(mut g.a, [0x31, 0xD2, 0x49, 0xC7, 0xC0])
+    d32(mut g.a, a.to_i64())
+    bs(mut g.a, [0x49, 0xF7, 0xF0, 0x48, 0x83, 0xC0, 0x02, 0x48, 0x6B, 0xC0, 80, 0x48, 0x89, 0xE2])
+    rip_op(mut g.a, [0x48, 0x2B], 2, SEC_DATA, D_SLIM)
+    bs(mut g.a, [0x48, 0x39, 0xD0])
+    jcc(mut g.a, 3, l_chk)
+    if b <= 64.0 {
+        // Pingala's ladder: within one call f sees one K, so f(m) rests on m alone: the answers
+        // are built from the bottom, the base values below K first, then each m from the two
+        // below it, in a ring of the last b (no calls at all); every sum checked as before
+        let bi = b.to_i64()
+        let ai = a.to_i64()
+        let ring = g.g_next
+        g.g_next += 8 * b.to_u64()
+        let l_ldone = new_label(mut g.a)
+        let l_lloop = new_label(mut g.a)
+        let l_s1 = new_label(mut g.a)
+        let l_small = new_label(mut g.a)
+        rip_op(mut g.a, [0x4C, 0x8B], 0, SEC_DATA, koff)
+        if le { bs(mut g.a, [0x49, 0xFF, 0xC0]) }
+        bs(mut g.a, [0x49, 0x81, 0xE8])
+        d32(mut g.a, bi)
+        rip_op(mut g.a, [0x4C, 0x8D], 2, SEC_DATA, ring)
+        for q in 0..b.to_u64() {
+            if base_n { mop(mut g.a, [], [0x8D], 0, 8, 99, 1, q.to_i64()) } else {
+                bs(mut g.a, [0x48, 0xB8])
+                let bvi = bv.to_i64()
+                for z in 0..8 { b1(mut g.a, ((bvi >> (8 * z).to_i64()) & 255).to_u64()) }
+            }
+            mop(mut g.a, [], [0x89], 0, 10, 99, 1, (8 * q).to_i64())
+        }
+        bs(mut g.a, [0x49, 0x89, 0xC9, 0x4D, 0x29, 0xC1, 0x49, 0x81, 0xF9])
+        d32(mut g.a, bi)
+        jcc(mut g.a, 0xC, l_small)
+        bs(mut g.a, [0x49, 0xC7, 0xC3])
+        d32(mut g.a, if ai == bi { 0 } else { bi - ai })
+        bs(mut g.a, [0x31, 0xC9, 0x49, 0xC7, 0xC0])
+        d32(mut g.a, bi)
+        place(mut g.a, l_lloop)
+        mop(mut g.a, [], [0x8B], 0, 10, 11, 8, 0)
+        mop(mut g.a, [], [0x03], 0, 10, 1, 8, 0)
+        bs(mut g.a, [0x48, 0x89, 0xC2, 0x48, 0xC1, 0xFA, 0x34, 0x48, 0xFF, 0xC2, 0x48, 0x83, 0xFA, 0x01])
+        jcc(mut g.a, 7, l_plain)
+        mop(mut g.a, [], [0x89], 0, 10, 1, 8, 0)
+        bs(mut g.a, [0x4D, 0x39, 0xC8])
+        jcc(mut g.a, 4, l_ldone)
+        bs(mut g.a, [0x49, 0xFF, 0xC0, 0x49, 0xFF, 0xC3, 0x49, 0x83, 0xFB, bi.to_u64()])
+        jcc(mut g.a, 5, l_s1)
+        bs(mut g.a, [0x45, 0x31, 0xDB])
+        place(mut g.a, l_s1)
+        bs(mut g.a, [0x48, 0xFF, 0xC1, 0x48, 0x83, 0xF9, bi.to_u64()])
+        jcc(mut g.a, 5, l_lloop)
+        bs(mut g.a, [0x31, 0xC9])
+        jmp(mut g.a, l_lloop)
+        place(mut g.a, l_small)
+        mop(mut g.a, [], [0x8B], 0, 10, 9, 8, 0)
+        place(mut g.a, l_ldone)
+    } else {
+        call_label(mut g.a, lu)
+    }
+    jmp(mut g.a, l_got)
+    place(mut g.a, l_chk)
+    call_label(mut g.a, li)
+    place(mut g.a, l_got)
+    bs(mut g.a, [0x49, 0xBB, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x4C, 0x39, 0xD8])
+    jcc(mut g.a, 4, l_plain)
+    bs(mut g.a, [0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0xC9, 0xC3])
+    place(mut g.a, l_plain)
+    movsd_load(mut g.a, 0, -8)
+    bs(mut g.a, [0xC9])
+    jmp(mut g.a, lp)
+    set_frame(mut g.a, fp, 64)
+    // the whole-number form: n in rcx, the answer in rax (0x8000... when a sum left 2^52); a frame
+    // as big as the plain form's, its depth check one frame up (it runs one call below the door)
+    acc_int(mut g, li, true, a, b, koff, le, base_n, bv, f.line, nm)
+    if b > 64.0 { acc_int(mut g, lu, false, a, b, koff, le, base_n, bv, f.line, nm) }
+    true
+}
+
+// the whole-number form (see acc_fn) at label li; checked: each call looks at the stack floor
+// (unchecked only where the door proved the whole depth fits)
+pub fn acc_int(mut g: Gen, li: u64, checked: bool, a: f64, b: f64, koff: u64, le: bool, base_n: bool, bv: f64, line: u64, nm: str) {
+    place(mut g.a, li)
+    // n in rbx, the sum in rsi, K in rdi, 2^52 in r12 (kept across the calls: only this form calls
+    // itself); 4 saves + 40 = the plain form's 80 bytes a call
+    bs(mut g.a, [0x53, 0x56, 0x57, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x44, 0x24, 80])
+    if checked {
+        rip_op(mut g.a, [0x48, 0x3B], 0, SEC_DATA, D_SLIM)
+        let deep2 = new_label(mut g.a)
+        jcc(mut g.a, 0x3, deep2)
+        emit_fail(mut g, line, rd_str(mut g.a, "too much recursion in '$nm'"), "X0404")
+        place(mut g.a, deep2)
+    }
+    let l_loop = new_label(mut g.a)
+    let l_base = new_label(mut g.a)
+    let l_epi = new_label(mut g.a)
+    let l_bad = new_label(mut g.a)
+    bs(mut g.a, [0x48, 0x89, 0xCB, 0x31, 0xF6])
+    rip_op(mut g.a, [0x48, 0x8B], 7, SEC_DATA, koff)
+    bs(mut g.a, [0x49, 0xBC, 0, 0, 0, 0, 0, 0, 0x10, 0x00, 0x48, 0x39, 0xFB])
+    jcc(mut g.a, if le { 0xE } else { 0xC }, l_base)
+    place(mut g.a, l_loop)
+    bs(mut g.a, [0x48, 0x8D, 0x8B])
+    d32(mut g.a, 0 - a.to_i64())
+    call_label(mut g.a, li)
+    // (a marked answer, 0x8000..., leaves the range too)
+    bs(mut g.a, [0x48, 0x01, 0xC6, 0x4A, 0x8D, 0x04, 0x26, 0x48, 0xC1, 0xE8, 0x35])
+    jcc(mut g.a, 5, l_bad)
+    bs(mut g.a, [0x48, 0x81, 0xEB])
+    d32(mut g.a, b.to_i64())
+    bs(mut g.a, [0x48, 0x39, 0xFB])
+    jcc(mut g.a, if le { 0xF } else { 0xD }, l_loop)
+    place(mut g.a, l_base)
+    if base_n { bs(mut g.a, [0x48, 0x89, 0xD8]) } else {
+        bs(mut g.a, [0x48, 0xB8])
+        let bi = bv.to_i64()
+        for q in 0..8 { b1(mut g.a, ((bi >> (8 * q).to_i64()) & 255).to_u64()) }
+    }
+    bs(mut g.a, [0x48, 0x01, 0xF0, 0x4A, 0x8D, 0x14, 0x20, 0x48, 0xC1, 0xEA, 0x35])
+    jcc(mut g.a, 5, l_bad)
+    place(mut g.a, l_epi)
+    bs(mut g.a, [0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0xC3])
+    place(mut g.a, l_bad)
+    bs(mut g.a, [0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0x80])
+    jmp(mut g.a, l_epi)
 }
 
 // after a call into Xampl code: the kept parameters' registers read back from their slots
