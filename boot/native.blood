@@ -203,6 +203,7 @@ pub struct Gen {
     lt_hint: Map<str, u8>,
     l_lnew: u64,
     l_wdiv: u64,
+    l_wmm: u64,
     l_clone: u64,
     l_uniq: u64,
     l_lpush: u64,
@@ -240,7 +241,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -329,7 +330,7 @@ pub fn names_used(g: Gen, n: u64, mut out: Map<str, bool>) {
     // a u256 is made only by u256(x): its signs and showing call these std/kut.xa words
     if nd.kind == "var" && w_word(nd.text) {
         for w in ["w_make", "w_of", "w_bad", "w_nbad", "w_add", "w_sub", "w_mul", "w_div", "w_mod", "w_cmp", "w_dec", "w_hex",
-                  "w_shift", "w_pnext"] { out.insert(w.clone(), true) }
+                  "w_shift", "w_pnext", "w_read", "w_mulmod", "w_powmod", "w_gcd", "w_inv", "w_submod"] { out.insert(w.clone(), true) }
     }
     if nd.kind == "index" || nd.kind == "setat" { out.insert("kut_idx_err", true) }
     // a part set on a value known only while running may be a kosh's
@@ -369,7 +370,7 @@ pub fn cast_word(nm: str) -> bool {
         || nm == "kut_wnum" || nm == "kut_w16" || nm == "kut_wmk16"
         || nm == "kut_wadd" || nm == "kut_wsub" || nm == "kut_wmul" || nm == "kut_wcmp"
         || nm == "kut_wand" || nm == "kut_wor" || nm == "kut_wxor" || nm == "kut_wnot" || nm == "kut_wones"
-        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod"
+        || nm == "kut_wtz" || nm == "kut_wblen" || nm == "kut_wshl" || nm == "kut_wshr" || nm == "kut_wdiv" || nm == "kut_wmod" || nm == "kut_wmm"
 }
 
 // memories nothing reaches are left out (xampl run never runs them either): the built-in kut
@@ -463,6 +464,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_lnew = new_label(mut g.a)
     // made on first use (kut_wdiv/kut_wmod), after the memories; each pass starts without it
     g.l_wdiv = 0
+    g.l_wmm = 0
     g.l_clone = new_label(mut g.a)
     g.l_uniq = new_label(mut g.a)
     g.l_lpush = new_label(mut g.a)
@@ -543,7 +545,8 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
         }
         if !more { break }
     }
-    if g.l_wdiv != 0 { emit_wdiv(mut g) }
+    if g.l_wdiv != 0 { emit_wdiv(mut g, false) }
+    if g.l_wmm != 0 { emit_wdiv(mut g, true) }
     if g.w_boxed { fail err(0, "a u256 kept with values of other kinds (a mixed list, an untyped memory) is not native yet (use xampl run)") }
     g.a.data_len = g.g_next
     entry
@@ -2630,6 +2633,7 @@ pub fn w_bin(mut g: Gen, op: str, ta: u8, sa: i64, tb: u8, line: u64) -> u8 fail
 pub fn w_word(nm: str) -> bool {
     nm == "u256" || nm == "band" || nm == "bor" || nm == "bxor" || nm == "bnot" || nm == "shl" || nm == "shr"
         || nm == "ones" || nm == "tz" || nm == "blen" || nm == "pnext" || nm == "hex"
+        || nm == "mulmod" || nm == "powmod" || nm == "gcd" || nm == "inv"
 }
 
 // the value in xmm0 (of type t) as a u256 in a slot, in xampl run's words: a u256 as it is, a whole
@@ -2799,7 +2803,9 @@ pub fn rr(mut a: Asm, pre: Vec<u64>, op: Vec<u64>, reg: u64, rm: u64) {
 // top of its word (a moves the same, into 5 words); each quotient word is guessed from the top two
 // words over the divisor's top word, made smaller at most twice against the next word, then
 // q * divisor is taken off (added back once if it was one too many); the remainder moves back down.
-pub fn emit_wdiv(mut g: Gen) {
+// wide (mulmod): wmm(a in rcx, m in rdx, b in r8, remainder block in r9): the 512-bit a * b (8 words,
+// schoolbook) is divided the same way (no quotient kept); a divisor of one word takes 8 divs.
+pub fn emit_wdiv(mut g: Gen, wide: bool) {
     let ax: u64 = 0
     let cx: u64 = 1
     let dx: u64 = 2
@@ -2808,18 +2814,59 @@ pub fn emit_wdiv(mut g: Gen) {
     let si: u64 = 6
     let di: u64 = 7
     let no: u64 = 99
-    let uu: i64 = -128
+    let uu: i64 = -136
     let vv: i64 = -168
     let qp: i64 = -176
     let rp: i64 = -184
     let ss: i64 = -192
-    place(mut g.a, g.l_wdiv)
+    let pp: i64 = -256
+    let nw: u64 = if wide { 8 } else { 4 }
+    let l_out = new_label(mut g.a)
+    place(mut g.a, if wide { g.l_wmm } else { g.l_wdiv })
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC])
-    d32(mut g.a, 0x98)
-    mop(mut g.a, [], [0x89], 8, bp, no, 1, qp)
+    d32(mut g.a, 0xC8)
+    if !wide { mop(mut g.a, [], [0x89], 8, bp, no, 1, qp) }
     mop(mut g.a, [], [0x89], 9, bp, no, 1, rp)
     rr(mut g.a, [], [0x89], cx, si)
     rr(mut g.a, [], [0x89], dx, di)
+    if wide {
+        // p = a * b: row i of a times every word of b, r10 the carry
+        for k in 0..8 {
+            mop(mut g.a, [], [0xC7], 0, bp, no, 1, pp + (8 * k).to_i64())
+            d32(mut g.a, 0)
+        }
+        for i in 0..4 {
+            rr(mut g.a, [], [0xC7], 0, 10)
+            d32(mut g.a, 0)
+            for j in 0..4 {
+                mop(mut g.a, [], [0x8B], ax, si, no, 1, (16 + 8 * i).to_i64())
+                mop(mut g.a, [], [0xF7], 4, 8, no, 1, (16 + 8 * j).to_i64())
+                mop(mut g.a, [], [0x03], ax, bp, no, 1, pp + (8 * (i + j)).to_i64())
+                bs(mut g.a, [0x48, 0x83, 0xD2, 0x00])
+                rr(mut g.a, [], [0x01], 10, ax)
+                bs(mut g.a, [0x48, 0x83, 0xD2, 0x00])
+                mop(mut g.a, [], [0x89], ax, bp, no, 1, pp + (8 * (i + j)).to_i64())
+                rr(mut g.a, [], [0x89], dx, 10)
+            }
+            mop(mut g.a, [], [0x89], 10, bp, no, 1, pp + (8 * (i + 4)).to_i64())
+        }
+        // a divisor of one word: div from the top word down
+        let l_multi = new_label(mut g.a)
+        mop(mut g.a, [], [0x8B], ax, di, no, 1, 24)
+        mop(mut g.a, [], [0x0B], ax, di, no, 1, 32)
+        mop(mut g.a, [], [0x0B], ax, di, no, 1, 40)
+        jcc(mut g.a, 5, l_multi)
+        mop(mut g.a, [], [0x8B], 10, di, no, 1, 16)
+        bs(mut g.a, [0x31, 0xD2])
+        for k in 0..8 {
+            mop(mut g.a, [], [0x8B], ax, bp, no, 1, pp + (8 * (7 - k)).to_i64())
+            rr(mut g.a, [], [0xF7], 6, 10)
+        }
+        mop(mut g.a, [], [0x8B], 8, bp, no, 1, rp)
+        mop(mut g.a, [], [0x89], dx, 8, no, 1, 16)
+        jmp(mut g.a, l_out)
+        place(mut g.a, l_multi)
+    }
     // n: the divisor's pieces (2..4) in r12
     let l_n = new_label(mut g.a)
     rr(mut g.a, [], [0xC7], 0, 12)
@@ -2846,23 +2893,26 @@ pub fn emit_wdiv(mut g: Gen) {
         rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
         mop(mut g.a, [], [0x89], ax, bp, no, 1, vv + (8 * i).to_i64())
     }
+    // the dividend's words: a's block, or p on the frame
+    let sb: u64 = if wide { bp } else { si }
+    let s0: i64 = if wide { pp } else { 16 }
     bs(mut g.a, [0x31, 0xC0])
-    mop(mut g.a, [], [0x8B], dx, si, no, 1, 40)
+    mop(mut g.a, [], [0x8B], dx, sb, no, 1, s0 + (8 * (nw - 1)).to_i64())
     rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
-    mop(mut g.a, [], [0x89], ax, bp, no, 1, uu + 32)
-    for k in 0..4 {
-        let i = 3 - k
-        mop(mut g.a, [], [0x8B], ax, si, no, 1, (16 + 8 * i).to_i64())
-        if i > 0 { mop(mut g.a, [], [0x8B], dx, si, no, 1, (8 + 8 * i).to_i64()) } else { bs(mut g.a, [0x31, 0xD2]) }
+    mop(mut g.a, [], [0x89], ax, bp, no, 1, uu + (8 * nw).to_i64())
+    for k in 0..nw {
+        let i = nw - 1 - k
+        mop(mut g.a, [], [0x8B], ax, sb, no, 1, s0 + (8 * i).to_i64())
+        if i > 0 { mop(mut g.a, [], [0x8B], dx, sb, no, 1, s0 + (8 * i - 8).to_i64()) } else { bs(mut g.a, [0x31, 0xD2]) }
         rr(mut g.a, [], [0x0F, 0xA5], dx, ax)
         mop(mut g.a, [], [0x89], ax, bp, no, 1, uu + (8 * i).to_i64())
     }
     // vt (r13) and vs (r14): the top two pieces of v
     mop(mut g.a, [], [0x8B], 13, bp, 12, 8, vv - 8)
     mop(mut g.a, [], [0x8B], 14, bp, 12, 8, vv - 16)
-    // j (r15) from 4 - n down to 0; rbx = j + n
+    // j (r15) from nw - n down to 0; rbx = j + n
     rr(mut g.a, [], [0xC7], 0, 15)
-    d32(mut g.a, 4)
+    d32(mut g.a, nw.to_i64())
     rr(mut g.a, [], [0x29], 12, 15)
     let l_j = new_label(mut g.a)
     place(mut g.a, l_j)
@@ -2970,8 +3020,10 @@ pub fn emit_wdiv(mut g: Gen) {
     b1(mut g.a, 0)
     bs(mut g.a, [0x48, 0xFF, 0xCE])
     place(mut g.a, l_store)
-    mop(mut g.a, [], [0x8B], ax, bp, no, 1, qp)
-    mop(mut g.a, [], [0x89], si, ax, 15, 8, 16)
+    if !wide {
+        mop(mut g.a, [], [0x8B], ax, bp, no, 1, qp)
+        mop(mut g.a, [], [0x89], si, ax, 15, 8, 16)
+    }
     bs(mut g.a, [0x49, 0xFF, 0xCF])
     jcc(mut g.a, 9, l_j)
     // the remainder: u moved back down by s
@@ -2983,6 +3035,7 @@ pub fn emit_wdiv(mut g: Gen) {
         rr(mut g.a, [], [0x0F, 0xAD], dx, ax)
         mop(mut g.a, [], [0x89], ax, 8, no, 1, (16 + 8 * i).to_i64())
     }
+    place(mut g.a, l_out)
     bs(mut g.a, [0x48, 0x8D, 0x65, 0xC8, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0x5D, 0xC3])
 }
 
@@ -4722,6 +4775,34 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             w_op2(mut g, name, sa, sb)
             return TW
         },
+        "kut_wmm" => {
+            // (a * b) % m, m not 0 (std/kut.xa checked): the wide long division (emit_wdiv)
+            need_n(nargs, 3, name, line)?
+            let t0 = gen_expr(mut g, nd.kids[1])?
+            want(g, t0, TW, "$name's first value", line)?
+            let sa = new_slot(mut g)
+            movsd_store(mut g.a, 0, sa)
+            let t1 = gen_expr(mut g, nd.kids[2])?
+            want(g, t1, TW, "$name's second value", line)?
+            let sb = new_slot(mut g)
+            movsd_store(mut g.a, 0, sb)
+            let t2 = gen_expr(mut g, nd.kids[3])?
+            want(g, t2, TW, "$name's modulus", line)?
+            let sm = new_slot(mut g)
+            movsd_store(mut g.a, 0, sm)
+            let sp = w_new(mut g)
+            if g.l_wmm == 0 { g.l_wmm = new_label(mut g.a) }
+            rbp_op(mut g.a, [0x48, 0x8B], 1, sa)
+            rbp_op(mut g.a, [0x48, 0x8B], 2, sm)
+            rbp_op(mut g.a, [0x4C, 0x8B], 0, sb)
+            rbp_op(mut g.a, [0x4C, 0x8B], 1, sp)
+            call_label(mut g.a, g.l_wmm)
+            drop_slot(mut g, TW, sa)
+            drop_slot(mut g, TW, sb)
+            drop_slot(mut g, TW, sm)
+            movsd_load(mut g.a, 0, sp)
+            return TW
+        },
         "kut_wdiv" | "kut_wmod" => {
             // a / m or a % m (m not 0, std/kut.xa checked): by one 64-bit divisor with div from the
             // top piece down; else by words (emit_wdiv)
@@ -4783,6 +4864,21 @@ pub fn gen_call(mut g: Gen, nd: Node) -> u8 fails { XErr } {
             let t0 = gen_expr(mut g, nd.kids[1])?
             let sa = w_arg(mut g, t0, "$name's value", line)?
             return w_op1(mut g, if name == "bnot" { "kut_wnot" } else { "kut_w$name" }, sa)
+        },
+        "mulmod" | "powmod" | "gcd" | "inv" => {
+            // written in Xampl (std/kut.xa w_mulmod ...), on the wide long division kut_wmm
+            let n3 = name == "mulmod" || name == "powmod"
+            need_n(nargs, if n3 { 3 } else { 2 }, name, line)?
+            let whats: Vec<str> = if n3 { ["$name's first value", "$name's second value", "$name's modulus"] }
+                else if name == "gcd" { ["gcd's first value", "gcd's second value"] } else { ["inv's value", "inv's modulus"] }
+            let ss: Vec<i64> = []
+            let ts: Vec<u8> = []
+            for i in 0..whats.len() {
+                let t = gen_expr(mut g, nd.kids[i + 1])?
+                ss.push(w_arg(mut g, t, whats[i].clone(), line)?)
+                ts.push(TW)
+            }
+            return call_mem(mut g, "w_$name", ts, ss, line)?
         },
         "pnext" | "hex" => {
             need_n(nargs, 1, name, line)?

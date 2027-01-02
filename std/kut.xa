@@ -1445,6 +1445,10 @@ mem kut_code(m: str) -> str {
     on find(m, "loop ran") >= 0 { ^ "X0403" }
     on find(m, "recursion") >= 0 { ^ "X0404" }
     on find(m, "unknown format") >= 0 { ^ "X0405" }
+    on (find(m, " needs a ") >= 0 && find(m, ", not ") >= 0) || find(m, "needs a program name") >= 0 { ^ "X0300" }
+    on find(m, "names ") >= 0 && find(m, " value(s) but ") >= 0 { ^ "X0203" }
+    on find(m, " must be ") >= 0 || find(m, "needs a limit of") >= 0 || find(m, "modulus is zero") >= 0 || find(m, "has no inverse") >= 0 || find(m, "is not below") >= 0 || find(m, "that fits in 256 bits") >= 0 || find(m, "needs a text of at least") >= 0 || find(m, "needs one weight per value") >= 0 { ^ "X0407" }
+    on find(m, "cannot write") >= 0 || find(m, "could not be started") >= 0 || find(m, "did not answer") >= 0 { ^ "X0802" }
     ^ "X0999"
 }
 
@@ -1810,12 +1814,76 @@ mem w_of(x, what: str) -> u256 {
 
 #: u256(x): a whole number 0..2^64, or a text (decimal, 0x hex, 0b binary, _ between digits)
 mem w_make(x) -> u256 {
-    on kind(x) == "str" {
-        p := wt_parse(x)
-        on p == nil { dosh("'" + x + "' is not a whole number that fits in 256 bits (decimal, 0x hex or 0b binary)") }
-        ^ kut_wmk16(p)
-    }
+    on kind(x) == "str" { ^ w_read(x) }
     ^ w_of(x, "u256's value")
+}
+
+#: a text as a u256: digits gathered into a number (13 hex, 52 binary or 15 decimal digits, exact
+#: below 2^53), then the u256 so far moved over and the number added; past 2^256 or a wrong letter
+#: stops (wt_parse is the reference)
+mem w_read(t: str) -> u256 {
+    bad := "'" + t + "' is not a whole number that fits in 256 bits (decimal, 0x hex or 0b binary)"
+    n := len(t)
+    on n == 0 { dosh(bad) }
+    v := kut_wnum(0)
+    c1 := 0
+    on n > 2 { c1 <- ank(t, 1) }
+    on n > 2 && ank(t, 0) == 48 && (c1 == 120 || c1 == 88 || c1 == 98 || c1 == 66) {
+        bits := 1
+        most := 52
+        on c1 == 120 || c1 == 88 {
+            bits <- 4
+            most <- 13
+        }
+        base := pow(2, bits)
+        i := 2
+        rep i < n {
+            part := 0
+            k := 0
+            rep i < n && k < most {
+                c := ank(t, i)
+                on c != 95 {
+                    dg := 99
+                    on c >= 48 && c <= 57 { dg <- c - 48 }
+                    or c >= 97 && c <= 102 { dg <- c - 87 }
+                    or c >= 65 && c <= 70 { dg <- c - 55 }
+                    on dg >= base { dosh(bad) }
+                    part <- part * base + dg
+                    k <- k + 1
+                }
+                i <- i + 1
+            }
+            on k > 0 {
+                on kut_wblen(v) > 0 && kut_wblen(v) + bits * k > 256 { dosh(bad) }
+                v <- kut_wor(kut_wshl(v, bits * k), kut_wnum(part))
+            }
+        }
+        ^ v
+    }
+    top := kut_wnot(kut_wnum(0))
+    i := 0
+    rep i < n {
+        part := 0
+        k := 0
+        scale := 1
+        rep i < n && k < 15 {
+            c := ank(t, i)
+            on c != 95 {
+                on c < 48 || c > 57 { dosh(bad) }
+                part <- part * 10 + c - 48
+                scale <- scale * 10
+                k <- k + 1
+            }
+            i <- i + 1
+        }
+        on k > 0 {
+            sw := kut_wnum(scale)
+            pw := kut_wnum(part)
+            on kut_wcmp(v, w_div(kut_wsub(top, pw), sw)) > 0 { dosh(bad) }
+            v <- kut_wadd(kut_wmul(v, sw), pw)
+        }
+    }
+    ^ v
 }
 
 #: the 16 pieces of a u256
@@ -1890,6 +1958,67 @@ mem w_bad(x, what: str) -> u256 {
     ^ kut_wnum(0)
 }
 
+#: (a * b) mod m, exact (the 512-bit product divided by words)
+mem w_mulmod(a: u256, b: u256, m: u256) -> u256 {
+    on kut_wblen(m) == 0 { dosh("mulmod: modulus is zero") }
+    ^ kut_wmm(a, b, m)
+}
+
+#: x^e mod m: square and multiply from e's lowest bit up
+mem w_powmod(x: u256, e: u256, m: u256) -> u256 {
+    on kut_wblen(m) == 0 { dosh("powmod: modulus is zero") }
+    one := kut_wnum(1)
+    base := w_mod(x, m)
+    r := one
+    on kut_wcmp(m, one) == 0 { r <- kut_wnum(0) }
+    n := kut_wblen(e)
+    i := 0
+    rep i < n {
+        on kut_wblen(kut_wand(kut_wshr(e, i), one)) > 0 { r <- kut_wmm(r, base, m) }
+        on i + 1 < n { base <- kut_wmm(base, base, m) }
+        i <- i + 1
+    }
+    ^ r
+}
+
+#: the greatest common divisor (remainders, Euclid's and Aryabhata's way)
+mem w_gcd(x: u256, y: u256) -> u256 {
+    a := x
+    b := y
+    rep kut_wblen(b) > 0 {
+        r := w_mod(a, b)
+        a <- b
+        b <- r
+    }
+    ^ a
+}
+
+#: (x - y) mod m for x, y below m
+mem w_submod(x: u256, y: u256, m: u256) -> u256 {
+    on kut_wcmp(x, y) >= 0 { ^ kut_wsub(x, y) }
+    ^ kut_wsub(m, kut_wsub(y, x))
+}
+
+#: the inverse of a mod m (Kuttaka: the remainders carry their multipliers)
+mem w_inv(a: u256, m: u256) -> u256 {
+    on kut_wblen(m) == 0 { dosh("inv: " + w_dec(a) + " has no inverse mod " + w_dec(m) + " (they share a factor)") }
+    r0 := m
+    r1 := w_mod(a, m)
+    s0 := kut_wnum(0)
+    s1 := kut_wnum(1)
+    rep kut_wblen(r1) > 0 {
+        q := w_div(r0, r1)
+        r2 := w_mod(r0, r1)
+        s2 := w_submod(s0, kut_wmm(q, s1, m), m)
+        r0 <- r1
+        r1 <- r2
+        s0 <- s1
+        s1 <- s2
+    }
+    on kut_wcmp(r0, kut_wnum(1)) != 0 { dosh("inv: " + w_dec(a) + " has no inverse mod " + w_dec(m) + " (they share a factor)") }
+    ^ s0
+}
+
 #: anything but a number where a number goes (a bit count)
 mem w_nbad(x, what: str) -> num {
     dosh(what + " should be a number but is " + kind(x))
@@ -1950,6 +2079,10 @@ mem kut_wtz(a: u256) -> num {
 
 mem kut_wblen(a: u256) -> num {
     ^ blen(a)
+}
+
+mem kut_wmm(a: u256, b: u256, m: u256) -> u256 {
+    ^ mulmod(a, b, m)
 }
 
 mem kut_wdiv(a: u256, b: u256) -> u256 {

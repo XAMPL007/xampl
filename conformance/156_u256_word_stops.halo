@@ -1,0 +1,19 @@
+# 156: native mulmod powmod inv stops (zero modulus, no inverse, a wrong kind) and the small
+# cases (gcd(0, 0), inv mod 1, 0^0, anything mod 1)
+#! native
+#! out X0407 mulmod: modulus is zero
+#! out X0407 powmod: modulus is zero
+#! out X0407 inv: 6 has no inverse mod 9 (they share a factor)
+#! out X0407 inv: 6 has no inverse mod 0 (they share a factor)
+#! out X0300 mulmod's second value should be u256 but is str
+#! out 0 0 1 0
+rep f in [0, 1, 2, 3, 4, 5] {
+    bach {
+        on f == 0 { say(mulmod(u256(3), u256(4), u256(0))) }
+        on f == 1 { say(powmod(u256(3), u256(4), u256(0))) }
+        on f == 2 { say(inv(u256(6), u256(9))) }
+        on f == 3 { say(inv(u256(6), u256(0))) }
+        on f == 4 { say(mulmod(u256(3), "x", u256(5))) }
+        on f == 5 { say(gcd(u256(0), u256(0)), inv(u256(5), u256(1)), powmod(u256(0), u256(0), u256(7)), powmod(u256(9), u256(5), u256(1))) }
+    } or e { say(e.code, e.msg) }
+}
