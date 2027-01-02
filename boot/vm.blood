@@ -33,6 +33,9 @@ pub const G_CALL: u64 = 17   // a <- memory callees[b] with the values in slots 
 pub const G_RET: u64 = 18    // give back a
 pub const G_LOOP: u64 = 19   // count a turn of a while loop (gives up past 100 million)
 pub const G_JNLT: u64 = 20   // to c when a < b (the for loop's test: on while a < b)
+pub const G_ADDK: u64 = 21   // a <- b + consts[c]
+pub const G_SUBK: u64 = 22   // a <- b - consts[c]
+pub const G_MULK: u64 = 23   // a <- b * consts[c]
 
 pub struct Gk {
     code: Vec<u64>,
@@ -42,6 +45,9 @@ pub struct Gk {
     nregs: u64,
     // a loop's names from outside it (slots 0, 1, ...): read in at the start, written back at the end
     fnames: Vec<str>,
+    // top values read once per outer run (ganak code is pure: nothing changes them while it runs)
+    gval: Vec<f64>,
+    gseen: Vec<u64>,
 }
 
 pub struct Gc {
@@ -101,7 +107,7 @@ pub fn gk_compile(mut e: Env, f: u64) -> (Gk, bool) {
     gc_stmt(mut e, mut c, e.nodes[f].kids[ks - 1])
     // falling off the end gives nil in the tree walker: ganak gives up there
     gc_emit(mut c, G_JMP, 0, 0, 0xFFFFFFFF)
-    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1, fnames: [] }
+    let k = Gk { code: c.code, consts: c.consts, gnames: c.gnames, callees: c.callees, nregs: c.maxr + 1, fnames: [], gval: [], gseen: [] }
     e.gwhy = c.why.clone()
     (k, c.ok)
 }
@@ -308,7 +314,15 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
         let o = if op == "+" { G_ADD } else if op == "-" { G_SUB } else if op == "*" { G_MUL } else if op == "/" { G_DIV } else if op == "%" { G_MOD } else { NO }
         if o == NO { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
         let a = gc_expr(mut e, mut c, e.nodes[n].kids[0])
-        let b = gc_expr(mut e, mut c, e.nodes[n].kids[1])
+        // x - 1: the written number goes in the step itself
+        let rk = e.nodes[n].kids[1]
+        if (o == G_ADD || o == G_SUB || o == G_MUL) && e.nodes[rk].kind == "num" {
+            let ki = gc_const(mut c, e.nodes[rk].num)
+            let r = gc_alloc(mut c)
+            gc_emit(mut c, if o == G_ADD { G_ADDK } else if o == G_SUB { G_SUBK } else { G_MULK }, r, a, ki)
+            return r
+        }
+        let b = gc_expr(mut e, mut c, rk)
         let r = gc_alloc(mut c)
         gc_emit(mut c, o, r, a, b)
         return r
@@ -327,7 +341,11 @@ pub fn gc_expr(mut e: Env, mut c: Gc, n: u64) -> u64 {
             let t = gc_alloc(mut c)
             let r = gc_expr(mut e, mut c, e.nodes[n].kids[i + 1])
             if e.nodes[e.nodes[n].kids[i + 1]].kind == "role" { c.why = "${c.why} x:${e.nodes[n].kind}"; c.ok = false; return 0 }
-            if r != t { gc_emit(mut c, G_MOV, t, r, 0) }
+            // a new value's last step writes straight into the call's slot (no copy)
+            let lp = c.code.len()
+            if r > t && lp >= 4 && c.code[lp - 3] == r && c.code[lp - 4] != G_CALL && c.code[lp - 4] != G_GLOB {
+                c.code[lp - 3] = t
+            } else if r != t { gc_emit(mut c, G_MOV, t, r, 0) }
             c.next = t + 1
         }
         if na == 0 { gc_alloc(mut c) }
@@ -399,7 +417,9 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
         let b = e.gcodes[ci].code[pc + 2]
         let d = e.gcodes[ci].code[pc + 3]
         pc += 4
+        if op == G_SUBK { e.gstack[base + a] = e.gstack[base + b] - e.gcodes[ci].consts[d]; continue }
         if op == G_ADD { e.gstack[base + a] = e.gstack[base + b] + e.gstack[base + d]; continue }
+        if op == G_ADDK { e.gstack[base + a] = e.gstack[base + b] + e.gcodes[ci].consts[d]; continue }
         if op == G_SUB { e.gstack[base + a] = e.gstack[base + b] - e.gstack[base + d]; continue }
         if op == G_CONST { e.gstack[base + a] = e.gcodes[ci].consts[b]; continue }
         if op == G_MOV { e.gstack[base + a] = e.gstack[base + b]; continue }
@@ -409,11 +429,14 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
             pc = d
             continue
         }
+        if op == G_MULK { e.gstack[base + a] = e.gstack[base + b] * e.gcodes[ci].consts[d]; continue }
         if op == G_MUL { e.gstack[base + a] = e.gstack[base + b] * e.gstack[base + d]; continue }
         if op == G_RET { return (e.gstack[base + a], true) }
         if op == G_CALL {
             let g = e.gcodes[ci].callees[b]
-            let (v, ok) = gk_run(mut e, g, base + a, depth + 1)
+            // (compiled already: straight in, no lookups)
+            let gi = e.gidx[g]
+            let (v, ok) = if gi < NO - 1 { gk_exec(mut e, gi, base + a, depth + 1) } else { gk_run(mut e, g, base + a, depth + 1) }
             if !ok { return (0.0, false) }
             e.gstack[base + a] = v
             continue
@@ -436,11 +459,21 @@ pub fn gk_exec(mut e: Env, ci: u64, base: u64, depth: u64) -> (f64, bool) {
             continue
         }
         if op == G_GLOB {
+            if e.gcodes[ci].gseen.len() > b && e.gcodes[ci].gseen[b] == e.grun {
+                e.gstack[base + a] = e.gcodes[ci].gval[b]
+                continue
+            }
             let nm = e.gcodes[ci].gnames[b].clone()
             let gv: Option<Val> = e.glob.lookup(nm)
             if gv is .Some(v) {
                 if v is .Num(x) {
                     e.gstack[base + a] = x
+                    while e.gcodes[ci].gseen.len() <= b {
+                        e.gcodes[ci].gseen.push(0)
+                        e.gcodes[ci].gval.push(0.0)
+                    }
+                    e.gcodes[ci].gseen[b] = e.grun
+                    e.gcodes[ci].gval[b] = x
                     continue
                 }
             }
@@ -461,7 +494,7 @@ pub fn gk_loop_compile(mut e: Env, n: u64) -> (Gk, bool) {
     let c = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: true, inloop: true, fnames: [] }
     gc_stmt(mut e, mut c, n)
     let fn2 = c.fnames.clone()
-    let k0 = Gk { code: [], consts: [], gnames: [], callees: [], nregs: 0, fnames: [] }
+    let k0 = Gk { code: [], consts: [], gnames: [], callees: [], nregs: 0, fnames: [], gval: [], gseen: [] }
     if !c.ok { return (k0, false) }
     let d = Gc { code: [], consts: [], gnames: [], callees: [], names: [], slots: [], ltop: 0, next: 0, maxr: 0, ok: true, why: "", collect: false, inloop: true, fnames: [] }
     for i in 0..fn2.len() {
@@ -473,7 +506,7 @@ pub fn gk_loop_compile(mut e: Env, n: u64) -> (Gk, bool) {
     d.maxr = d.next
     gc_stmt(mut e, mut d, n)
     gc_emit(mut d, G_RET, 0, 0, 0)
-    let k = Gk { code: d.code, consts: d.consts, gnames: d.gnames, callees: d.callees, nregs: d.maxr + 1, fnames: fn2 }
+    let k = Gk { code: d.code, consts: d.consts, gnames: d.gnames, callees: d.callees, nregs: d.maxr + 1, fnames: fn2, gval: [], gseen: [] }
     (k, d.ok)
 }
 
@@ -515,6 +548,7 @@ pub fn gk_loop(mut e: Env, n: u64) -> bool {
         e.gstack[i] = x
         ps.push(p)
     }
+    e.grun += 1
     let (_, ok) = gk_exec(mut e, ci, 0, e.depth)
     if !ok {
         // gave up part way: this loop stays with the tree walker from now on

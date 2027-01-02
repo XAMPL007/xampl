@@ -11,7 +11,7 @@ native `.exe` with no C compiler.
 
 ![version](https://img.shields.io/badge/version-0.0.3-7c3aed)
 ![stage](https://img.shields.io/badge/stage-pre--alpha-orange)
-![tests](https://img.shields.io/badge/conformance-148%2F148-16a34a)
+![tests](https://img.shields.io/badge/conformance-161%2F161-16a34a)
 ![fuzz](https://img.shields.io/badge/fuzz-0%20crashes-16a34a)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-0ea5e9)
 
@@ -36,8 +36,8 @@ pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the 
 | | |
 |---|---|
 | Read + check, all cores | **13.5M lines/s**; one edited function re-checked in ~50 ms |
-| `fib(38)` native, no remembering | **260 ms** (C -O2 190, Rust 188, Node 307) |
-| `fib(32)` in the interpreter | **0.21 s** (Python 3.13: 0.20 s) |
+| `fib(38)` native, no remembering | **34 ms** with Pingala's ladder, 123 ms call by call (clang C -O2: 107 ms) |
+| `fib(32)` in the interpreter | **131 ms** (Python 3.13: 243 ms) |
 | SHA-256 of 1 MB, native, written in Xampl | **0.13 s** |
 | Native `.exe` | a few KB, no C compiler, no linker, ASLR + NX, source fingerprint stamped |
 | `rasa` vs nf4 at 4.5 bits | **27% less error** |
@@ -60,7 +60,7 @@ pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the 
 | | |
 |---|---|
 | Platform | Windows x64 (native `.exe`); the interpreter runs the same programs |
-| Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 155 programs) |
+| Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 168 programs) |
 | Not native yet (run falls back to the interpreter) | `u256` words, `quant`/`rasa`, `kot`, `mm`, `--krama` |
 | Files | `.xa` `.xampl` code · `.halo` proofs · `.lore` docs that run · `.rite` scripts (the only files that may touch files or run programs) |
 | Data | `json`/`unjson`, CSV (`std/csv`), dates (`std/date`), paths, own patterns (`std/rupa`) |
