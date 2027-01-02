@@ -154,6 +154,18 @@ mem block(names, depth: num, ind: num, in_mem: bool) {
                 rep j in 0..(rand(10) + 1) { out <- push(out, pad + l + " <- push(" + l + ", " + m + ")") }
                 out <- push(out, pad + "bach { " + l + "[" + expr(local, 2) + " % len(" + l + ")] <- " + m + " } or e { say(e.msg) }")
                 out <- push(out, pad + "say(" + l + ", len(" + l + "))")
+                # the same values into a tensor's cell (a number goes in, else the stop) and
+                # kept with a written type (checked when the line runs)
+                z := fresh("z", push(local, l))
+                out <- push(out, pad + z + " := zeros(3)")
+                out <- push(out, pad + "bach { " + z + "[" + expr(local, 2) + " % 3] <- " + m + " } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "bach { " + z + "[1] <- " + z + "[0] + " + m + " } or e { say(e.code, e.msg) }")
+                out <- push(out, pad + "say(" + z + ")")
+                w := fresh("w", push(push(local, l), z))
+                out <- push(out, pad + "bach {")
+                out <- push(out, pad + "    " + w + ": " + pick(["num", "str", "bool"]) + " := " + m)
+                out <- push(out, pad + "    say(" + w + ")")
+                out <- push(out, pad + "} or e { say(e.code, e.msg) }")
             }
             on r == 3 || r == 4 {
                 # a value of a kind known only while running (nil, text, bool or a number) on
