@@ -2566,6 +2566,10 @@ pub fn to_word32(mut g: Gen, name: str, line: u64) {
 // error routine puts the program's own calling line in its place
 pub fn err_line(g: Gen, line: u64) -> i64 {
     if g.kut_file != 0 && file_of(line) == g.kut_file { return (line_of(line) | 2147483648).to_i64() }
+    // inside the memory made of a memory's cases (not its cases or guards): the caller's line, as
+    // xampl run names it
+    let cf = g.cur_fn.clone()
+    if g.case_fns.contains(shown_name(cf)) && !cf.contains("·case") && !cf.contains("·guard") { return (line_of(line) | 2147483648).to_i64() }
     line_word(line)
 }
 
@@ -4489,9 +4493,11 @@ pub fn call_mem(mut g: Gen, name: str, ts: Vec<u8>, slots: Vec<i64>, line: u64) 
         g.called.insert(name.clone(), true)
         // the program's own call into a std/kut.xa word: its line kept for a stop inside
         let cf = file_of(g.nodes[g.fn_node.lookup(name) ?? 0].line)
-        if (g.kut_file != 0 && cf == g.kut_file && file_of(line) != g.kut_file) || g.case_fns.contains(shown_name(name)) {
+        // (the made-up memory's own calls to its cases and guards keep the caller's line)
+        let to_case = g.case_fns.contains(shown_name(name)) && !name.contains("·case") && !name.contains("·guard")
+        if (g.kut_file != 0 && cf == g.kut_file && file_of(line) != g.kut_file) || to_case {
             b1(mut g.a, 0xB9)
-            d32(mut g.a, line_word(line | if g.case_fns.contains(shown_name(name)) { cc } else { 0 }))
+            d32(mut g.a, line_word(line | if to_case { cc } else { 0 }))
             rip_op(mut g.a, [0x48, 0x89], 1, SEC_DATA, D_ULINE)
         }
         call_label(mut g.a, g.fn_label.lookup(name) ?? 0)

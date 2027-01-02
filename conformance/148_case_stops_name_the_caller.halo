@@ -1,0 +1,16 @@
+# 148: stops of memories written as cases name the calling line natively too (no case fits, caught or
+# not), as xampl run names them (the made-up memory of the cases no longer gives its own line 1)
+#! native
+#! out 0 two
+#! out X0406 6 no case of 'f' fits these values
+#! out X0406 8 no case of 'g' fits these values
+#! stop X0406: line 16, col 5: no case of 'g' fits these values
+mem f(0) -> num { ^ 0 }
+mem f(n: num) on n > 0 -> num { ^ f(n - 1) + f(n - 1) }
+mem g(1) { ^ "one" }
+mem g(2) { ^ "two" }
+say(f(3), g(2))
+bach { say(f(-1)) } or e { say(e.code, e.line, e.msg) }
+x := 5
+bach { say(g(x)) } or e { say(e.code, e.line, e.msg) }
+say(g(x + 1))
