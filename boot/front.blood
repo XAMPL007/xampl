@@ -392,6 +392,13 @@ pub fn lex_front(mut f: Front, b: [u8]) -> bool {
                 x.hint = "x ${bstr(b, i - 1, i)}= v is written x <- x ${bstr(b, i - 1, i)} v"
             }
             if c == 39 { x.hint = "text is written in double quotes: \"a\"" }
+            if c == 63 { x.hint = "Xampl has no ? or ??: ask first, on has(k, key) { ... } el { ... }" }
+            if c == 63 && i > 0 && b[i - 1] == 63 && f.errs.len() > 0 {
+                // the second ? of ?? was named with the first
+                bad = true
+                i += 1
+                continue
+            }
             if c == 96 { x.hint = "text is written in double quotes; join values in with +: \"n=\" + n" }
             f.errs.push(x)
             // reading goes on so check can name every mistake at once: a stand-in token takes

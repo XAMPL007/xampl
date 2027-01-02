@@ -1,0 +1,14 @@
+# 138: words other languages use for text and numbers (num, replace, length, contains, count, ??)
+# are unknown here, each named with Xampl's own way to say it (xampl check --json gives the hint)
+#! err X0001 11
+#! err X0202 12
+#! err X0202 13
+#! err X0202 14
+#! err X0202 14
+#! err X0202 14
+#! err X0202 14
+a := {}
+x := a.b ?? 1
+y := num("3")
+z := replace("ab", "a", "c")
+say(length([1]), upper("a"), contains("ab", "b"), count("aa", "a"))
