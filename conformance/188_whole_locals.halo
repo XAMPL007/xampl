@@ -1,0 +1,46 @@
+# 188: names whose every := and <- is whole index with no whole test (j <- j + 2); a name given 1.5,
+# a parameter, inf and a fraction still stop as in xampl run
+#! native
+#! out = 56 9
+#! out = X0401 10 1.5
+#! out = 16 13
+#! out = 12
+#! out = 17 10
+#! out = inf
+#! out = X0401
+#! out = X0401
+#! out = end
+xs := [10, 11, 12, 13, 14, 15, 16, 17]
+j := 1
+s := 0
+rep j < 8 {
+    s <- s + xs[j]
+    j <- j + 2
+}
+say("=", s, j)
+k := 0
+t := 0
+bach {
+    rep k < 7 {
+        t <- t + xs[k]
+        k <- k + 1.5
+    }
+} or e { say("=", e.code, t, k) }
+mem pick(a, i) {
+    m := i * 2 % 7
+    ^ a[m]
+}
+say("=", pick(xs, 3), pick(xs, 5))
+mem half(a, i) {
+    h := i
+    ^ a[h]
+}
+say("=", half(xs, 2))
+q := len(xs) - 1
+say("=", xs[q], xs[q - 7])
+big := 1
+rep i in 0..400 { big <- big * 10 }
+say("=", big)
+bach { say(xs[big]) } or e { say("=", e.code) }
+bach { say(half(xs, 2.5)) } or e { say("=", e.code) }
+say("= end")
