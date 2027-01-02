@@ -1,0 +1,13 @@
+# 145: a program's own memories named like words of std/kut.xa (sum, kut_at, kosh_get): the program
+# calls its own, kut's words keep calling kut's (mean still sums with kut's sum); native = run
+#! native
+#! out 1000 3 1
+#! out 7 2 true
+#! out 1 user {a: 1}
+mem sum(xs) -> num { ^ 1000 }
+say(sum([1, 2]), mean([2, 4]), var([1, 3]))
+mem kut_at(a, b, c) { ^ 7 }
+say(kut_at(1, 2, 3), find("abc", "c"), starts("ab", "a"))
+mem kosh_get(p, k) { ^ "user" }
+d := {a: 1}
+say(d.a, kosh_get(1, 2), d)
