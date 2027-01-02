@@ -251,6 +251,8 @@ pub struct Gen {
     d_heap: u64,
     // a scratch text block (16-byte head + 80 bytes) for keys made only to look with (K4)
     d_ks: u64,
+    // Kosha's cutting place: [next free byte, end] of the chunk small blocks are cut from
+    d_bump: u64,
     l_cut: u64,
     l_app: u64,
     c_neg1: u64,
@@ -287,7 +289,7 @@ pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, mir_body: NONE, mir_refs: [], mir_floor: 8, mir_swaps: [], cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, d_ks: 0, d_bump: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -539,6 +541,10 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     if g.d_ks == 0 {
         g.d_ks = g.g_next
         g.g_next += 96
+    }
+    if g.d_bump == 0 {
+        g.d_bump = g.g_next
+        g.g_next += 16
     }
     g.l_cat = new_label(mut g.a)
     g.l_err = new_label(mut g.a)
@@ -2045,13 +2051,26 @@ pub fn emit_kosha(mut g: Gen) {
     jcc(mut g.a, 4, a_fresh)
     // head = [r8 + 8]; rax = r8 + 16
     bs(mut g.a, [0x4D, 0x8B, 0x48, 0x08, 0x4C, 0x89, 0x0C, 0xC2, 0x49, 0x8D, 0x40, 0x10, 0xC3])
+    // a fresh block: cut from the chunk (class * 16 bytes), a new 64 KB chunk when it has no room
+    // (the rest of the old one, under 176 bytes, is left); blocks go back to their class's list
+    // when let go, as before, and the chunks go with the heap (a job's heap, or the program's end)
     place(mut g.a, a_fresh)
+    let a_refill = new_label(mut g.a)
+    bs(mut g.a, [0x49, 0x89, 0xC1, 0x49, 0xC1, 0xE1, 0x04])
+    rip_op(mut g.a, [0x4C, 0x8D], 2, SEC_DATA, g.d_bump)
+    bs(mut g.a, [0x4D, 0x8B, 0x02, 0x4F, 0x8D, 0x1C, 0x08, 0x4D, 0x3B, 0x5A, 0x08])
+    jcc(mut g.a, 7, a_refill)
+    bs(mut g.a, [0x4D, 0x89, 0x1A, 0x49, 0x89, 0x00, 0x49, 0x8D, 0x40, 0x10, 0xC3])
+    place(mut g.a, a_refill)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0x45, 0xF8,
-                 0x48, 0x89, 0xC1, 0x48, 0xC1, 0xE1, 0x04])
+                 0xB9, 0x00, 0x00, 0x01, 0x00])
     call_imp(mut g.a, I_MALLOC)
     bs(mut g.a, [0x48, 0x85, 0xC0])
     jcc(mut g.a, 4, a_none)
-    bs(mut g.a, [0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x89, 0x08, 0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
+    bs(mut g.a, [0x48, 0x8D, 0x88, 0x00, 0x00, 0x01, 0x00])
+    rip_op(mut g.a, [0x4C, 0x8D], 2, SEC_DATA, g.d_bump)
+    bs(mut g.a, [0x49, 0x89, 0x02, 0x49, 0x89, 0x4A, 0x08, 0x48, 0x8B, 0x45, 0xF8, 0xC9])
+    jmp(mut g.a, a_fresh)
     place(mut g.a, a_big)
     bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x83, 0xC1, 0x10])
     call_imp(mut g.a, I_MALLOC)
