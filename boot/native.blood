@@ -4686,6 +4686,12 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             // one number comparison: the test after the body (one jump a round), in first at it
             let rot = cond_true_ok(g, nd.kids[0])
             let l_body = new_label(mut g.a)
+            // xampl run stops a loop after 100 million rounds: a count down from 100000001 in a
+            // slot, set each time the loop starts (mov qword [rbp+d], imm32)
+            let sg = new_slot(mut g)
+            rbp_op(mut g.a, [0x48, 0xC7], 0, sg)
+            d32(mut g.a, 100000001)
+            let l_many = new_label(mut g.a)
             if rot {
                 jmp(mut g.a, l_top)
                 place(mut g.a, l_body)
@@ -4702,12 +4708,20 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             g.mir_body = if g.nodes[nd.kids[1]].kind == "block" { nd.kids[1] } else { NONE }
             gen_stmt(mut g, nd.kids[1])?
             g.mir_body = mb0
+            // a round done: dec qword [rbp+d]; jz (the 100000001st round ends the loop with a stop)
+            rbp_op(mut g.a, [0x48, 0xFF], 1, sg)
+            jcc(mut g.a, 4, l_many)
             if rot {
                 place(mut g.a, l_top)
                 cond_jump_true(mut g, nd.kids[0], l_body)?
             } else {
                 jmp(mut g.a, l_top)
             }
+            let l_past = new_label(mut g.a)
+            jmp(mut g.a, l_past)
+            place(mut g.a, l_many)
+            emit_fail(mut g, nd.line, rd_str(mut g.a, "loop ran 100 million times; stopped"), "X0403")
+            place(mut g.a, l_past)
             place(mut g.a, l_end)
             // borrowed registers back to what they held, read from their slots (kept right)
             while g.mir_swaps.len() > sw0 {
