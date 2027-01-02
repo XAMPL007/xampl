@@ -81,28 +81,28 @@ pub fn refine(a: u8, b: u8) -> u8 {
     TCLASH
 }
 
-// .data layout after the import table
-priv const D_TRSP: u64 = 256
-priv const D_TRBP: u64 = 264
-priv const D_TRES: u64 = 272
-priv const D_TNAME: u64 = 280
-priv const D_PASS: u64 = 288
-priv const D_FAIL: u64 = 296
+// .data layout after the import table (the import table may take the first 512 bytes: 62 slots)
+priv const D_TRSP: u64 = 512
+priv const D_TRBP: u64 = 520
+priv const D_TRES: u64 = 528
+priv const D_TNAME: u64 = 536
+priv const D_PASS: u64 = 544
+priv const D_FAIL: u64 = 552
 // the lowest the stack may go (kavach: runaway recursion stops with an error, not a crash)
-priv const D_SLIM: u64 = 304
+priv const D_SLIM: u64 = 560
 // bach: where a stop inside it goes (rsp, rbp, the handler; 0 = no bach), and what stopped
-priv const D_BRSP: u64 = 312
-priv const D_BRBP: u64 = 320
-priv const D_BRES: u64 = 328
-priv const D_BLINE: u64 = 336
-priv const D_BMSG: u64 = 344
-priv const D_BCODE: u64 = 352
+priv const D_BRSP: u64 = 568
+priv const D_BRBP: u64 = 576
+priv const D_BRES: u64 = 584
+priv const D_BLINE: u64 = 592
+priv const D_BMSG: u64 = 600
+priv const D_BCODE: u64 = 608
 // the line of the program's own call into a std/kut.xa word (a stop inside the word is shown at
 // that line, as xampl run, whose words are built in, shows it)
-priv const D_ULINE: u64 = 360
+priv const D_ULINE: u64 = 616
 // seed/rand's splitmix64 state, kept as state xor 1 (so the zeroed start is state 1, as xampl run)
-priv const D_RNG: u64 = 368
-priv const D_GLOBALS: u64 = 376
+priv const D_RNG: u64 = 624
+priv const D_GLOBALS: u64 = 632
 
 // a sure type's kind in xampl run's words (nil num bool str list tensor kosh)
 pub fn run_kind(t: u8) -> str {

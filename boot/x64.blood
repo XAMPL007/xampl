@@ -51,7 +51,7 @@ pub const I_VSPRINTF: u64 = 23
 pub const I_STRTOD_U: u64 = 24
 // rand_s: 32 bits from the system's secure random source (guptbytes)
 pub const I_RANDS: u64 = 25
-// both IATs and their end marks must stay below D_TRSP (256) in .data: at most 30 slots
+// every IAT and its end mark must stay below D_TRSP (512) in .data: at most 62 slots
 pub const N_IMPORTS: u64 = 22
 
 pub struct Asm {
