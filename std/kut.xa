@@ -129,6 +129,20 @@ mem kut_lst(xs, w: str) {
     on k != "tensor" && k != "list" { dosh(w + " needs a list or tensor, not " + k) }
 }
 
+#: the number at place i of tensor t (a fraction of a place counts as the place below it)
+mem at(t, i) -> num {
+    kut_ten(t, "at's tensor")
+    on kind(i) != "num" { dosh("at's index should be a number but is " + kind(i)) }
+    on i < 0 || i >= len(t) { dosh("index outside tensor") }
+    ^ t[floor(i)]
+}
+
+#: the number format of tensor t (native builds keep every tensor as f64; quant is xampl run's)
+mem fmt(t) -> str {
+    kut_ten(t, "fmt's tensor")
+    ^ "f64"
+}
+
 #: the total of xs
 mem sum(xs) -> num {
     kut_ten(xs, "sum's value")
@@ -544,6 +558,8 @@ mem sigmoid(x: num) -> num {
 }
 
 pro "find, starts, ends" {
+    ok fmt([1, 2]) == "f64" && fmt([]) == "f64"
+    ok at([4, 5, 6], 2) == 6 && at([4, 5], 1.5) == 5 && at([7], 0) == 7
     ok find("abc", "c") == 2 && find("abc", "d") == -1 && find("aab", "ab") == 1
     ok find("abc", "") == 0 && find("", "") == 0 && find("", "a") == -1
     ok starts("ab", "") && starts("abc", "ab") && !starts("a", "ab")

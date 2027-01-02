@@ -140,6 +140,7 @@ area(h: 3, w: 2)                             # values by role
 ok 5 in 0..10                                # in: range (end not included), tensor, text
 ```
 Cases, guards, sut and roles are native too (a role value that must be worked out out of order, or roles for a memory with cases, still needs `xampl run`).
+Words not native yet (a build stops with X0500, use `xampl run`): the u256 words (`u256 band bor bxor shl shr bnot pnext ones tz blen hex mulmod powmod gcd inv kut ncr pat idx`), the kot words (`kot join meet both none`), `quant rasa mudra`.
 
 ## Built-in memories
 
