@@ -92,12 +92,18 @@ pub struct Checked {
 }
 
 pub fn check_pieces_full(fronts: Vec<Front>, keys: Vec<Vec<u64>>) -> Checked needs { std.tasks.Tasks } {
+    check_pieces_kind(fronts, keys, false)
+}
+
+// rite: the program is a .rite file, whose system words may be called
+pub fn check_pieces_kind(fronts: Vec<Front>, keys: Vec<Vec<u64>>, rite: bool) -> Checked needs { std.tasks.Tasks } {
     let errs: Vec<XErr> = []
     for f in fronts {
         for x in f.errs { errs.push(x.clone()) }
     }
     let bt = build_sym(fronts)
     let s = bt.s
+    s.rite = rite
     let maps = bt.maps
     for i in 0..fronts.len() {
         let e: Vec<XErr> = []

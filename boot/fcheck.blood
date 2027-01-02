@@ -121,6 +121,9 @@ pub struct Sym {
     // mend 3: memories with typed (num/str/bool) parameters: 0 none, 1 typed (ptys has them), 2 several cases
     ptyped: Vec<u8>,
     ptys: Map<u64, Vec<u64>>,
+    // the program is a .rite, or a .xampl module checked by itself: system words (guard,
+    // fread, cmd ...) may be called; else they are refused in its own lines (file 0), as run does
+    rite: bool,
 }
 
 pub struct Built {
@@ -183,7 +186,7 @@ pub fn build_sym(fronts: Vec<Front>) -> Built needs { std.tasks.Tasks } {
         }
         shards.push(o.table.clone())
     }
-    let s = Sym { shards, mem_arity: Vec.filled(size, 0u64), keep_at: Vec.filled(size, NO), cases: Map.new(), first_case: Vec.filled(size, NO), ptyped: Vec.filled(size, 0u8), ptys: Map.new() }
+    let s = Sym { shards, mem_arity: Vec.filled(size, 0u64), keep_at: Vec.filled(size, NO), cases: Map.new(), first_case: Vec.filled(size, NO), ptyped: Vec.filled(size, 0u8), ptys: Map.new(), rite: false }
     Built { s, maps }
 }
 
@@ -509,6 +512,10 @@ pub fn ck_expr(f: Front, r: Vec<u64>, s: Sym, mut c: Ck, n: u64) {
                     let x = err((f.nl[n].to_u64() | (f.file << 32)), "unknown function '${sym_name(s, g)}'")
                     let fh = foreign_hint(sym_name(s, g))
                     x.hint = if fh != "" { fh } else { suggest(s, c, g) }
+                    c.errs.push(x)
+                } else if !s.rite && f.file == 0 && is_sys_word(sym_name(s, g)) {
+                    let x = err((f.nl[n].to_u64() | (f.file << 32)), "'${sym_name(s, g)}' is a system word: it works only in .rite files")
+                    x.hint = "a program reaches files, commands and the net only from a .rite file"
                     c.errs.push(x)
                 } else if ar != 255 && (if ar == 100 { 0 } else { ar }) != nargs && !(sym_name(s, g) == "recv" && nargs == 2) && !(sym_name(s, g) == "sun" && nargs == 1) {
                     let want = if ar == 100 { 0 } else { ar }

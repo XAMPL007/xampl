@@ -169,7 +169,7 @@ pub fn read_names(base: str) -> Option<Sym> needs { std.sys.Fs } {
     }
     let ma = get_vec(mut r)
     if r.bad { return .None }
-    .Some(Sym { shards, mem_arity: ma, keep_at: [], cases: Map.new(), first_case: [], ptyped: [], ptys: Map.new() })
+    .Some(Sym { shards, mem_arity: ma, keep_at: [], cases: Map.new(), first_case: [], ptyped: [], ptys: Map.new(), rite: false })
 }
 
 // NAME.units: fixed layout, so an edit can patch it in place:
@@ -328,7 +328,7 @@ pub fn full_check(path: str, base: str, use_cache: bool, why: str) -> CacheRun n
     let t0 = std.perf.now_ns()
     let ld = load_fronts(path, true)
     let t1 = std.perf.now_ns()
-    let ck = check_pieces_full(ld.fronts, loaded_keys(ld))
+    let ck = check_pieces_kind(ld.fronts, loaded_keys(ld), path.ends_with(".rite") || path.ends_with(".xampl"))
     let t2 = std.perf.now_ns()
     let errs = ck.errs
     for x in ld.errs { errs.push(x.clone()) }
@@ -418,6 +418,7 @@ pub fn cached_check(path: str, use_cache: bool) -> CacheRun needs { std.sys.Fs, 
         .None => return full_check(path, base, true, "name cache missing"),
     }
     s.keep_at = uf_keep_at(uf)
+    s.rite = path.ends_with(".rite") || path.ends_with(".xampl")
     let saved_keeps = uf.k
     // read each changed unit on its own
     let fronts: Vec<Front> = []
