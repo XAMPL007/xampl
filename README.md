@@ -1,162 +1,120 @@
 <div align="center">
 
+<img src="docs/logo.png" width="120" alt="Xampl logo">
+
 # Xampl
 
 **Code that remembers.**
 
-A small, fast language with its own words: math, exact big numbers and model compression built in,<br>
-every claim proved next to the code, native `.exe` with no C compiler.
+A small, fast language with its own words: exact big numbers, model compression and proofs built in,<br>
+native `.exe` with no C compiler.
 
 ![version](https://img.shields.io/badge/version-0.0.3-7c3aed)
 ![stage](https://img.shields.io/badge/stage-pre--alpha-orange)
-![read](https://img.shields.io/badge/reads-13.5M%20lines%2Fs-16a34a)
-![tests](https://img.shields.io/badge/conformance-34%2F34-16a34a)
+![tests](https://img.shields.io/badge/conformance-148%2F148-16a34a)
+![fuzz](https://img.shields.io/badge/fuzz-0%20crashes-16a34a)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-0ea5e9)
 
 [Words](docs/WORDS.md) · [Core rules](docs/core.lore) · [Scripts](docs/rite.lore) · [Status](docs/STATUS.md) · [For AI agents](AGENTS.md) · [Vision](docs/vision.lore)
 
 </div>
 
----
-
 ```xampl
-#: how much does each format lose?
-w := randn(4096, 7) * 0.02
+mem fib(0) -> num { ^ 0 }
+mem fib(1) -> num { ^ 1 }
+mem fib(n: num) -> num { ^ fib(n - 1) + fib(n - 2) }   # pure cases: remembered on their own
 
-rep f in ["ashta", "chatur", "chatur~", "tri"] {
-    say(f, bits(quant(w, f)), "bits  error", mse(w, quant(w, f)))
-}
-r := rasa(w, 4.5, 1)               # every block picks its own format
-say("rasa", bits(r), "bits  error", mse(w, r))
+say(fib(90))                                           # at once, run and native
 
-pro "rasa beats chatur at the same size" {
-    ok mse(w, r) < mse(w, quant(w, "chatur"))
-}
+pro "fib grows" { ok fib(20) > fib(19) }               # proofs live beside the code
 ```
 
-`mem` function · `:=` keep · `<-` change · `^` give back · `on/or/el` choose · `rep` repeat · `pro`/`ok` prove · `rem` bring in · `say` print. Every word, and why: [WORDS.md](docs/WORDS.md).
+`mem` function · `:=` keep · `<-` change · `^` give back · `on/or/el` choose · `rep` repeat · `pro`/`ok` prove · `bach`/`dosh` catch/raise · `rem` bring in · `say` print. All words: [WORDS.md](docs/WORDS.md).
 
 ## ⚡ Numbers
 
 | | |
 |---|---|
-| Read + check 1M lines, all cores | **~75 ms** (13.5M lines/s) |
-| Re-check after editing one function | **~50 ms** (edit cache) |
-| `fib(38)` native, functions that remember | **8–11 ms** (Python 3.13: 4,457 ms) |
-| Native `.exe` size | 3–6 KB, no C compiler, no linker |
-| Whole test suite | **0.3 s** |
+| Read + check, all cores | **13.5M lines/s**; one edited function re-checked in ~50 ms |
+| `fib(38)` native, no remembering | **260 ms** (C -O2 190, Rust 188, Node 307) |
+| `fib(32)` in the interpreter | **0.21 s** (Python 3.13: 0.20 s) |
+| SHA-256 of 1 MB, native, written in Xampl | **0.13 s** |
+| Native `.exe` | a few KB, no C compiler, no linker, ASLR + NX, source fingerprint stamped |
 | `rasa` vs nf4 at 4.5 bits | **27% less error** |
 
-## ✨ What's inside
+## ✨ Inside
 
 | | |
 |---|---|
-| 🧠 **Own words** | short, never borrowed: `mem` `on` `rep` `pro` `sut` `kot`. A lone `=` is an error. |
-| 🔢 **Exact math** | `u256` 256-bit numbers, `mulmod` `powmod` (Nikhilam, 41× faster), `gcd` `inv` `ncr` |
-| ☯️ **Four-valued truth** | `kot`: true, false, both, none |
-| 🗂️ **Kosh** | stores and records in one: `p := {x: 1}`, `p.x <- 2`, `t[i] <- v` in place |
-| 📜 **Rules like sūtras** | memory cases where the most specific wins, `sut` conditions, values by role, `in` |
-| 🗜️ **Compression** | `dvi tri chatur sama ashta ardha` (= int2 int3 nf4 q4_0 q8_0 bf16), `~` fitted scales, `rasa` mixed formats |
-| ✅ **Proofs** | `pro` blocks beside the code; `xampl test` runs them |
-| 🧲 **Grip (f = μN)** | `--grip` shows the cost at every crossing between parts, costliest first |
-| 🤖 **AI-ready** | `check --json` gives every mistake at once; `xampl guide` is the language on one page |
+| 🔢 **Exact math** | `u256`, `mulmod` `powmod` (Nikhilam), `gcd` `inv` `ncr`; 32-bit words for hashing |
+| 🗂️ **Kosh** | stores and records in one: `p := {x: 1}`, `p.x <- 2`, `db[0]["n"] <- 5` in place |
+| 📜 **Rules like sūtras** | memory cases (most specific wins), guards, `sut`, roles, four-valued `kot` |
+| 🗜️ **Compression** | `dvi tri chatur sama ashta ardha` (int2 int3 nf4 q4_0 q8_0 bf16), `rasa` mixed formats |
+| 🛡️ **Kavach** | hostile-input limits, `guard` for system words, secret texts hidden, constant-time `tulya`, `tests/attack.rite` in the speed gate |
+| 🔐 **Crypto in Xampl** | `std/sha256`, `std/shamir` (k-of-n secret split), OS-secure `guptbytes` |
+| 🤖 **AI-ready** | `check --json` lists every mistake with line + column, `xampl fix` gives ready edits, `xampl guide`, Sanket dense form |
+| 🧰 **Tools** | `fmt`, `rasa` (REPL), `lsp`, `test`, `fuzz`, `sweep`, speed `gate` |
 
-## 📁 Own file types
+## 🔁 Compatibility
 
-| File | Is |
+| | |
 |---|---|
-| `.xa` `.xampl` | code |
-| `.halo` | proofs |
-| `.lore` | docs whose code blocks really run |
-| `.rite` | scripts: the only files that may run programs or touch files |
+| Platform | Windows x64 (native `.exe`); the interpreter runs the same programs |
+| Run vs native | same output, same stop code, line and column, checked on every commit (conformance, fuzz, sweep of 155 programs) |
+| Not native yet (run falls back to the interpreter) | `u256` words, `quant`/`rasa`, `kot`, `mm`, `--krama` |
+| Files | `.xa` `.xampl` code · `.halo` proofs · `.lore` docs that run · `.rite` scripts (the only files that may touch files or run programs) |
+| Data | `json`/`unjson`, CSV (`std/csv`), dates (`std/date`), paths, own patterns (`std/rupa`) |
 
 ## 🚀 Start
 
-Download `xampl.exe` from [Releases](https://github.com/XAMPL007/xampl/releases): no install, no dependencies.
+Download `xampl.exe` from [Releases](https://github.com/XAMPL007/xampl/releases): no install.
 
 ```bash
-xampl run examples/hello.xampl      # run
-xampl test examples/quant.xampl     # run the proofs
-xampl check file.xa --json          # every mistake, nothing runs
-xampl build fib.xa                  # -> fib.exe
-xampl tools/test.rite               # every test in the repo
+xampl run hello.xa           # run (native when it can)
+xampl test file.xa           # run the proofs
+xampl check file.xa --json   # every mistake, nothing runs
+xampl build fib.xa           # -> fib.exe
+xampl tools/test.rite        # every test in the repo
 ```
 
 <details>
-<summary><b>Build from source and all tools</b></summary>
+<summary><b>Build from source</b></summary>
 
-The boot engine is written in [Blood](https://github.com/anomalyco/blood). First build, in `boot/`
-(Blood on PATH; on Windows `BLOOD_CC` set to clang.exe):
+The boot engine is written in [Blood](https://github.com/anomalyco/blood). In `boot/` (Blood on PATH; on Windows `BLOOD_CC` = clang.exe):
 
 ```bash
 blood build xampl.main -o ../bin/xampl.exe --release --opt 3
+bin/xampl tools/build.rite          # then: check, test, build, swap in
+bin/xampl tools/conform.rite        # conformance, interpreter vs native
+bin/xampl tools/fuzz.rite diff 600  # random programs must agree
+bin/xampl tools/gate.rite --ab      # speed gate, side by side
 ```
-
-Then everything runs through Xampl's own scripts:
-
-```bash
-bin/xampl tools/build.rite          # check, test, build, swap in
-bin/xampl tools/test.rite           # every test, doc proofs and conformance (--apart: one program each)
-bin/xampl tools/conform.rite        # the conformance suite, interpreter vs native too
-bin/xampl tools/fuzz.rite diff 300  # random programs: interpreter and native must agree
-bin/xampl tools/fuzz.rite read 800  # damaged files: the checker must never crash
-bin/xampl tools/gate.rite           # speed gate: fails if anything got slower
-bin/xampl --grip tools/test.rite    # friction at every junction (f = μN)
-bin/xampl speed big.xa              # lines per second, one core and all cores
-```
-</details>
-
-<details>
-<summary><b>Project layout</b></summary>
-
-```
-docs/          core.lore (rules) · WORDS.md · rite.lore · lore.lore · VAIDIK.md · vision.lore · STATUS.md
-examples/      hello · area · modules · quant
-std/           nn · quality · web (HTTP in Xampl)
-tests/         lang · rules · u256 · vaidik
-conformance/   34 .halo files every implementation must pass
-tools/         build · test · conform · fuzz · gate · dist (.rite)
-boot/          the engine in Blood, to be replaced by Xampl itself (see boot/README.md)
-```
+Layout: `boot/` engine (to be replaced by Xampl) · `std/` library in Xampl · `tools/` scripts · `tests/` · `conformance/` · `docs/`.
 </details>
 
 <details>
 <summary><b>The story</b></summary>
 
-It started with a slime: **Cking**, a small green voice assistant living on one home PC with a
-10 GB graphics card and no cloud. Its brain was small, so we went looking for a bigger one: a
-30-billion-parameter model of 128 experts per layer, six times too big for the card.
-
-We cut it to 4 bits, pushed experts to RAM, pruned the ones that never fired. Then we tried an
-idea we loved, that the 128 experts were one expert with 128 shadows. We measured it on the real
-weights: the similarity was 0.000. The idea was wrong, and that taught us the most.
-
-Every tool came from a different world, glued together by hand, and code itself sat in flat files
-that remember nothing. Human memory doesn't work like that: you recall a feeling, then an outline,
-then the details, sharper each time. **Xampl grew out of that**: code that is recalled by meaning,
-grows vivid when used, and has the math built in. The plan: [vision.lore](docs/vision.lore).
+It started with **Cking**, a small voice assistant on one home PC with a 10 GB graphics card and no cloud.
+Fitting a bigger brain meant cutting models to 4 bits, pushing experts to RAM, measuring every idea on real
+weights. The tools came from different worlds and code sat in flat files that remember nothing.
+**Xampl grew out of that**: code recalled by meaning, with the math built in. The plan: [vision.lore](docs/vision.lore).
 </details>
 
 ## 🧭 Status
 
-- [x] Language edition 1: memories, cases, `sut`, roles, lists, text, `u256`, `kot`, tensors, proofs
-- [x] Reader 13.5M lines/s, edit cache, `check --json`
-- [x] Native `.exe` for numbers, text, memories, loops, proofs; text memory freed
-- [x] `.lore` docs, `.rite` scripts, grip, conformance, fuzzing, speed gate
-- [x] Quantization: Sanskrit names, fitted scales, `rasa`
-- [x] `t[i] <- v` in place, `kosh` stores and records
-- [x] Faults: `bach { } or e { }` catches errors, `dosh` raises them
-- [x] Networking: sockets, JSON, HTTP in Xampl (`std/web`)
-- [ ] Websites · windows and games · native for every value
-- [ ] Query engine · XIR middle form · native for every value · types and `lim`
-- [ ] `xampl mind`: the brain distro, signals both ways, routed by grip
-- [ ] Self-hosting · C output · Recall Store (code as memory)
+- [x] Language, proofs, native `.exe`, conformance, fuzzing, speed gate
+- [x] Std library in Xampl: files, paths, CSV, dates, patterns, web, SHA-256, Shamir
+- [x] Tooling: `fmt`, `rasa`, `lsp`, `fix`, Sanket; Kavach S1–S9 first pass
+- [ ] Native for every value (`u256`, `quant`, `kot`, matrices)
+- [ ] Flat number lists at C speed · faster kosh lookups · nil tests proved away
+- [ ] Self-hosting: Xampl written in Xampl, each piece swapped in only when faster
+- [ ] Studio, `xampl mind`, Recall Store
 
 Details: [STATUS.md](docs/STATUS.md).
 
 ## 🙏 Credits
 
 [Blood](https://github.com/anomalyco/blood) by Anomaly (MIT): the boot engine's language ·
-[ggml / llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT): the q8_0 and q4_0 formats ·
-QLoRA (Dettmers et al., 2023): the NF4 levels · [Soup](https://trysoup.dev) (Apache-2.0): ideas
-from its quantization workflows. License: not chosen yet.
+[ggml / llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT): q8_0 and q4_0 formats ·
+QLoRA (Dettmers et al., 2023): NF4 levels · [Soup](https://trysoup.dev) (Apache-2.0): quantization ideas. License: not chosen yet.
