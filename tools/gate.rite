@@ -226,7 +226,12 @@ got <- push(got, least(run_ms([x, "run", w + "/pm.xa", "--interp"]), run_ms([x, 
 got <- push(got, least(run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"]), run_ms([x, "run", w + "/calls.xa", "--interp"])))
 got <- push(got, least(run_ms([x, "run", w + "/cases.xa", "--interp"]), run_ms([x, "run", w + "/cases.xa", "--interp"]), run_ms([x, "run", w + "/cases.xa", "--interp"])))
 got <- push(got, least(run_ms([x, "run", w + "/index.xa", "--interp"]), run_ms([x, "run", w + "/index.xa", "--interp"]), run_ms([x, "run", w + "/index.xa", "--interp"])))
-pm := cmd(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/peakmem.ps1", w + "/mem.exe"])
+# peak memory of mem.exe in MB, sampled every 10 ms (120 s at most)
+peak := "$p = [System.Diagnostics.Process]::Start('" + w + "/mem.exe'); $m = 0; $t = Get-Date; " +
+"while (-not $p.HasExited -and ((Get-Date) - $t).TotalSeconds -lt 120) { try { $p.Refresh(); " +
+"if ($p.PeakWorkingSet64 -gt $m) { $m = $p.PeakWorkingSet64 } } catch {}; Start-Sleep -Milliseconds 10 }; " +
+"if (-not $p.HasExited) { $p.Kill() }; [int]($m / 1MB)"
+pm := cmd(["powershell", "-NoProfile", "-Command", peak])
 got <- push(got, val(pm[1]))
 # suite: the whole test run, the sum of every junction's friction (grip, f = μN)
 got <- push(got, least(run_ms([x, "tools/test.rite"]), run_ms([x, "tools/test.rite"]), run_ms([x, "tools/test.rite"])))
