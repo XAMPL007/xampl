@@ -74,11 +74,14 @@ pub struct Asm {
     // mend 4: number parameters the memory never changes, kept in xmm8.. for the whole memory
     // (the frame slot stays right too): reads of slot mir_d[i] use register 8 + i instead
     mir_d: Vec<i64>,
+    // a DLL (xampl run and the hopper load it into their own memory and call xampl_go, no new
+    // program started) instead of an .exe
+    dll: bool,
 }
 
 pub fn new_asm() -> Asm {
     Asm { code: [], labels: [], jpos: [], jlab: [], dpos: [], dsec: [], doff: [], dtail: [],
-          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [] }
+          rdata: [], data_len: 0, last_place: NONE, last_addm: NONE, last_addm_m: NONE, mir_d: [], dll: false }
 }
 
 // ---------------------------------------------------------------- raw bytes
@@ -390,7 +393,11 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     }
     let dll_off = cur
     let dll2_off = dll_off + 11
-    let rd_len = dll2_off + 13
+    // a DLL exports one entry, xampl_go (40-byte directory, one address, one name, one ordinal,
+    // then its own name and the entry's name)
+    let exp_off = align_to(dll2_off + 13, 4)
+    let exp_len: u64 = if a.dll { 40 + 4 + 4 + 2 + 10 + 9 } else { 0 }
+    let rd_len = exp_off + exp_len
     let data_rva = rdata_rva + align_to(rd_len, 4096)
     // two descriptors + terminator
     put(mut rd, rdata_rva + ilt_off, 4)
@@ -420,6 +427,27 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     let dn2 = std.bytes.of_str("ucrtbase.dll")
     for j in 0..dn2.len() { rd.push(dn2[j]) }
     rd.push(0)
+    if a.dll {
+        while rd.len() < exp_off { rd.push(0) }
+        let e = rdata_rva + exp_off
+        put(mut rd, 0, 12)
+        put(mut rd, e + 50, 4)
+        put(mut rd, 1, 4)
+        put(mut rd, 1, 4)
+        put(mut rd, 1, 4)
+        put(mut rd, e + 40, 4)
+        put(mut rd, e + 44, 4)
+        put(mut rd, e + 48, 4)
+        put(mut rd, text_rva + a.labels[entry], 4)
+        put(mut rd, e + 60, 4)
+        put(mut rd, 0, 2)
+        let n1 = std.bytes.of_str("xampl.dll")
+        for j in 0..n1.len() { rd.push(n1[j]) }
+        rd.push(0)
+        let n2 = std.bytes.of_str("xampl_go")
+        for j in 0..n2.len() { rd.push(n2[j]) }
+        rd.push(0)
+    }
     // data fixups
     for i in 0..a.dpos.len() {
         let base = if a.dsec[i] == SEC_RDATA { rdata_rva } else { data_rva }
@@ -438,7 +466,8 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     let r_raw = align_to(rd.len(), 512)
     let d_raw = align_to(dat.len(), 512)
     let image = data_rva + align_to(dat.len(), 4096)
-    let entry_rva = text_rva + a.labels[entry]
+    // a DLL has no start of its own (no DllMain): the loader only maps it, xampl_go is called
+    let entry_rva = if a.dll { 0 } else { text_rva + a.labels[entry] }
 
     let f: Vec<u8> = []
     // DOS header
@@ -453,7 +482,7 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     put(mut f, 240, 2)
     // executable, large-address aware; relocations not stripped: the code reaches everything
     // relative to rip, so it can load anywhere and ASLR moves it
-    put(mut f, 0x0022, 2)
+    put(mut f, if a.dll { 0x2022 } else { 0x0022 }, 2)
     // optional header (PE32+)
     put(mut f, 0x20B, 2)
     put(mut f, 1, 2)
@@ -484,7 +513,10 @@ pub fn link(a: Asm, entry: u64) -> Vec<u8> fails { XErr } {
     put(mut f, 0, 4)
     put(mut f, 16, 4)
     for i in 0..16 {
-        if i == 1 {
+        if i == 0 && a.dll {
+            put(mut f, rdata_rva + exp_off, 4)
+            put(mut f, exp_len, 4)
+        } else if i == 1 {
             put(mut f, rdata_rva + desc_off, 4)
             put(mut f, 60, 4)
         } else if i == 12 {

@@ -408,6 +408,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     let src_path = ""
     let out = ""
     let tests = false
+    let dll = false
     let i: u64 = 1
     while i < a.len() {
         if a[i] == "-o" && i + 1 < a.len() {
@@ -415,6 +416,10 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             i += 2
         } else if a[i] == "--test" {
             tests = true
+            i += 1
+        } else if a[i] == "--dll" {
+            // the DLL form (export xampl_go), for loading into a program's own memory
+            dll = true
             i += 1
         } else {
             src_path = a[i].clone()
@@ -428,7 +433,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     if out == "" {
         let dot = src_path.rfind(".") ?? src_path.len()
         let base = if has_src_ext(src_path) { src_path[0..dot].clone() } else { src_path.clone() }
-        out = if tests { "$base.test.exe" } else { "$base.exe" }
+        out = if dll { "$base.dll" } else if tests { "$base.test.exe" } else { "$base.exe" }
     }
     let pr = load_program(src_path, false)
     if pr.errs.len() > 0 {
@@ -438,7 +443,7 @@ pub fn build_cmd(a: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
     let seal_of = src_mudra(pr.files)
     let kf = add_kut(mut pr)
     let files = pr.files.clone()
-    let r = try compile_native(pr.nodes.clone(), pr.root, tests, kf, call_cols(pr.nodes, pr.files))
+    let r = try compile_native_as(pr.nodes.clone(), pr.root, tests, kf, call_cols(pr.nodes, pr.files), dll)
     match r {
         .Ok(bytes) => {
             // kavach (supply chain): the exe carries a seal of the source it was built from

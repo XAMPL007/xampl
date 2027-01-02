@@ -254,6 +254,11 @@ pub struct Gen {
 
 // ---------------------------------------------------------------- entry point
 pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64, cols: Vec<u64>) -> Vec<u8> fails { XErr } {
+    compile_native_as(nodes, root, tests, kut_file, cols, false)?
+}
+
+// dll: a DLL whose export xampl_go runs the program in the caller's own memory (see x64 link)
+pub fn compile_native_as(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u64, cols: Vec<u64>, dll: bool) -> Vec<u8> fails { XErr } {
     let g = Gen {
         a: new_asm(), nodes, fn_names: [], fn_node: Map.new(), fn_label: Map.new(), kosh_lower: Map.new(), called: Map.new(),
         fn_pty: Map.new(), fn_ret: Map.new(), fn_pure: Map.new(), fn_memo_off: Map.new(), fn_decl: Map.new(), g_off: Map.new(), g_ty: Map.new(), g_next: D_GLOBALS,
@@ -332,6 +337,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         }
     }
     g.last = true
+    g.a.dll = dll
     let entry = gen_program(mut g, root)?
     link(g.a, entry)?
 }
@@ -433,7 +439,9 @@ pub fn drop_unused(mut g: Gen, root: u64) {
 }
 
 pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
+    let was_dll = g.a.dll
     g.a = new_asm()
+    g.a.dll = was_dll
     g.c_one = rd_f64(mut g.a, 1.0)
     g.c_zero = rd_f64(mut g.a, 0.0)
     g.c_half = rd_f64(mut g.a, 0.5)
@@ -541,8 +549,15 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     place(mut g.a, entry)
     let fp = prologue(mut g.a)
     // the stack floor: 8 MB reserved, 256 KB kept for the error report
-    bs(mut g.a, [0x48, 0x89, 0xE0, 0x48, 0x2D])
-    d32(mut g.a, 0x7C0000)
+    if g.a.dll {
+        // inside another program the stack is that thread's: its true bottom (the TEB's
+        // DeallocationStack, gs:[0x1478]) plus 256 KB for the guard pages and the error report
+        bs(mut g.a, [0x65, 0x48, 0x8B, 0x04, 0x25, 0x78, 0x14, 0x00, 0x00, 0x48, 0x05])
+        d32(mut g.a, 0x40000)
+    } else {
+        bs(mut g.a, [0x48, 0x89, 0xE0, 0x48, 0x2D])
+        d32(mut g.a, 0x7C0000)
+    }
     rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, D_SLIM)
     // stdout in binary mode: a new line is "\n" alone, the same as `xampl run` (core 6)
     bs(mut g.a, [0xB9, 0x01, 0x00, 0x00, 0x00, 0xBA, 0x00, 0x80, 0x00, 0x00])
