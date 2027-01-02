@@ -1,0 +1,26 @@
+# 144: sort of words (byte order: digits, capitals, small, accented) and numbers; letters of other
+# scripts through len, find, cut (never splits a letter), low; lines with \r\n; val edges
+#! native
+#! out ["10", "100", "9", "Alpha", "Beta", "alpha", "beta", "zeta", "ábc", "éclair"] 10
+#! out [-10000000000, -1, -0.5, 0, 2.5, 3, 7, 10000000000] [] [1]
+#! out 49 19 नमस्ते दुनिया  38 àbc déf
+#! out ["a", "b", "", "c"] 4 [] ["x"]
+#! out ["zeta", "alpha", "beta", "ábc", "éclair", "10", "9", "100"] {zeta: 4, alpha: 5, beta: 4, "ábc": 4, "éclair": 7, "10": 2, "9": 1, "100": 3}
+#! out ["a", "b", "", "c"] a+b++c ["abc"] x
+#! out nil nil -425 nil NaN nil
+#! out true true 224 -1  0
+ws := split("zeta Alpha beta ábc éclair 10 9 100 Beta alpha", " ")
+say(sort(ws), len(ws))
+ns := [3, -1, 2.5, 0, -0.5, 1e10, -1e10, 7]
+say(sort(ns), sort([]), sort([1]))
+t := "नमस्ते दुनिया 😀 héllo"
+say(len(t), find(t, "दुनिया"), cut(t, 0, 18), cut(t, 19, 40), find(t, "😀"), low("ÀBC Déf"))
+ls := lines("a\r\nb\n\nc")
+say(ls, len(ls), lines(""), lines("x\n"))
+k := {}
+rep w in ws { k[low(w)] <- len(w) }
+say(keys(k), k)
+parts := split("a--b----c", "--")
+say(parts, glue(parts, "+"), split("abc", ""), trim("\t x \n"))
+say(val("12abc"), val(""), val("  -4.25e2 "), val("0x10"), val("nan"), val("1_000"))
+say(starts(t, "नम"), ends(t, "llo"), ank(t, 0), ank(t, 1000), cut(t, 1, 2), len(cut(t, 1, 2)))

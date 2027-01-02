@@ -1,0 +1,30 @@
+# 143: unjson of nested records with escapes, \u letters and null; changes by path and push; json back
+# and round trip; json of edges (1e21, -0, empty); unjson stops (X0801) caught; native prints what run prints
+#! native
+#! out 2 2 Ravi "R" ["a", "b"] 1
+#! out 2 éन nil
+#! out {"users":[{"name":"Asha","age":32,"tags":["a","b"],"ok":true},{"name":"Ravi \"R\"","age":27.5,"tags":[],"ok":false,"note":null},{"name":"Meera","age":40,"tags":["x"],"ok":true}],"count":3,"meta":{"v":"1\n2","u":"éन","new":[1,2.5,-3e-5,"q\tq"]}}
+#! out true Meera q	q
+#! out 99.5 ["name", "age", "tags", "ok", "note"]
+#! out [] {} "" null 1e21 0.1 0 [[],[{}]]
+#! out [1, [2, [3]]] 7 x true
+#! out bad: X0801
+#! out bad2: X0801
+src := "{\"users\": [{\"name\": \"Asha\", \"age\": 31, \"tags\": [\"a\", \"b\"], \"ok\": true}, {\"name\": \"Ravi \\\"R\\\"\", \"age\": 27.5, \"tags\": [], \"ok\": false, \"note\": null}], \"count\": 2, \"meta\": {\"v\": \"1\\n2\", \"u\": \"\\u00e9\\u0928\"}}"
+d := unjson(src)
+say(d.count, len(d.users), d.users[1].name, d.users[0].tags, d.meta.v, d.meta.u, d.users[1].note)
+d.users[0].age <- d.users[0].age + 1
+d.users <- push(d.users, {name: "Meera", age: 40, tags: ["x"], ok: true})
+d.count <- len(d.users)
+d.meta["new"] <- [1, 2.5, -3e-5, "q\tq"]
+out := json(d)
+say(out)
+back := unjson(out)
+say(json(back) == out, back.users[2].name, back.meta.new[3])
+tot := 0
+rep u in back.users { tot <- tot + u.age }
+say(tot, keys(back.users[1]))
+say(json([]), json({}), json(""), json(nil), json(1e21), json(0.1), json(-0), json([[], [{}]]))
+say(unjson("[1, [2, [3]]]"), unjson("  7 "), unjson("\"x\""), unjson("true"))
+bach { say(unjson("{bad")) } or e { say("bad:", e.code) }
+bach { say(unjson("[1,]")) } or e { say("bad2:", e.code) }
