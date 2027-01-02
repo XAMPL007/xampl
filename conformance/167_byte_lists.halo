@@ -1,0 +1,30 @@
+# 167: a top-level list that only ever holds whole numbers 0..255 (pushed and set as such, read by
+# index, counted) keeps one byte a cell natively; memories with their own f, stops and growth as xampl run
+#! native
+#! out 300 511 255 1 0
+#! out 1 1 5 [500, 8]
+#! out 100000 3
+#! out X0401
+f := []
+rep i in 0..300 { f <- push(f, 1) }
+rep i in 0..300 { on i % 7 == 0 { f[i] <- 0 } }
+f[5] <- 255
+s := 0
+rep i in 0..len(f) { s <- s + f[i] }
+say(len(f), s, f[5], f[299], f[7])
+mem pick(k) {
+    ^ f[k * 2]
+}
+mem own(f) {
+    ^ f + 1
+}
+mem mine() {
+    f := [9, 8]
+    f[0] <- 500
+    ^ f
+}
+say(pick(3), pick(149), own(4), mine())
+h := []
+rep i in 0..100000 { h <- push(h, 3) }
+say(len(h), h[99999])
+bach { say(f[-1]) } or e { say(e.code) }

@@ -228,6 +228,8 @@ pub struct Gen {
     l_realloc: u64,
     l_msize: u64,
     l_catn: u64,
+    l_bgrow: u64,
+    byte_lists: Map<str, bool>,
     d_heap: u64,
     l_cut: u64,
     l_app: u64,
@@ -260,7 +262,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
         c_one: 0, c_zero: 0, c_half: 0, c_sign: 0, c_abs: 0, c_1e15: 0, c_invln2: 0,
         s_true: 0, s_false: 0, s_space: 0, f_s: 0, f_sp: 0, f_nl: 0, f_int: 0, f_g: 0,
         f_fail: 0, f_err: 0, f_errc: 0, f_errcc: 0, f_errnc: 0, plain_kind: false, whole_slots: [], whole_globals: Map.new(), idx_whole: false, cols: cols.clone(), call_col: 0, case_fns: Map.new(), case_msgs: Map.new(), w_boxed: false, f_pass: 0, f_sum: 0, m_divz: 0, m_oom: 0, m_assert: 0,
-        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
+        m_index: 0, lt_hint: Map.new(), l_lnew: 0, l_wdiv: 0, acc_busy: false, l_wmm: 0, l_clone: 0, l_uniq: 0, l_lpush: 0, l_l2s: 0, l_jq: 0, l_tlen: 0, l_alloc: 0, l_free: 0, l_realloc: 0, l_msize: 0, l_catn: 0, l_bgrow: 0, byte_lists: Map.new(), d_heap: 0, l_cut: 0, l_app: 0, c_neg1: 0,
         s_lb: 0, s_rb: 0, s_comma: 0, s_dots: 0, s_vals: 0, each_n: 0,
         l_box: 0, l_unbox: 0, l_a2s: 0, l_atruth: 0, l_aeq: 0, l_kname: 0, l_lbox: 0, l_aeqv: 0, c_nil: 0, s_nil: 0,
     }
@@ -269,6 +271,7 @@ pub fn compile_native(move nodes: Vec<Node>, root: u64, tests: bool, kut_file: u
     lower_cases(mut g, root)?
     fold_all(mut g)
     g.whole_globals = whole_globals(g.nodes, root)
+    g.byte_lists = byte_lists(g.nodes, root)
     let top = g.nodes[root].kids.clone()
     for k in top {
         if g.nodes[k].kind == "fn" {
@@ -494,6 +497,7 @@ pub fn gen_program(mut g: Gen, root: u64) -> u64 fails { XErr } {
     g.l_realloc = new_label(mut g.a)
     g.l_msize = new_label(mut g.a)
     g.l_catn = new_label(mut g.a)
+    g.l_bgrow = new_label(mut g.a)
     // Kosha: the heads of the small-block lists (10 sizes of 16 bytes), made once
     if g.d_heap == 0 {
         g.d_heap = g.g_next
@@ -1440,6 +1444,168 @@ pub fn emit_rc_helpers(mut g: Gen) {
                  0x48, 0x83, 0xC0, 0x10, 0xC9, 0xC3])
     emit_kosha(mut g)
     emit_catn(mut g)
+    emit_bgrow(mut g)
+}
+
+// bgrow(byte list in rcx) -> rax: the list with room for one more byte, owned once (grown where it
+// lies when ours alone, else a new copy of its bytes and one owner less on the old one)
+pub fn emit_bgrow(mut g: Gen) {
+    place(mut g.a, g.l_bgrow)
+    let l_c1 = new_label(mut g.a)
+    let l_c2 = new_label(mut g.a)
+    let l_sh = new_label(mut g.a)
+    let l_cp = new_label(mut g.a)
+    let l_cpd = new_label(mut g.a)
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x89, 0x4D, 0xF8,
+                 0x48, 0x8B, 0x41, 0x08, 0x48, 0x01, 0xC0, 0x48, 0x83, 0xF8, 0x40])
+    jcc(mut g.a, 3, l_c1)
+    bs(mut g.a, [0xB8, 0x40, 0, 0, 0])
+    place(mut g.a, l_c1)
+    bs(mut g.a, [0x48, 0x8B, 0x11, 0x48, 0x39, 0xD0])
+    jcc(mut g.a, 7, l_c2)
+    bs(mut g.a, [0x48, 0x8D, 0x42, 0x40])
+    place(mut g.a, l_c2)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xF0, 0x48, 0x83, 0x79, 0xF0, 0x01])
+    jcc(mut g.a, 5, l_sh)
+    // ours alone: realloc(block, room + 32); flags 0 (no item has an owner)
+    bs(mut g.a, [0x48, 0x8D, 0x50, 0x20, 0x48, 0x8D, 0x49, 0xF0])
+    call_label(mut g.a, g.l_realloc)
+    oom_check(mut g)
+    bs(mut g.a, [0x48, 0x8D, 0x40, 0x10, 0x48, 0x8B, 0x55, 0xF0, 0x48, 0x89, 0x50, 0x08,
+                 0x48, 0xC7, 0x40, 0xF8, 0x00, 0x00, 0x00, 0x00, 0xC9, 0xC3])
+    place(mut g.a, l_sh)
+    bs(mut g.a, [0x48, 0x8D, 0x48, 0x10])
+    call_label(mut g.a, g.l_new)
+    bs(mut g.a, [0x48, 0x89, 0x45, 0xE8, 0x48, 0x8B, 0x4D, 0xF8, 0x48, 0x8B, 0x11, 0x48, 0x89, 0x10,
+                 0x48, 0x8B, 0x55, 0xF0, 0x48, 0x89, 0x50, 0x08, 0x45, 0x31, 0xC0])
+    place(mut g.a, l_cp)
+    bs(mut g.a, [0x4C, 0x3B, 0x01])
+    jcc(mut g.a, 3, l_cpd)
+    bs(mut g.a, [0x46, 0x8A, 0x4C, 0x01, 0x10, 0x46, 0x88, 0x4C, 0x00, 0x10, 0x49, 0xFF, 0xC0])
+    jmp(mut g.a, l_cp)
+    place(mut g.a, l_cpd)
+    call_label(mut g.a, g.l_dec)
+    bs(mut g.a, [0x48, 0x8B, 0x45, 0xE8, 0xC9, 0xC3])
+}
+
+// byte lists: a top-level name kept as [] whose every use is xs <- push(xs, B), xs[i] <- B, xs[i]
+// (i calls nothing) or len(xs), B a whole number 0..255: one byte a cell, not eight (the same
+// header, so length checks and stops are those of any list)
+pub fn byte_lists(nodes: Vec<Node>, root: u64) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.new()
+    for k in nodes[root].kids {
+        if nodes[k].kind == "fn" && (nodes[k].text == "push" || nodes[k].text == "len") { return out }
+    }
+    for k in nodes[root].kids {
+        let nd = nodes[k].clone()
+        if nd.kind != "let" || nd.ty != "" || nd.kids.len() != 1 { continue }
+        let v = nodes[nd.kids[0]].clone()
+        if (v.kind != "arr" && v.kind != "tensor") || v.kids.len() != 0 { continue }
+        let lets: u64 = 0
+        if bl_ok(nodes, root, nd.text, false, false, mut lets) && lets == 1 { out.insert(nd.text.clone(), true) }
+    }
+    out
+}
+
+pub fn bl_byte(nodes: Vec<Node>, n: u64) -> bool {
+    let v = nodes[n].clone()
+    v.kind == "num" && std.f64.floor(v.num) == v.num && v.num >= 0.0 && v.num <= 255.0
+}
+
+pub fn bl_pure(nodes: Vec<Node>, n: u64, nm: str) -> bool {
+    let v = nodes[n].clone()
+    if v.kind == "num" { return true }
+    if v.kind == "var" { return v.text != nm }
+    if v.kind == "bin" || v.kind == "un" {
+        for k in v.kids { if !bl_pure(nodes, k, nm) { return false } }
+        return true
+    }
+    false
+}
+
+// sh: the name is a memory's own here (a parameter, or kept, looped over or caught before, in this
+// or an outer block), so a use is not the top-level list
+pub fn bl_ok(nodes: Vec<Node>, n: u64, nm: str, sh: bool, infn: bool, mut lets: u64) -> bool {
+    let v = nodes[n].clone()
+    let nk = v.kids.len()
+    if v.kind == "fn" {
+        if v.text == nm { return false }
+        if nk == 0 { return true }
+        let psh = false
+        for i in 0..nk - 1 {
+            if nodes[v.kids[i]].text == nm { psh = true }
+            if !bl_ok(nodes, v.kids[i], nm, false, true, mut lets) { return false }
+        }
+        return bl_ok(nodes, v.kids[nk - 1], nm, psh, true, mut lets)
+    }
+    if v.kind == "block" {
+        let csh = sh
+        for k in v.kids {
+            if !bl_ok(nodes, k, nm, csh, infn, mut lets) { return false }
+            if infn && nodes[k].kind == "let" && nodes[k].text == nm { csh = true }
+        }
+        return true
+    }
+    if (v.kind == "for" || v.kind == "each" || v.kind == "bach") && v.text == nm {
+        if !infn && !sh { return false }
+        if nk == 0 { return true }
+        for i in 0..nk - 1 { if !bl_ok(nodes, v.kids[i], nm, sh, infn, mut lets) { return false } }
+        return bl_ok(nodes, v.kids[nk - 1], nm, true, infn, mut lets)
+    }
+    if v.kind == "let" && v.text == nm && !sh && !infn {
+        lets += 1
+        if nk != 1 { return false }
+        let e = nodes[v.kids[0]].clone()
+        return (e.kind == "arr" || e.kind == "tensor") && e.kids.len() == 0
+    }
+    if !sh {
+        if v.kind == "assign" && v.text == nm {
+            if nk != 1 { return false }
+            let c = nodes[v.kids[0]].clone()
+            if c.kind != "call" || c.kids.len() != 3 { return false }
+            let f = nodes[c.kids[0]].clone()
+            let a = nodes[c.kids[1]].clone()
+            return f.kind == "var" && f.text == "push" && a.kind == "var" && a.text == nm && bl_byte(nodes, c.kids[2])
+        }
+        if v.kind == "setat" && nk == 2 {
+            let tg = nodes[v.kids[0]].clone()
+            if tg.kind == "index" && nodes[tg.kids[0]].kind == "var" && nodes[tg.kids[0]].text == nm {
+                return bl_byte(nodes, v.kids[1]) && bl_pure(nodes, tg.kids[1], nm)
+            }
+            let p = v.kids[0]
+            while nodes[p].kind == "index" || nodes[p].kind == "field" { p = nodes[p].kids[0] }
+            if nodes[p].kind == "var" && nodes[p].text == nm { return false }
+        }
+        if v.kind == "index" && nk == 2 && nodes[v.kids[0]].kind == "var" && nodes[v.kids[0]].text == nm {
+            return bl_pure(nodes, v.kids[1], nm)
+        }
+        if v.kind == "call" && nk == 2 && nodes[v.kids[0]].kind == "var" && nodes[v.kids[0]].text == "len" && nodes[v.kids[1]].kind == "var" && nodes[v.kids[1]].text == nm {
+            return true
+        }
+        // a memory keeping the name as its own from here on: its value is checked, then the
+        // block rule above marks the rest
+        if !(v.kind == "let" && infn) && v.text == nm { return false }
+    }
+    for k in v.kids { if !bl_ok(nodes, k, nm, sh, infn, mut lets) { return false } }
+    true
+}
+
+// xs[i] <- B on a byte list: the byte stored where it lies
+pub fn byte_setat(mut g: Gen, nd: Node) -> bool fails { XErr } {
+    let tg = g.nodes[nd.kids[0]].clone()
+    if tg.kind != "index" { return false }
+    let bn = g.nodes[tg.kids[0]].clone()
+    if bn.kind != "var" || !g.byte_lists.contains(bn.text) || !g.g_off.contains(bn.text) { return false }
+    let (_d, _vt, depth) = lookup_local(g, bn.text)
+    if depth != NONE { return false }
+    let v = g.nodes[nd.kids[1]].num.to_u64()
+    let ti = gen_expr(mut g, tg.kids[1])?
+    index_num(mut g, ti, nd.line)
+    g.idx_whole = whole_index(g, tg.kids[1])
+    rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
+    cell_index_at(mut g, nd.line, 0, false)
+    bs(mut g.a, [0xC6, 0x44, 0x01, 0x10, v & 255])
+    true
 }
 
 // catn(text in rcx, whole number in rdx, |n| < 10^15) -> rax: a new text, the text then the number's
@@ -1453,7 +1619,7 @@ pub fn emit_catn(mut g: Gen) {
     let l_c1d = new_label(mut g.a)
     let l_c2 = new_label(mut g.a)
     let l_c2d = new_label(mut g.a)
-    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x89, 0x4D, 0xF8,
+    bs(mut g.a, [0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x70, 0x48, 0x89, 0x4D, 0xF8,
                  0x48, 0x89, 0xD0, 0x45, 0x31, 0xC9, 0x48, 0x85, 0xC0])
     jcc(mut g.a, 9, l_pos)
     bs(mut g.a, [0x41, 0xB9, 0x01, 0, 0, 0, 0x48, 0xF7, 0xD8])
@@ -4146,6 +4312,7 @@ pub fn gen_stmt(mut g: Gen, n: u64) fails { XErr } {
             pop_scope(mut g)
         },
         "setat" => {
+            if byte_setat(mut g, nd)? { return }
             if kosh_setat(g, nd) {
                 let a = match g.kosh_lower.lookup(n) {
                     .Some(a) => a,
@@ -6764,6 +6931,19 @@ pub fn gen_index(mut g: Gen, nd: Node) -> u8 fails { XErr } {
     // a list kept in a name, by an index that calls nothing (so nothing can change the name on
     // the way): the cell is read where the list lies, with no owner count taken and let go
     let bn = g.nodes[nd.kids[0]].clone()
+    if bn.kind == "var" && g.byte_lists.contains(bn.text) && g.g_off.contains(bn.text) {
+        let (_bd, _bvt, bdepth) = lookup_local(g, bn.text)
+        if bdepth == NONE {
+            // a byte list: movzx eax, byte [rcx + rax + 16]; cvtsi2sd xmm0, rax
+            let ti = gen_expr(mut g, nd.kids[1])?
+            index_num(mut g, ti, nd.line)
+            g.idx_whole = whole_index(g, nd.kids[1])
+            rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, g.g_off.lookup(bn.text) ?? 0)
+            cell_index_at(mut g, nd.line, 0, false)
+            bs(mut g.a, [0x0F, 0xB6, 0x44, 0x01, 0x10, 0xF2, 0x48, 0x0F, 0x2A, 0xC0])
+            return TN
+        }
+    }
     let tv = if bn.kind == "var" { kind_of_var(g, bn.text) } else { TU }
     if bn.kind == "var" && is_list(tv) && num_kind(g, nd.kids[1]) {
         let ti = gen_expr(mut g, nd.kids[1])?
@@ -7760,6 +7940,35 @@ pub fn gen_self_push(mut g: Gen, nd: Node) -> bool fails { XErr } {
     let gl = depth == NONE
     if gl && !g.g_off.contains(nd.text) { return false }
     let t = if gl { g.g_ty.lookup(nd.text) ?? TU } else { vt }
+    if gl && g.byte_lists.contains(nd.text) {
+        // a byte list: the byte stored at its end when it is ours alone and has room, else bgrow
+        let r = join(t, TN + TL)
+        if r != t {
+            set_global_type(mut g, nd.text, r, nd.line)?
+            g.changed = true
+        }
+        let c = g.nodes[nd.kids[0]].clone()
+        let v = g.nodes[c.kids[2]].num.to_u64()
+        let off = g.g_off.lookup(nd.text) ?? 0
+        let l_grow = new_label(mut g.a)
+        let l_put = new_label(mut g.a)
+        let l_done = new_label(mut g.a)
+        rip_op(mut g.a, [0x48, 0x8B], 1, SEC_DATA, off)
+        bs(mut g.a, [0x48, 0x83, 0x79, 0xF0, 0x01])
+        jcc(mut g.a, 5, l_grow)
+        bs(mut g.a, [0x48, 0x8B, 0x01, 0x48, 0x3B, 0x41, 0x08])
+        jcc(mut g.a, 3, l_grow)
+        place(mut g.a, l_put)
+        bs(mut g.a, [0xC6, 0x44, 0x01, 0x10, v & 255, 0x48, 0xFF, 0x01])
+        jmp(mut g.a, l_done)
+        place(mut g.a, l_grow)
+        call_label(mut g.a, g.l_bgrow)
+        rip_op(mut g.a, [0x48, 0x89], 0, SEC_DATA, off)
+        bs(mut g.a, [0x48, 0x89, 0xC1, 0x48, 0x8B, 0x01])
+        jmp(mut g.a, l_put)
+        place(mut g.a, l_done)
+        return true
+    }
     if !is_list(t) { return false }
     let c = g.nodes[nd.kids[0]].clone()
     let tv1 = gen_expr(mut g, c.kids[2])?
